@@ -1,76 +1,82 @@
-﻿# NOEMA // Autonomous Wikipedia Webpage
+﻿# NOEMA // Awakening
 
-**NOEMA** is an interactive, bioluminescent artificial-life ecosystem and autonomous Wikipedia node explorer written in Rust. Rather than presenting encyclopedic knowledge as static text, NOEMA turns live Wikipedia articles into a reactive, living canvas inhabited by **1,111 procedural arthropod specimens** that roam, tether, incinerate, shatter, and mutate human knowledge in real time.
+[![NOEMA CI](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Repository: https://github.com/ShamelesAbyss/Noema
+NOEMA is an experimental Rust desktop environment where procedural arthropod-like lifeforms roam a typographic knowledge canvas. It combines deterministic specimen generation, live Wikipedia exploration, word-level interactions, Markov-style text mutation, and a custom 48-voice FM sound engine. It is an artful exploratory instrument—not a taxonomy database or a scientific visualization tool.
 
----
+**Current release:** [v0.2.0 — Awakening](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.2.0)
 
-## Live Gameplay & Audio Demo
+**Repository:** [github.com/ShamelesAbyss/Noema](https://github.com/ShamelesAbyss/Noema)
 
-[![NOEMA Autonomous Wikipedia Demo](assets/demo.gif)](https://github.com/ShamelesAbyss/Noema/raw/main/assets/demo.mp4)
+## Watch NOEMA
 
-* **[Click Here to Watch / Download the Full High-Res Demo Video with 48-Voice FM Audio (assets/demo.mp4)](https://github.com/ShamelesAbyss/Noema/raw/main/assets/demo.mp4)**
+[![Watch the NOEMA gameplay and audio demo](https://img.shields.io/badge/Watch-gameplay%20%2B%20audio%20demo-7b61ff?style=for-the-badge)](assets/demo.mp4)
 
----
+The repository includes a recorded gameplay and FM-audio demonstration at [`assets/demo.mp4`](assets/demo.mp4). It is a demonstration recording, not a live web build.
 
-## Core Architecture
+## What is implemented
 
-### 1. Autonomous Procedural Specimens (src/creature.rs)
-* **1,111 Deterministic Catalog Specimens:** Every specimen is procedurally generated from a deterministic seed with distinct spine chamber geometry (HollowRect, DualCell, CrossCore, NestedDiamond, HexFrame, RibbedCompartment), dorsal structures (WireframeWings, LateralFins, OrbitingSatellites, DorsalSpikes), ocular arrays, tentacles, and multi-jointed Inverse Kinematics (IK) limbs.
-* **Six Autonomous Behavioral Modes:**
-  * **Silk Weaver (#0002):** Tethers individual words to its articulated legs, plucking them from paragraphs and flinging them across the canvas.
-  * **Laser Incinerator (#0004):** Targets and vaporizes words across the page with thermal beams, leaving glowing embers that regenerate over time.
-  * **Berserker Breaker (#0005):** Charges through dense text blocks, shattering paragraphs into kinetic word-chips and shockwaves.
-  * **Harmonic Architect (#0006):** Emits cymatic footstep shockwaves and crystallizes words into illuminated floating highlights.
-  * **Tesla Arc Corruptor (#0007):** Discharges jagged electrical arcs into body text, mutating words in-place using contextual Markov chains.
-  * **Gravity Singularity (#0015):** Pulls surrounding words into a rotating orbital vortex around its spine core.
+- **A 1,111-entry procedural specimen catalog.** Specimens are generated deterministically from their catalog IDs and combine articulated spines, procedural limbs, tentacles, palette variation, and six behavioral archetypes.
+- **An evolving article canvas.** NOEMA retrieves plain-text extracts and article links from the English Wikipedia MediaWiki API on a background thread. Search fallback, request timeouts, visible failure status, latest-request handling, and safe URL encoding are implemented.
+- **Source-linked navigation.** Article words route only when the Wikipedia API identified the title as a link. The side panel and lower link map show returned article links; they are not represented as scientific classification or phylogeny. Press **O** to open the active article at Wikipedia.
+- **Procedural interaction.** Creatures move autonomously or toward user-set waypoints and interact with text through beams, tethers, word fragments, and shockwaves. Text altered by NOEMA is an interaction effect, not quoted Wikipedia text.
+- **Generative audio.** A custom 48-voice FM synthesizer creates the ambient drone and interaction sounds, with spatial panning and bounded output. If an output stream cannot be opened, the visual simulation remains usable without audio.
+- **A compact live lexicon.** Retrieved article text seeds a Markov-style language model; words absorbed by a specimen feed the on-canvas composition.
 
-### 2. Live MediaWiki Bridge & Taxonomic UI (src/web.rs)
-* **Real-Time Wikipedia Routing:** Powered by a multithreaded ureq MediaWiki API bridge with automatic search fallback. Clicking any highlighted word, hyperlink, plucked word-chip, cladogram branch, or infobox taxon routes the canvas directly to that Wikipedia instance.
-* **Scientific Classification Infobox & Cladogram:** Renders a dark-mode taxonomic sidebar featuring an animated wireframe arthropod schematic, classification hierarchy, diversity metrics, and an interactive phylogenetic cladogram widget.
-* **Organic Shadow Carving:** As specimens move across the article, their segments cast bioluminescent shadows that carve through the underlying typography.
-
-### 3. Tactile 48-Voice FM Synthesizer (src/audio.rs)
-* **Procedural Audio Engine:** Every sound is synthesized in real time at 44.1 kHz via a custom rodio Source (TactileSynthSource) with zero external audio files.
-* **Microtonal Scales & Stereo Delay:** Specimens are tuned to 8 harmonic and just-intonation scales with cross-feedback stereo delay and a continuous LFO drone that shifts with specimen vitality and curiosity.
-* **Tactile Mouse Brush:** Brushing the cursor across a specimen's spine chambers, leg joints, ocular core, or tentacle beads triggers velocity-sensitive FM voices panned dynamically across the stereo field.
-
-### 4. Markov Lexicon Engine (src/lexicon.rs)
-* **Live Corpus Ingestion:** Every loaded Wikipedia article is parsed into single-word and trigram Markov chains.
-* **Generative Synthesis Stream:** Words plucked or vaporized by specimens are absorbed into the lexicon engine, continuously composing an evolving sentence inside the on-page synthesis pipeline box.
-
----
+When the first Wikipedia request is pending or unavailable, NOEMA displays a short **synthetic seed** explicitly labeled as not Wikipedia content. Generated specimen schematics are also NOEMA artwork, not source-provided scientific diagrams. NOEMA does not fabricate citation numbers, taxonomic ranks, or species counts.
 
 ## Controls
 
 | Input | Action |
-| :--- | :--- |
-| **Left Click (Empty Space)** | Set movement waypoint for the active specimen |
-| **Left Click (Word / Link / Taxon)** | Route canvas to the clicked Wikipedia article |
-| **Ctrl + Left Click (Link)** | Route canvas AND open the article in your system web browser |
-| **Mouse Brush (Over Specimen)** | Trigger tactile FM synthesis across spine segments, joints, and tentacles |
-| **Scroll Wheel / W S / Up Down** | Scroll vertically through the Wikipedia article |
-| **Right / Middle Click + Drag** | Pan camera freely across the canvas |
-| **A / D or Left / Right** | Cycle through the 1,111 catalog specimens (Shift to jump by 17) |
-| **1 - 6** | Quick-select archetype specimens (#0002, #0007, #0015, #0004, #0005, #0006) |
-| **R** | Spawn a random specimen from the 1,111 catalog |
-| **TAB** | Open on-canvas search modal to load any Wikipedia topic |
-| **P** | Cycle through featured biological and cybernetic Wikipedia articles |
-| **O** | Open the current Wikipedia article in your default system browser |
-| **M** | Mute / unmute the procedural FM audio engine |
+| --- | --- |
+| **Left-click empty canvas** | Set the active specimen's waypoint |
+| **Left-click an article link** | Load the Wikipedia article named by that source link |
+| **Ctrl + left-click an article link** | Load the linked article and open it in the system browser |
+| **Mouse brush over the specimen** | Trigger FM sound and tactile motion |
+| **Mouse wheel / W, S / Up, Down** | Move through the article canvas |
+| **Right- or middle-click + drag** | Pan the camera |
+| **A / D or Left / Right** | Cycle through the 1,111 specimen IDs; hold Shift to jump by 17 |
+| **1–6** | Select the six behavior archetype specimens |
+| **R** | Select a random catalog specimen |
+| **Tab**, type a topic, **Enter** | Search Wikipedia for a topic |
+| **P** | Load the next featured topic |
+| **O** | Open the current Wikipedia article in the system browser |
+| **M** | Mute or unmute generated audio |
+| **Escape** or **Tab** in search | Close search without submitting |
 
----
+## Download a desktop build
 
-## Building & Running
+Open the [GitHub Releases page](https://github.com/ShamelesAbyss/Noema/releases) and download the platform package. The `v0.2.0` release is built for Windows x64 and Linux x64 by the tag-triggered workflow. Each package includes the executable, this README, the MIT license, and a SHA-256 checksum file. Verify a download with the platform's SHA-256 tool before running it.
 
-Ensure you have the Rust toolchain (cargo) installed:
+The Windows package is a native x64 executable. Linux packages are built on Ubuntu and require the usual system graphics and ALSA runtime libraries. No separate NOEMA data directory is currently needed; the demo video is not required to run the application.
 
-    git clone https://github.com/ShamelesAbyss/Noema.git
-    cd Noema
-    cargo run --release
+## Build from source
 
----
+Install a current stable Rust toolchain and clone the repository:
+
+```sh
+git clone https://github.com/ShamelesAbyss/Noema.git
+cd Noema
+cargo run --release
+```
+
+On Debian/Ubuntu Linux, install the ALSA development package before building:
+
+```sh
+sudo apt-get install build-essential pkg-config libasound2-dev
+```
+
+Windows builds use the standard MSVC Rust target and Visual Studio C++ build tools. NOEMA requests Wikipedia content over the network; the visual experience can start without a successful request, but article navigation requires connectivity.
+
+## Current limitations
+
+- Article responses are not cached across launches, so offline article reading is not yet available.
+- Specimen discoveries, browsing history, preferences, and simulation state are not yet saved between sessions.
+- The current user-facing settings are intentionally limited; graphics quality, population, simulation speed, and dedicated volume controls are planned rather than implemented.
+- NOEMA currently shows one active specimen at a time; broader emergent interactions among multiple organisms are future work.
+- Automated builds and tests do not replace interactive testing across the full range of Windows graphics and audio hardware.
+
+See [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md), [the architecture notes](docs/ARCHITECTURE.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for more.
 
 ## In Loving Memory of Ashlan Haley Rapponotti
 

@@ -1,24 +1,23 @@
-﻿mod audio;
+mod audio;
 mod creature;
 mod lexicon;
 mod web;
 
+use ::rand::Rng;
 use audio::SoundEngine;
 use creature::{Crawler, TOTAL_CATALOG_SPECIMENS};
 use lexicon::LexiconEngine;
 use macroquad::prelude::{
     clear_background, draw_circle, draw_rectangle, draw_rectangle_lines, draw_text,
     get_char_pressed, get_frame_time, is_key_down, is_key_pressed, is_mouse_button_down,
-    is_mouse_button_pressed, mouse_position, mouse_wheel, next_frame, screen_height,
-    screen_width, set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode, MouseButton,
-    Vec2,
+    is_mouse_button_pressed, mouse_position, mouse_wheel, next_frame, screen_height, screen_width,
+    set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode, MouseButton, Vec2,
 };
-use ::rand::Rng;
 use web::{open_url_in_browser, KnowledgeWeb};
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: "NOEMA // Autonomous Wikipedia Webpage".to_owned(),
+        window_title: "NOEMA // Awakening".to_owned(),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,
@@ -41,7 +40,7 @@ async fn main() {
 
     let mut cam_target = Vec2::new(0.0, -120.0);
     let cam_zoom: f32 = 0.00065; // Wide-angle view so the whole Wikipedia page and infobox are visible
-    let mut prev_mouse_world = Vec2::ZERO;
+    let mut prev_mouse_world: Option<Vec2> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
     let mut wiki_input_active = false;
@@ -95,7 +94,8 @@ async fn main() {
             }
             if step_bwd {
                 crawlers[0].release_all_tethers(&mut web);
-                current_specimen_id = ((current_specimen_id + TOTAL_CATALOG_SPECIMENS - 1
+                current_specimen_id = ((current_specimen_id + TOTAL_CATALOG_SPECIMENS
+                    - 1
                     - (jump % TOTAL_CATALOG_SPECIMENS))
                     % TOTAL_CATALOG_SPECIMENS)
                     + 1;
@@ -156,14 +156,14 @@ async fn main() {
         if wheel_y != 0.0 {
             cam_target.y -= wheel_y * 70.0;
         }
-        cam_target.y = cam_target.y.clamp(-600.0, 1100.0);
+        cam_target.y = cam_target.y.clamp(-600.0, web.scroll_limit_y);
 
         let mouse_screen = Vec2::from(mouse_position());
         if is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle) {
             let delta = mouse_screen - last_mouse_screen;
             cam_target.x -= delta.x / (cam_zoom * sw * 0.5);
             cam_target.y -= delta.y / (cam_zoom * sw * 0.5);
-            cam_target.y = cam_target.y.clamp(-600.0, 1100.0);
+            cam_target.y = cam_target.y.clamp(-600.0, web.scroll_limit_y);
         }
         last_mouse_screen = mouse_screen;
 
@@ -174,14 +174,16 @@ async fn main() {
         };
 
         let mouse_world = camera.screen_to_world(mouse_screen);
-        let mouse_vel = (mouse_world - prev_mouse_world) / dt.max(0.001);
-        prev_mouse_world = mouse_world;
+        let mouse_vel = prev_mouse_world
+            .map(|previous| (mouse_world - previous) / dt.max(0.001))
+            .unwrap_or(Vec2::ZERO);
+        prev_mouse_world = Some(mouse_world);
 
         let camera_half_w = 1.0 / cam_zoom;
 
-        if is_mouse_button_pressed(MouseButton::Left) && !wiki_input_active && mouse_screen.y > 60.0 {
-            let ctrl_held =
-                is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        if is_mouse_button_pressed(MouseButton::Left) && !wiki_input_active && mouse_screen.y > 60.0
+        {
+            let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             if !web.check_hyperlink_click(mouse_world, ctrl_held) {
                 crawlers[0].target_pos = mouse_world;
             }
@@ -246,7 +248,7 @@ async fn main() {
             Color::new(pr, pg, pb, 0.75),
         );
         draw_text(
-            &format!("#{:04}", crawlers[0].specimen_id),
+            format!("#{:04}", crawlers[0].specimen_id),
             badge_x + 12.0,
             badge_y + 25.0,
             19.0,
@@ -268,13 +270,14 @@ async fn main() {
 
         draw_rectangle(0.0, 0.0, sw, 52.0, Color::new(0.02, 0.018, 0.035, 0.92));
         draw_text(
-            &format!(
-                "{} ({})  |  {}  |  {:.0} Hz  |  Wiki: [{}]",
+            format!(
+                "{} ({})  |  {}  |  {:.0} Hz  |  Wiki: [{}]  |  {}",
                 crawlers[0].name,
                 crawlers[0].mood.dominant_mood_name(),
                 crawlers[0].behavior.label(),
                 crawlers[0].root_freq,
-                web.current_title
+                web.current_title,
+                web.source_label
             ),
             18.0,
             21.0,
@@ -327,7 +330,7 @@ async fn main() {
                 Color::new(pr, pg, pb, 0.75),
             );
             draw_text(
-                &format!("{}_", wiki_query),
+                format!("{}_", wiki_query),
                 mx + 30.0,
                 my + 74.0,
                 18.0,
@@ -338,4 +341,3 @@ async fn main() {
         next_frame().await;
     }
 }
-

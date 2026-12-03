@@ -1,9 +1,12 @@
-﻿use crate::audio::{NodeSoundKind, SoundEngine};
+use crate::audio::{NodeSoundKind, SoundEngine};
 use crate::lexicon::{LexiconEngine, SemanticValence};
 use crate::web::{KnowledgeWeb, WordState, WordStyle};
 use ::rand::rngs::StdRng;
 use ::rand::{Rng, SeedableRng};
-use macroquad::prelude::{draw_circle, draw_circle_lines, draw_line, draw_triangle, is_mouse_button_down, Color, MouseButton, Vec2};
+use macroquad::prelude::{
+    draw_circle, draw_circle_lines, draw_line, draw_triangle, is_mouse_button_down, Color,
+    MouseButton, Vec2,
+};
 
 pub const TOTAL_CATALOG_SPECIMENS: usize = 1_111;
 
@@ -149,18 +152,42 @@ pub struct Crawler {
 }
 
 const PREFIXES: [&str; 16] = [
-    "Xeno", "Chitin", "Pyro", "Vortex", "Cryo", "Tesla", "Aether", "Nyx",
-    "Lumen", "Kronos", "Sclero", "Mycel", "Stridul", "Phasmo", "Vex", "Orphic",
+    "Xeno", "Chitin", "Pyro", "Vortex", "Cryo", "Tesla", "Aether", "Nyx", "Lumen", "Kronos",
+    "Sclero", "Mycel", "Stridul", "Phasmo", "Vex", "Orphic",
 ];
 
 const SUFFIXES: [&str; 16] = [
-    "weaver", "clast", "mantis", "leviathan", "scythe", "wyrm", "arachne", "cephalon",
-    "seraph", "isopod", "stalker", "locust", "hydra", "scolopendra", "drifter", "architect",
+    "weaver",
+    "clast",
+    "mantis",
+    "leviathan",
+    "scythe",
+    "wyrm",
+    "arachne",
+    "cephalon",
+    "seraph",
+    "isopod",
+    "stalker",
+    "locust",
+    "hydra",
+    "scolopendra",
+    "drifter",
+    "architect",
 ];
 
 const GLYPHS: [&str; 12] = [
-    "~*ALAWN*~", "~*KAIROS*~", "~*NOEMA*~", "~*SYLPH*~", "~*VEXIL*~", "~*ORPHIC*~",
-    "~*XENON*~", "~*AETHER*~", "~*CHITIN*~", "~*LYRA*~", "~*THALAS*~", "~*MNEME*~",
+    "~*ALAWN*~",
+    "~*KAIROS*~",
+    "~*NOEMA*~",
+    "~*SYLPH*~",
+    "~*VEXIL*~",
+    "~*ORPHIC*~",
+    "~*XENON*~",
+    "~*AETHER*~",
+    "~*CHITIN*~",
+    "~*LYRA*~",
+    "~*THALAS*~",
+    "~*MNEME*~",
 ];
 
 impl Crawler {
@@ -209,7 +236,7 @@ impl Crawler {
 
         let root_freq: f32 = rng.gen_range(58.0_f32..380.0_f32);
         let scale_id: usize = rng.gen_range(0..8);
-        let fm_ratios = [0.5_f32, 1.0, 1.414, 1.5, 2.0, 2.718, 3.0, 4.0];
+        let fm_ratios = [0.5_f32, 1.0, 1.414, 1.5, 2.0, std::f32::consts::E, 3.0, 4.0];
         let fm_ratio = fm_ratios[rng.gen_range(0..fm_ratios.len())];
         let fm_brightness: f32 = rng.gen_range(0.45_f32..2.2_f32);
 
@@ -279,9 +306,21 @@ impl Crawler {
             let scale_w = match taper_mode {
                 0 => 1.0 - frac * 0.55,
                 1 => (frac * std::f32::consts::PI).sin() * 0.6 + 0.55,
-                2 => if s % 2 == 0 { 1.15 } else { 0.72 },
+                2 => {
+                    if s % 2 == 0 {
+                        1.15
+                    } else {
+                        0.72
+                    }
+                }
                 3 => 1.0 - ((frac - 0.5).abs() * 1.1) + 0.35,
-                4 => if s == 0 { 1.35 } else { 0.85 - frac * 0.3 },
+                4 => {
+                    if s == 0 {
+                        1.35
+                    } else {
+                        0.85 - frac * 0.3
+                    }
+                }
                 _ => 0.95,
             };
 
@@ -325,8 +364,8 @@ impl Crawler {
             for p_i in 0..pairs_on_seg {
                 for &side in &[-1.0_f32, 1.0_f32] {
                     let reach: f32 = rng.gen_range(72.0_f32..150.0_f32);
-                    let forward: f32 =
-                        (0.45 - (s as f32 / seg_count.max(1) as f32)) * 52.0 + (p_i as f32 * 24.0 - 12.0);
+                    let forward: f32 = (0.45 - (s as f32 / seg_count.max(1) as f32)) * 52.0
+                        + (p_i as f32 * 24.0 - 12.0);
                     let seg_pos = spine[s].pos;
                     let foot = seg_pos + Vec2::new(forward, side * reach);
 
@@ -448,7 +487,8 @@ impl Crawler {
             tentacles,
             active_beams: Vec::new(),
             vel: Vec2::ZERO,
-            target_pos: spawn_pos + Vec2::new(rng.gen_range(-160.0..160.0), rng.gen_range(-90.0..90.0)),
+            target_pos: spawn_pos
+                + Vec2::new(rng.gen_range(-160.0..160.0), rng.gen_range(-90.0..90.0)),
             phase: 0.0,
             action_cooldown: 0.0,
             wander_timer: 0.0,
@@ -490,17 +530,20 @@ impl Crawler {
     pub fn release_all_tethers(&mut self, web: &mut KnowledgeWeb) {
         for leg in &mut self.legs {
             if let Some(wid) = leg.tethered_word_id.take() {
-                if wid < web.words.len() {
-                    web.words[wid].state = WordState::Plucked {
-                        timer: 0.0,
-                        max_life: 5.5,
-                        filled_highlight: false,
-                    };
+                if let Some(word) = web.words.get_mut(wid) {
+                    if matches!(word.state, WordState::Tethered { .. }) {
+                        word.state = WordState::Plucked {
+                            timer: 0.0,
+                            max_life: 5.5,
+                            filled_highlight: false,
+                        };
+                    }
                 }
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // Splitting the live simulation context is planned with the next architecture pass.
     pub fn update(
         &mut self,
         dt: f32,
@@ -654,8 +697,8 @@ impl Crawler {
 
                     if leg.tether_timer > 1.75 {
                         let mut rng = ::rand::thread_rng();
-                        let fling_dir = right_dir * leg.side
-                            + forward_dir * rng.gen_range(-0.6_f32..0.6_f32);
+                        let fling_dir =
+                            right_dir * leg.side + forward_dir * rng.gen_range(-0.6_f32..0.6_f32);
                         web.words[wid].vel =
                             fling_dir.normalize_or_zero() * rng.gen_range(70.0_f32..150.0_f32);
                         web.words[wid].ang_vel = rng.gen_range(-2.2_f32..2.2_f32);
@@ -905,8 +948,16 @@ impl Crawler {
                             let curr_w = web.words[w_i].text.clone();
                             let mutated =
                                 lexicon.mutate_word_in_context(&mut rng, pp_w, prev_w, &curr_w);
-                            web.words[w_i].text = mutated;
-                            web.words[w_i].mutate_flash = 1.0;
+                            let word = &mut web.words[w_i];
+                            word.text = mutated;
+                            word.clean_word = word
+                                .text
+                                .trim_matches(|c: char| !c.is_alphanumeric() && c != '-')
+                                .to_string();
+                            word.width = (word.text.chars().count() as f32 * word.font_size * 0.49)
+                                .max(12.0);
+                            word.link_target = None;
+                            word.mutate_flash = 1.0;
 
                             self.active_beams.push(ActiveBeam {
                                 from: h_pos,
@@ -943,7 +994,9 @@ impl Crawler {
                     .count();
 
                 for (l_idx, leg) in self.legs.iter_mut().enumerate() {
-                    if leg.tethered_word_id.is_some() || active_tethers >= 5 || self.action_cooldown > 0.0
+                    if leg.tethered_word_id.is_some()
+                        || active_tethers >= 5
+                        || self.action_cooldown > 0.0
                     {
                         continue;
                     }
@@ -1107,14 +1160,49 @@ impl Crawler {
                         ((self.phase * 19.0 + s as f32 * 4.3).sin()) * 16.0
                     };
                     let next = b.from + dir * frac + perp * jitter;
-                    draw_line(prev.x, prev.y, next.x, next.y, 2.8 * alpha, Color::new(br, bg, bb, alpha));
-                    draw_line(prev.x, prev.y, next.x, next.y, 1.2, Color::new(1.0, 1.0, 1.0, alpha));
+                    draw_line(
+                        prev.x,
+                        prev.y,
+                        next.x,
+                        next.y,
+                        2.8 * alpha,
+                        Color::new(br, bg, bb, alpha),
+                    );
+                    draw_line(
+                        prev.x,
+                        prev.y,
+                        next.x,
+                        next.y,
+                        1.2,
+                        Color::new(1.0, 1.0, 1.0, alpha),
+                    );
                     prev = next;
                 }
             } else {
-                draw_line(b.from.x, b.from.y, b.to.x, b.to.y, 10.0 * alpha, Color::new(br, bg, bb, 0.35 * alpha));
-                draw_line(b.from.x, b.from.y, b.to.x, b.to.y, 4.0 * alpha, Color::new(br, bg, bb, 0.98 * alpha));
-                draw_line(b.from.x, b.from.y, b.to.x, b.to.y, 1.6, Color::new(1.0, 1.0, 1.0, alpha));
+                draw_line(
+                    b.from.x,
+                    b.from.y,
+                    b.to.x,
+                    b.to.y,
+                    10.0 * alpha,
+                    Color::new(br, bg, bb, 0.35 * alpha),
+                );
+                draw_line(
+                    b.from.x,
+                    b.from.y,
+                    b.to.x,
+                    b.to.y,
+                    4.0 * alpha,
+                    Color::new(br, bg, bb, 0.98 * alpha),
+                );
+                draw_line(
+                    b.from.x,
+                    b.from.y,
+                    b.to.x,
+                    b.to.y,
+                    1.6,
+                    Color::new(1.0, 1.0, 1.0, alpha),
+                );
             }
         }
 
@@ -1123,7 +1211,14 @@ impl Crawler {
                 if wid < web.words.len() {
                     let w_pos = web.words[wid].pos;
                     let (cr, cg, cb) = web.words[wid].chip_rgb;
-                    draw_line(leg.foot_pos.x, leg.foot_pos.y, w_pos.x, w_pos.y, 2.4, Color::new(cr, cg, cb, 0.95));
+                    draw_line(
+                        leg.foot_pos.x,
+                        leg.foot_pos.y,
+                        w_pos.x,
+                        w_pos.y,
+                        2.4,
+                        Color::new(cr, cg, cb, 0.95),
+                    );
                 }
             }
         }
@@ -1154,7 +1249,14 @@ impl Crawler {
 
                 if i + 1 < tent.nodes.len() {
                     let next = &tent.nodes[i + 1];
-                    draw_line(n.pos.x, n.pos.y, next.pos.x, next.pos.y, 1.8, Color::new(sr, sg, sb, 0.65 + n.excite * 0.35));
+                    draw_line(
+                        n.pos.x,
+                        n.pos.y,
+                        next.pos.x,
+                        next.pos.y,
+                        1.8,
+                        Color::new(sr, sg, sb, 0.65 + n.excite * 0.35),
+                    );
                 }
 
                 let dot_r = 2.4 + n.excite * 2.8;
@@ -1164,9 +1266,30 @@ impl Crawler {
 
         for leg in &self.legs {
             let limb_col = Color::new(sr, sg, sb, 0.78);
-            draw_line(leg.hip_pos.x, leg.hip_pos.y, leg.knee_pos.x, leg.knee_pos.y, 2.0, limb_col);
-            draw_line(leg.knee_pos.x, leg.knee_pos.y, leg.ankle_pos.x, leg.ankle_pos.y, 1.6, limb_col);
-            draw_line(leg.ankle_pos.x, leg.ankle_pos.y, leg.foot_pos.x, leg.foot_pos.y, 1.4, limb_col);
+            draw_line(
+                leg.hip_pos.x,
+                leg.hip_pos.y,
+                leg.knee_pos.x,
+                leg.knee_pos.y,
+                2.0,
+                limb_col,
+            );
+            draw_line(
+                leg.knee_pos.x,
+                leg.knee_pos.y,
+                leg.ankle_pos.x,
+                leg.ankle_pos.y,
+                1.6,
+                limb_col,
+            );
+            draw_line(
+                leg.ankle_pos.x,
+                leg.ankle_pos.y,
+                leg.foot_pos.x,
+                leg.foot_pos.y,
+                1.4,
+                limb_col,
+            );
 
             let joints = [
                 (leg.knee_pos, leg.excite_knee, 15.5),
@@ -1207,9 +1330,30 @@ impl Crawler {
                         let w_dir = Vec2::new(wing_ang.cos(), wing_ang.sin());
                         let tip = seg.pos + w_dir * (seg.width * 2.1);
                         let mid = seg.pos + w_dir * (seg.width * 1.2) - forward * 20.0;
-                        draw_line(seg.pos.x, seg.pos.y, tip.x, tip.y, 1.8, Color::new(lr, lg, lb, 0.65));
-                        draw_line(tip.x, tip.y, mid.x, mid.y, 1.4, Color::new(sr, sg, sb, 0.55));
-                        draw_line(mid.x, mid.y, seg.pos.x, seg.pos.y, 1.4, Color::new(sr, sg, sb, 0.55));
+                        draw_line(
+                            seg.pos.x,
+                            seg.pos.y,
+                            tip.x,
+                            tip.y,
+                            1.8,
+                            Color::new(lr, lg, lb, 0.65),
+                        );
+                        draw_line(
+                            tip.x,
+                            tip.y,
+                            mid.x,
+                            mid.y,
+                            1.4,
+                            Color::new(sr, sg, sb, 0.55),
+                        );
+                        draw_line(
+                            mid.x,
+                            mid.y,
+                            seg.pos.x,
+                            seg.pos.y,
+                            1.4,
+                            Color::new(sr, sg, sb, 0.55),
+                        );
                     }
                 }
                 DorsalStyle::OrbitingSatellites if i % 3 == 0 => {
@@ -1230,14 +1374,28 @@ impl Crawler {
                 DorsalStyle::LateralFins if i % 2 == 0 => {
                     for &side in &[-1.0_f32, 1.0_f32] {
                         let fin = seg.pos + right * (side * seg.width * 0.9) - forward * 9.0;
-                        draw_line(seg.pos.x, seg.pos.y, fin.x, fin.y, 2.2, Color::new(pr, pg, pb, 0.75));
+                        draw_line(
+                            seg.pos.x,
+                            seg.pos.y,
+                            fin.x,
+                            fin.y,
+                            2.2,
+                            Color::new(pr, pg, pb, 0.75),
+                        );
                     }
                 }
                 DorsalStyle::DorsalSpikes => {
                     for &side in &[-1.0_f32, 1.0_f32] {
                         let base = seg.pos + right * (side * seg.width * 0.55);
                         let tip = base + right * (side * 14.0) - forward * 7.0;
-                        draw_line(base.x, base.y, tip.x, tip.y, 1.8, Color::new(lr, lg, lb, 0.9));
+                        draw_line(
+                            base.x,
+                            base.y,
+                            tip.x,
+                            tip.y,
+                            1.8,
+                            Color::new(lr, lg, lb, 0.9),
+                        );
                     }
                 }
                 _ => {}
@@ -1346,13 +1504,29 @@ impl Crawler {
                             let eye = seg.pos
                                 + forward * (outer_l * 0.24)
                                 + right * (side * outer_w * 0.24);
-                            draw_circle(eye.x, eye.y, 4.8 + exc * 2.2, Color::new(1.0, 1.0, 1.0, 1.0));
+                            draw_circle(
+                                eye.x,
+                                eye.y,
+                                4.8 + exc * 2.2,
+                                Color::new(1.0, 1.0, 1.0, 1.0),
+                            );
                         }
                     }
                     HeadStyle::CyclopsLaserLens => {
                         let lens = seg.pos + forward * (outer_l * 0.28);
-                        draw_circle_lines(lens.x, lens.y, 8.5 + exc * 3.5, 2.0, Color::new(lr, lg, lb, 0.98));
-                        draw_circle(lens.x, lens.y, 4.5 + exc * 2.2, Color::new(1.0, 1.0, 1.0, 1.0));
+                        draw_circle_lines(
+                            lens.x,
+                            lens.y,
+                            8.5 + exc * 3.5,
+                            2.0,
+                            Color::new(lr, lg, lb, 0.98),
+                        );
+                        draw_circle(
+                            lens.x,
+                            lens.y,
+                            4.5 + exc * 2.2,
+                            Color::new(1.0, 1.0, 1.0, 1.0),
+                        );
                     }
                     HeadStyle::ArachnidMultiEye => {
                         for e_i in 0..3 {
@@ -1371,10 +1545,23 @@ impl Crawler {
                                 + forward * (outer_l * 0.48)
                                 + right * (side * outer_w * 0.32);
                             let mid = base + forward * 18.0 + right * (side * 9.0);
-                            let tip =
-                                mid + forward * 14.0 - right * (side * (11.0 - pinch * 20.0));
-                            draw_line(base.x, base.y, mid.x, mid.y, 2.6, Color::new(pr, pg, pb, 0.98));
-                            draw_line(mid.x, mid.y, tip.x, tip.y, 2.0, Color::new(1.0, 1.0, 1.0, 0.98));
+                            let tip = mid + forward * 14.0 - right * (side * (11.0 - pinch * 20.0));
+                            draw_line(
+                                base.x,
+                                base.y,
+                                mid.x,
+                                mid.y,
+                                2.6,
+                                Color::new(pr, pg, pb, 0.98),
+                            );
+                            draw_line(
+                                mid.x,
+                                mid.y,
+                                tip.x,
+                                tip.y,
+                                2.0,
+                                Color::new(1.0, 1.0, 1.0, 0.98),
+                            );
                         }
                     }
                     HeadStyle::CrescentCrest | HeadStyle::TriProngCrown => {
@@ -1382,7 +1569,14 @@ impl Crawler {
                             let prong = seg.pos
                                 + forward * (outer_l * 0.52 + 14.0)
                                 + right * (p_i as f32 * outer_w * 0.34);
-                            draw_line(seg.pos.x, seg.pos.y, prong.x, prong.y, 2.0, Color::new(lr, lg, lb, 0.96));
+                            draw_line(
+                                seg.pos.x,
+                                seg.pos.y,
+                                prong.x,
+                                prong.y,
+                                2.0,
+                                Color::new(lr, lg, lb, 0.96),
+                            );
                             draw_circle(prong.x, prong.y, 3.0, Color::new(1.0, 1.0, 1.0, 1.0));
                         }
                     }
@@ -1450,4 +1644,30 @@ pub fn draw_rotated_rect(
     draw_line(p1.x, p1.y, p2.x, p2.y, stroke_thickness, stroke);
     draw_line(p2.x, p2.y, p3.x, p3.y, stroke_thickness, stroke);
     draw_line(p3.x, p3.y, p0.x, p0.y, stroke_thickness, stroke);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_boundaries_and_specimen_generation_are_deterministic() {
+        assert_eq!(TOTAL_CATALOG_SPECIMENS, 1_111);
+        assert_eq!(Crawler::from_catalog_id(0, Vec2::ZERO).specimen_id, 1);
+        assert_eq!(
+            Crawler::from_catalog_id(TOTAL_CATALOG_SPECIMENS + 1, Vec2::ZERO).specimen_id,
+            TOTAL_CATALOG_SPECIMENS
+        );
+
+        let first = Crawler::from_catalog_id(847, Vec2::new(12.0, -9.0));
+        let second = Crawler::from_catalog_id(847, Vec2::new(12.0, -9.0));
+        assert_eq!(first.name, second.name);
+        assert_eq!(first.behavior, second.behavior);
+        assert_eq!(first.spine.len(), second.spine.len());
+        assert_eq!(first.primary_rgb, second.primary_rgb);
+        assert_eq!(first.root_freq, second.root_freq);
+        assert!(!first.spine.is_empty());
+        assert!(first.root_freq.is_finite());
+        assert!(first.spine.iter().all(|segment| segment.width.is_finite()));
+    }
 }

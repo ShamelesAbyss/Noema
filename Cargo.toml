@@ -1,7 +1,11 @@
 ﻿[package]
 name = "noema"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+description = "An experimental generative desktop environment for procedural life, language, and knowledge exploration"
+license = "MIT"
+repository = "https://github.com/ShamelesAbyss/Noema"
+readme = "README.md"
 
 [dependencies]
 macroquad = "0.4"
