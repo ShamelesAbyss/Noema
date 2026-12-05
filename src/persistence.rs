@@ -257,12 +257,13 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        for (cmd, args) in [
-            ("wl-copy", &[][..]),
-            ("xclip", &["-selection", "clipboard"][..]),
-            ("xsel", &["--clipboard", "--input"][..]),
-            ("pbcopy", &[][..]),
-        ] {
+        let tools: [(&str, &[&str]); 4] = [
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+            ("pbcopy", &[]),
+        ];
+        for (cmd, args) in tools {
             if let Ok(mut child) = Command::new(cmd).args(args).stdin(Stdio::piped()).spawn() {
                 if let Some(mut stdin) = child.stdin.take() {
                     let _ = stdin.write_all(text.as_bytes());
@@ -295,16 +296,18 @@ pub fn read_from_clipboard() -> Result<String, String> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        for (cmd, args) in [
-            ("wl-paste", &[][..]),
-            ("xclip", &["-selection", "clipboard", "-o"][..]),
-            ("xsel", &["--clipboard", "--output"][..]),
-            ("pbpaste", &[][..]),
-        ] {
-            if let Ok(out) = Command::new(cmd).args(args).output() {
-                if out.status.success() {
+        let tools: [(&str, &[&str]); 4] = [
+            ("wl-paste", &[]),
+            ("xclip", &["-selection", "clipboard", "-o"]),
+            ("xsel", &["--clipboard", "--output"]),
+            ("pbpaste", &[]),
+        ];
+        for (cmd, args) in tools {
+            match Command::new(cmd).args(args).output() {
+                Ok(out) if out.status.success() => {
                     return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
                 }
+                _ => {}
             }
         }
         Err("No clipboard utility found".to_string())
