@@ -442,7 +442,7 @@ const FM_RATIOS: [f32; 10] = [
     1.0,
     std::f32::consts::SQRT_2,
     1.5,
-    1.618_034,
+    std::f32::consts::GOLDEN_RATIO,
     2.0,
     2.5,
     std::f32::consts::E,
