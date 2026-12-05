@@ -1,6 +1,6 @@
 [package]
 name = "noema-core"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Deterministic compositional genome, anatomy, and profile core for NOEMA"
 license = "MIT"

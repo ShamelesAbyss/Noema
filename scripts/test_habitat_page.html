@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Bioluminescence &amp; Living Typography — NOEMA Habitat Test</title>
+  <style>
+    body {
+      max-width: 820px;
+      margin: 40px auto;
+      padding: 0 24px 80px;
+      font: 17px/1.65 Georgia, serif;
+      background: #faf9f6;
+      color: #1c1d22;
+    }
+    h1, h2 { font-family: system-ui, sans-serif; color: #11131a; }
+    .hero { display: flex; gap: 24px; align-items: flex-start; margin: 20px 0; }
+    .hero img { width: 220px; height: 160px; border-radius: 8px; border: 1px solid #d4d7e0; }
+    .sensitive-box {
+      margin-top: 28px;
+      padding: 14px;
+      border: 1px dashed #c8ccd6;
+      border-radius: 8px;
+      background: #f1f3f8;
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+    }
+    a { color: #2b4fd8; }
+  </style>
+</head>
+<body>
+  <h1>Bioluminescence in Oceanic Ecosystems</h1>
+  <p>
+    Bioluminescence is the production and emission of light by a living organism across marine
+    habitats, nocturnal forests, and subterranean caverns. Through luciferin oxidation catalyzed by
+    luciferase enzymes, organisms weave radiant signals across darkness.
+  </p>
+  <div class="hero">
+    <img id="sample-img" alt="Luminous Abyssal Diagram" />
+    <div>
+      <h2>Optical Ecology &amp; Signaling</h2>
+      <p>
+        Deep-sea cephalopods, <a href="#siphonophores">siphonophores</a>, and
+        <a href="#ctenophores">ctenophores</a> coordinate rhythmic pulses along translucent bodies,
+        turning communication into kinetic geometry.
+      </p>
+    </div>
+  </div>
+  <h2>Typography as a Living Substrate</h2>
+  <p>
+    Within NOEMA, ordinary webpages become temporary ecological substrates. Organisms trace
+    paragraphs, pluck resonant words into delicate orbits, anchor silk filaments across headings,
+    and carry visual proxies without altering the underlying website.
+  </p>
+  <div class="sensitive-box">
+    <strong>Sensitive Field Exclusion Test:</strong>
+    <input type="password" value="never-scanned-secret" aria-label="Password" />
+    <button type="button">Protected Action</button>
+  </div>
+
+  <script>
+    // Generate a safe same-origin data-URL image for visual proxy transport testing
+    const c = document.createElement("canvas");
+    c.width = 220; c.height = 160;
+    const g = c.getContext("2d");
+    g.fillStyle = "#0b1022";
+    g.fillRect(0, 0, 220, 160);
+    g.strokeStyle = "#6cead8";
+    g.lineWidth = 2;
+    for (let r = 18; r <= 66; r += 16) {
+      g.beginPath(); g.arc(110, 80, r, 0, Math.PI * 2); g.stroke();
+    }
+    document.getElementById("sample-img").src = c.toDataURL("image/png");
+  </script>
+  <script src="/extension/src/genome.js"></script>
+  <script src="/extension/src/dom_habitat.js"></script>
+  <script src="/extension/src/audio_web.js"></script>
+  <script src="/extension/src/sim_overlay.js"></script>
+  <script>
+    window.addEventListener("load", () => {
+      const g1 = window.NoemaGenome.generateGenomeFromSeed(0x7E9C4A1F82B6D305n);
+      const g2 = window.NoemaGenome.generateGenomeFromSeed(0xC26F556085B882A8n);
+      window.__NOEMA_HABITAT__.dispatch({ type: "NOEMA_RELEASE", genome: g1 });
+      window.__NOEMA_HABITAT__.dispatch({ type: "NOEMA_RELEASE", genome: g2 });
+      window.__noemaTestReady = true;
+    });
+  </script>
+</body>
+</html>

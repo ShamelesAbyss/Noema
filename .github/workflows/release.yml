@@ -33,6 +33,45 @@ jobs:
       - run: cargo test --workspace --all-targets
         name: Run automated tests
 
+  extension-parity:
+    name: Extension genome parity gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: Swatinem/rust-cache@v2
+      - name: Verify Rust-vs-JS genome parity
+        run: node scripts/test_genome_parity.mjs
+      - name: Verify extension bundle tests
+        run: node scripts/test_extension_bundle.mjs
+
+  package-extension:
+    name: Package Chromium extension
+    needs: [verify, extension-parity]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package Chromium extension archive
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          name="NOEMA-${version}-chromium-extension"
+          mkdir -p "$name"
+          cp -r extension/* "$name/"
+          cp LICENSE CHANGELOG.md "$name/"
+          (cd "$name" && zip -r "../$name.zip" .)
+          sha256sum "$name.zip" > "$name.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-extension
+          path: |
+            NOEMA-*-chromium-extension.zip
+            NOEMA-*-chromium-extension.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     name: Package ${{ matrix.platform }}
     needs: verify
@@ -91,7 +130,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [verify, build]
+    needs: [verify, extension-parity, build, package-extension]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -123,6 +162,8 @@ jobs:
           test -s dist/NOEMA-*-windows-x64.zip.sha256
           test -s dist/NOEMA-*-linux-x64.tar.gz
           test -s dist/NOEMA-*-linux-x64.tar.gz.sha256
+          test -s dist/NOEMA-*-chromium-extension.zip
+          test -s dist/NOEMA-*-chromium-extension.zip.sha256
           cd dist
           sha256sum --check *.sha256
       - name: Publish release with compiled binaries

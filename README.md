@@ -1,37 +1,44 @@
-﻿# NOEMA // Genesis
+﻿# NOEMA // Habitat
 
 [![NOEMA CI](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-NOEMA is an open-source, experimental Rust ecosystem where procedurally generated geometric lifeforms inhabit human knowledge and interact with living typography. It combines a deterministic compositional genome (`GENOME_VERSION = 2`), eight distinct anatomical topologies, modular composable capabilities, persistent digital companionship, live Wikipedia exploration, Markov-style text mutation, and a custom 48-voice FM synthesizer.
+NOEMA is an open-source digital art ecosystem where procedurally generated geometric lifeforms inhabit human knowledge and interact with the visual fabric of the Internet. It pairs a native Rust desktop Sanctuary with a Chromium-compatible browser extension sharing a deterministic compositional genome (`GENOME_VERSION = 2`), portable companion files (`.noema.json`), and generative FM sound.
 
-**Current release:** [v0.3.0 — Genesis](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.3.0)
+**Current release:** [v0.4.0 — Habitat](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.4.0)
 
 **Repository:** [github.com/ShamelesAbyss/Noema](https://github.com/ShamelesAbyss/Noema)
 
-## Watch & Preview NOEMA
+## Preview NOEMA
 
-[![Watch the NOEMA gameplay and audio demo](https://img.shields.io/badge/Watch-gameplay%20%2B%20audio%20demo-7b61ff?style=for-the-badge)](assets/demo.mp4)
-
-| Sanctuary Multi-Organism Habitat | Anatomical Specimen Inspector |
+| Native Desktop Sanctuary | Live Webpage Habitat Extension |
 | --- | --- |
-| ![NOEMA v0.3.0 Sanctuary](assets/screenshots/v0.3.0-sanctuary.png) | ![NOEMA v0.3.0 Inspector](assets/screenshots/v0.3.0-inspector.png) |
+| ![NOEMA Sanctuary](assets/screenshots/v0.3.0-emergence.png) | ![NOEMA Web Habitat](assets/screenshots/v0.4.0-web-habitat.png) |
 
-| Sanctuary & Collection Drawer | Multi-Topology Emergence |
+| Anatomical Specimen Inspector | Browser Extension Popup |
 | --- | --- |
-| ![NOEMA v0.3.0 Gallery](assets/screenshots/v0.3.0-gallery.png) | ![NOEMA v0.3.0 Emergence](assets/screenshots/v0.3.0-emergence.png) |
+| ![NOEMA Inspector](assets/screenshots/v0.3.0-inspector.png) | ![NOEMA Extension Popup](assets/screenshots/v0.4.0-extension-popup.png) |
 
-The repository also includes an earlier recorded gameplay and FM-audio demonstration at [`assets/demo.mp4`](assets/demo.mp4).
+The repository also includes an earlier gameplay and FM-audio demonstration recording at [`assets/demo.mp4`](assets/demo.mp4).
 
-## What is implemented in v0.3.0
+## What is implemented
 
-- **Compositional Procedural Genome (`crates/noema-core`).** Abandons fixed archetypes in favor of a deterministic, versioned genome (`GENOME_VERSION = 2`) backed by a portable `SplitMix64` PRNG. Organisms combine 8 structural body topologies (`ArthropodChain`, `SerpentineRibbon`, `RadialMedusa`, `BranchingDendrite`, `AsymmetricAutomaton`, `FractalLattice`, `PolyCoreColony`, `TensegrityWeb`), 10 chamber geometries, 9 head morphologies, 7 dorsal structures, 5 material appearances, 8 locomotion modes, harmonic palettes, and 2–4 modular capabilities (`WordPlucker`, `OrbitalAttractor`, `SilkWeaver`, `ArcResonator`, `CymaticSculptor`, `ImageCarrier`, `ThermalEtcher`, `HyperlinkExplorer`, `SymbioticCommunicator`).
-- **Hexadecimal Genetic Seeds & Founding 1,111 Catalog.** Every specimen displays a prominent `0x...` 64-bit hex seed (`0x7E9C4A1F82B6D305`). Copy seeds (`C`), enter any hex seed or `#1`–`#1111` Founding ID (`G`) to regenerate the exact creature, generate unrestricted new organisms (`R` / `Space`), mutate descendants (`U`), or crossbreed coexisting companions (`X`) without destroying the parents.
-- **Personal Digital Companions & Persistence.** Name organisms (`N`), save favorites (`B`), maintain a personal collection across restarts (`collection.json`), inspect personality drift and discovery memory journals (`V`), and export/import portable `noema.specimen.v2` `.noema.json` files (`E` / `I`).
-- **Multi-Organism Desktop Sanctuary.** Run multiple coexisting organisms (`+` / `-`), click any creature to focus it, watch peer-to-peer symbiotic filaments and harmonic duets, or enter Minimal Observation Mode (`H`) to watch organisms without HUD clutter.
-- **Evolved 48-Voice FM Synthesizer.** Features 12 harmonic/modal scales, 6 `TimbreFamily` profiles (`GlassBell`, `ChitinPercussion`, `HarmonicPad`, `CrystallinePluck`, `SubResonator`, `WindFilament`), spatial panning, master volume (`[` / `]`), muting (`M`), and graceful silent fallback when no audio device is present.
-- **Live Wikipedia Habitat.** Retrieves plain-text extracts and source link titles from the English Wikipedia MediaWiki API asynchronously, keeping NOEMA-generated mutations, synthesis text, and visuals strictly distinct from source content.
+- **Compositional Procedural Genome (`crates/noema-core` + `extension/src/genome.js`).** Deterministic `SplitMix64` generator (`GENOME_VERSION = 2`) with verified Rust-vs-JavaScript parity (`scripts/test_genome_parity.mjs`). Organisms combine 8 body topologies (`ArthropodChain`, `SerpentineRibbon`, `RadialMedusa`, `BranchingDendrite`, `AsymmetricAutomaton`, `FractalLattice`, `PolyCoreColony`, `TensegrityWeb`), 10 chamber geometries, 9 head morphologies, 7 dorsal structures, 5 material appearances, 8 locomotion styles, harmonic palettes, and 2–4 modular capabilities (`WordPlucker`, `OrbitalAttractor`, `SilkWeaver`, `ArcResonator`, `CymaticSculptor`, `ImageCarrier`, `ThermalEtcher`, `HyperlinkExplorer`, `SymbioticCommunicator`).
+- **Hexadecimal Genetic Seeds & Founding 1,111 Catalog.** Every specimen displays a prominent `0x...` 64-bit hex seed (`0x7E9C4A1F82B6D305`). Copy seeds, enter any hex seed or `#1`–`#1111` Founding ID to regenerate the exact creature, spawn unrestricted procedural organisms, mutate descendants, or crossbreed companions without destroying parents.
+- **The Internet as a Habitat (Chromium Browser Extension, `extension/`).** Manifest V3 extension using explicit user-activated permissions (`activeTab`, `scripting`, `storage`). Release organisms onto standard `http://` or `https://` webpages (Wikipedia, articles, documentation, galleries) in an isolated Shadow-DOM canvas overlay: organisms traverse visible headings and paragraphs, pluck and orbit words, weave luminous silk threads, carry translucent image proxies, respond to pointer movement with Web Audio FM synthesis, and recall cleanly without ever modifying remote websites or scanning sensitive inputs (`input[type="password"]`, forms, `[contenteditable]`).
+- **Personal Digital Companions & Portable Bundles.** Name companions, save favorites, maintain persistent collections and memory journals (`collection.json` on desktop, `chrome.storage.local` in browser), and transfer specimens seamlessly between desktop and browser using `.noema.json` (`noema.specimen.v2`).
+- **Native Desktop Sanctuary & Evolved 48-Voice FM Synthesizer.** Multi-organism simulation (`+` / `-`), peer symbiotic filaments, 12 harmonic/modal scales, 6 `TimbreFamily` voices, quality presets (`Low`, `Balanced`, `High`, `Ultra`), volume/mute controls, Minimal Observation Mode (`H`), Anatomical Inspector (`V`), Gallery (`L`), and native PNG screenshots (`F12`).
+- **Live Wikipedia Habitat.** Retrieves plain-text extracts and source link titles asynchronously from the English Wikipedia MediaWiki API, keeping NOEMA-generated mutations, synthesis text, and visuals strictly distinct from source content.
 
-## Controls
+## Browser Extension Installation (Unpacked Developer Mode)
+
+NOEMA's Chromium extension is distributed via source and GitHub Releases (`NOEMA-<version>-chromium-extension.zip`). **It is not currently published on the Chrome Web Store.**
+
+1. Download and extract `NOEMA-0.4.0-chromium-extension.zip` from the [GitHub Releases page](https://github.com/ShamelesAbyss/Noema/releases), or use the [`extension/`](extension/README.md) directory directly from this repository.
+2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) and enable **Developer mode**.
+3. Click **Load unpacked** and select the extracted extension directory.
+4. Visit any standard `http://` or `https://` webpage, open **NOEMA // Habitat** from the toolbar, and click **Release on Page**. Restricted browser pages (`chrome://`, Chrome Web Store, `edge://`) fail gracefully.
+
+## Desktop Controls
 
 | Input | Action |
 | --- | --- |
@@ -52,21 +59,25 @@ The repository also includes an earlier recorded gameplay and FM-audio demonstra
 | **Tab / P / O** | Search Wikipedia / Cycle featured topic / Open active article in browser |
 | **M / [ / ]** | Mute audio / Decrease or increase master volume |
 
-## Download a desktop build
+## Download a build
 
-Open the [GitHub Releases page](https://github.com/ShamelesAbyss/Noema/releases) and download the package for Windows x64 or Linux x64. Each release archive includes the compiled executable, `README.md`, `LICENSE`, `CHANGELOG.md`, and a `.sha256` checksum file.
+Open the [GitHub Releases page](https://github.com/ShamelesAbyss/Noema/releases) to download:
+- `NOEMA-<version>-windows-x64.zip` (native Windows x64 executable)
+- `NOEMA-<version>-linux-x64.tar.gz` (Linux x64 executable)
+- `NOEMA-<version>-chromium-extension.zip` (unpacked Chromium Manifest V3 extension)
 
-## Build from source
+Each archive includes a `.sha256` checksum sidecar.
 
-Install a current stable Rust toolchain and clone the repository:
+## Build & verify from source
 
 ```sh
 git clone https://github.com/ShamelesAbyss/Noema.git
 cd Noema
 cargo run --release
+node scripts/test_genome_parity.mjs
 ```
 
-On Debian/Ubuntu Linux, install the ALSA development package before building:
+On Debian/Ubuntu Linux, install ALSA development headers before building:
 
 ```sh
 sudo apt-get install build-essential pkg-config libasound2-dev
@@ -74,9 +85,9 @@ sudo apt-get install build-essential pkg-config libasound2-dev
 
 ## Current limitations
 
-- Real-webpage browser habitation via a Chromium extension is planned for the next milestone (`v0.4.0 — Habitat`).
-- Wikipedia article extracts are not cached across launches, so article navigation requires connectivity (the synthetic startup seed still runs offline).
-- Automated CI validates formatting, Clippy, unit/integration tests, and compilation; physical GPU/audio verification has been performed on Windows 11 x64 (`i9-14900HX`, `RTX 4070 Laptop GPU`) and remains recommended when running on other hardware.
+- The Chromium extension is loaded via Developer Mode (`Load unpacked`) and does not claim Chrome Web Store review or approval.
+- Cross-origin webpage images (`<img>` without CORS headers) render as luminous geometric frame proxies rather than pixel clones due to browser canvas tainting rules.
+- Desktop Wikipedia extracts remain session-only and are not cached offline across launches.
 
 See [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md), [the architecture notes](docs/ARCHITECTURE.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for more.
 

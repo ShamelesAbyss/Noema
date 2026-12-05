@@ -36,7 +36,7 @@ enum ModalInput {
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: "NOEMA // Genesis".to_owned(),
+        window_title: "NOEMA // Habitat".to_owned(),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,

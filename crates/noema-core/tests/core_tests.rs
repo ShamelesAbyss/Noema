@@ -124,4 +124,12 @@ fn specimen_bundle_roundtrip_preserves_identity_and_memories() {
     assert_eq!(restored.profile.custom_name.as_deref(), Some("Vespera"));
     assert!(restored.profile.favorite);
     assert_eq!(restored.profile.words_harvested, 1);
+
+    // Also verify string-encoded hex/decimal seeds exported from browser JS deserialize cleanly
+    let hex_seed_json = json.replace(
+        &format!("\"seed\": {}", genome.seed),
+        &format!("\"seed\": \"{}\"", genome.hex_seed()),
+    );
+    let restored_from_hex = SpecimenBundle::from_json_str(&hex_seed_json).unwrap();
+    assert_eq!(restored_from_hex.genome, genome);
 }

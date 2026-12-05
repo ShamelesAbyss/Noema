@@ -1,6 +1,33 @@
 use crate::rng::SplitMix64;
 use crate::{FOUNDING_CATALOG_COUNT, GENOME_VERSION};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+fn deserialize_seed_u64<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum SeedRepr {
+        Int(u64),
+        Str(String),
+    }
+
+    match SeedRepr::deserialize(deserializer)? {
+        SeedRepr::Int(v) => Ok(v),
+        SeedRepr::Str(s) => {
+            let trimmed = s.trim();
+            if let Some(hex) = trimmed
+                .strip_prefix("0x")
+                .or_else(|| trimmed.strip_prefix("0X"))
+            {
+                u64::from_str_radix(hex, 16).map_err(serde::de::Error::custom)
+            } else {
+                trimmed.parse::<u64>().map_err(serde::de::Error::custom)
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeedSpec {
@@ -50,10 +77,21 @@ pub fn parse_seed_input(input: &str) -> Result<SeedSpec, String> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum GenomeOrigin {
-    FoundingCatalog { catalog_id: u16 },
+    FoundingCatalog {
+        catalog_id: u16,
+    },
     Procedural,
-    Mutated { parent_seed: u64, rate: f32 },
-    Crossbred { parent_a: u64, parent_b: u64 },
+    Mutated {
+        #[serde(deserialize_with = "deserialize_seed_u64")]
+        parent_seed: u64,
+        rate: f32,
+    },
+    Crossbred {
+        #[serde(deserialize_with = "deserialize_seed_u64")]
+        parent_a: u64,
+        #[serde(deserialize_with = "deserialize_seed_u64")]
+        parent_b: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -366,6 +404,7 @@ pub struct AnatomyGenes {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Genome {
     pub generator_version: u32,
+    #[serde(deserialize_with = "deserialize_seed_u64")]
     pub seed: u64,
     pub origin: GenomeOrigin,
     pub species_name: String,

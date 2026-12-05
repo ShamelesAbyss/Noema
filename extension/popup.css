@@ -1,0 +1,218 @@
+:root {
+  color-scheme: dark;
+  --bg: #080910;
+  --panel: #101321;
+  --border: rgba(120, 185, 255, 0.24);
+  --text: #e8eefc;
+  --muted: #8b98b8;
+  --accent: #6cead8;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  width: 356px;
+  padding: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: 12.5px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.sub { color: var(--muted); font-size: 11px; }
+
+.audio-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#vol-slider { width: 64px; accent-color: var(--accent); }
+
+.preview-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+#preview-canvas {
+  width: 100%;
+  height: 116px;
+  display: block;
+  border-radius: 6px;
+  background: #05060b;
+  margin-bottom: 8px;
+}
+
+.identity-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.org-name { font-weight: 600; font-size: 14px; }
+.org-meta { color: var(--muted); font-size: 11.5px; }
+
+.swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.4);
+}
+
+.seed-bar, .seed-input-row, .rename-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.seed-hex {
+  flex: 1;
+  background: #06070d;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+input[type="text"] {
+  flex: 1;
+  background: #06070d;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+input[type="text"]:focus { border-color: var(--accent); }
+
+.cap-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.cap-pill {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(108, 234, 216, 0.12);
+  border: 1px solid rgba(108, 234, 216, 0.28);
+  color: #bceee6;
+}
+
+.actions-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+button, .file-label {
+  cursor: pointer;
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  text-align: center;
+}
+
+button:hover, .file-label:hover { border-color: var(--accent); }
+
+.primary-btn {
+  background: rgba(108, 234, 216, 0.18);
+  border-color: rgba(108, 234, 216, 0.55);
+  color: #d6fff8;
+  font-weight: 600;
+}
+
+.danger-btn {
+  background: rgba(255, 100, 120, 0.14);
+  border-color: rgba(255, 100, 120, 0.45);
+  color: #ffc2cb;
+}
+
+.mini-btn, .icon-btn {
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.status-bar {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255,255,255,0.04);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.collection-sec {
+  margin-top: 10px;
+  border-top: 1px solid rgba(255,255,255,0.08);
+  padding-top: 8px;
+}
+
+.col-hdr {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.col-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.col-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 6px;
+  padding: 5px 8px;
+  gap: 6px;
+}
+
+.col-main {
+  flex: 1;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.col-title { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.col-seed { font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; color: var(--muted); }

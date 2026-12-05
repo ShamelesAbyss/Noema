@@ -2,6 +2,26 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.4.0] — Habitat — 2026-12-05
+
+### Added
+- **Chromium-Compatible Manifest V3 Browser Extension (`extension/`):**
+  - Explicit user-activated webpage habitation (`activeTab`, `scripting`, `storage`) with graceful rejection on restricted browser pages.
+  - Non-destructive visible DOM geometry scanner (`extension/src/dom_habitat.js`) detecting visible words (`Range` rects), headings (`h1`–`h4`), hyperlinks, and images while strictly excluding `input`, `textarea`, `select`, `button`, `form`, `[contenteditable]`, `[type="password"]`, and sensitive fields.
+  - Isolated Shadow-DOM canvas overlay (`extension/src/sim_overlay.js`) supporting multi-organism coexistence across all 8 topologies, word plucking & orbiting, silk weaving across paragraphs, translucent visual image proxy transport, pointer responsiveness, live synthesis bar, and 100% reversible **Recall & Restore**.
+  - Web Audio procedural FM synthesizer (`extension/src/audio_web.js`) matching NOEMA's 12 harmonic scales and 6 `TimbreFamily` voices with gesture-gated activation, volume slider, and mute toggle.
+  - Popup studio UI (`popup.html`, `popup.css`, `popup.js`) with live organism preview canvas, `0x...` hex seed display/copy/entry, Random, Mutate, Crossbreed, Naming, Personal Collection (`chrome.storage.local`), and `.noema.json` import/export interoperable with the desktop Sanctuary.
+- **Cross-Runtime Rust-vs-JS Genome Parity Gates:** Added `scripts/test_genome_parity.mjs` and `scripts/test_extension_bundle.mjs` verifying 100% deterministic parity between `crates/noema-core` and `extension/src/genome.js`, integrated into `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
+- **Automated Chromium Extension Release Packaging:** `.github/workflows/release.yml` now packages and verifies `NOEMA-<version>-chromium-extension.zip` + `.sha256` alongside Windows x64 and Linux x64 desktop packages.
+
+### Changed
+- Updated `Genome` seed deserialization in `crates/noema-core/src/genome.rs` to accept both `u64` JSON integers and `"0x..."`/decimal string representations for seamless `.noema.json` cross-environment exchange.
+- Updated desktop window title to `NOEMA // Habitat`.
+
+### Known limitations
+- Extension is distributed as an unpacked archive / GitHub Release zip and is not published on the Chrome Web Store.
+- Cross-origin `<img>` elements without CORS headers appear as luminous geometric proxy frames when carried by an organism.
+
 ## [0.3.0] — Genesis — 2026-12-05
 
 ### Added

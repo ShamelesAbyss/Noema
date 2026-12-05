@@ -30,6 +30,21 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --all-targets
 
+  extension-parity:
+    name: Browser extension genome parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: Swatinem/rust-cache@v2
+      - name: Verify Rust-vs-JS genome parity
+        run: node scripts/test_genome_parity.mjs
+      - name: Verify extension bundle tests
+        run: node scripts/test_extension_bundle.mjs
+
   build:
     name: Build ${{ matrix.platform }}
     needs: quality

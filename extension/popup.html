@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOEMA // Habitat</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="hdr">
+    <div>
+      <div class="brand">NOEMA // HABITAT</div>
+      <div class="sub">Living Web Organisms</div>
+    </div>
+    <div class="audio-row">
+      <button id="btn-mute" class="icon-btn" title="Mute / Unmute">Sound On</button>
+      <input id="vol-slider" type="range" min="0" max="100" value="45" title="Volume" />
+    </div>
+  </header>
+
+  <section class="preview-card">
+    <canvas id="preview-canvas" width="320" height="120"></canvas>
+    <div class="identity-row">
+      <div>
+        <div id="org-name" class="org-name">Kronosweaver</div>
+        <div id="org-meta" class="org-meta">Arthropod Chain · Glass Bell</div>
+      </div>
+      <div id="org-swatch" class="swatch"></div>
+    </div>
+
+    <div class="seed-bar">
+      <code id="seed-display" class="seed-hex">0x7E9C4A1F82B6D305</code>
+      <button id="btn-copy-seed" class="mini-btn">Copy</button>
+    </div>
+
+    <div class="seed-input-row">
+      <input id="seed-input" type="text" placeholder="Enter 0x... hex seed or #1..#1111" spellcheck="false" />
+      <button id="btn-load-seed" class="mini-btn">Load</button>
+    </div>
+
+    <div class="cap-pills" id="cap-pills"></div>
+  </section>
+
+  <section class="actions-grid">
+    <button id="btn-release" class="primary-btn">Release on Page</button>
+    <button id="btn-recall" class="danger-btn">Recall &amp; Restore</button>
+    <button id="btn-random" class="btn">Random</button>
+    <button id="btn-mutate" class="btn">Mutate</button>
+    <button id="btn-crossbreed" class="btn">Crossbreed</button>
+    <button id="btn-save" class="btn">Save Companion</button>
+  </section>
+
+  <section class="rename-row">
+    <input id="name-input" type="text" maxlength="32" placeholder="Name this companion..." />
+    <button id="btn-rename" class="mini-btn">Name</button>
+    <button id="btn-export" class="mini-btn">Export</button>
+    <label class="mini-btn file-label">
+      Import
+      <input id="file-import" type="file" accept=".json,.noema.json" hidden />
+    </label>
+  </section>
+
+  <div id="status-bar" class="status-bar">Ready. Open any http/https webpage and click Release on Page.</div>
+
+  <section class="collection-sec">
+    <div class="col-hdr">
+      <span>Saved Collection</span>
+      <span id="col-count">0</span>
+    </div>
+    <ul id="collection-list" class="col-list"></ul>
+  </section>
+
+  <script src="src/genome.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
