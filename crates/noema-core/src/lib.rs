@@ -1,0 +1,23 @@
+pub mod anatomy;
+pub mod genome;
+pub mod profile;
+pub mod rng;
+pub mod vec2;
+
+pub const GENOME_VERSION: u32 = 2;
+pub const FOUNDING_CATALOG_COUNT: u16 = 1_111;
+pub const SPECIMEN_BUNDLE_SCHEMA: &str = "noema.specimen.v2";
+
+pub use anatomy::{
+    ArticulatedLimb, BodyNode, BodyRig, ElasticLink, LinkKind, TendrilChain, TendrilNode,
+    TrailSample,
+};
+pub use genome::{
+    format_hex_seed, founding_seed, parse_seed_input, AnatomyGenes, BodyTopology, CapabilityGene,
+    CapabilityKind, ChamberGeometry, ColorPalette, DorsalStructure, Genome, GenomeOrigin,
+    HeadMorphology, LocomotionStyle, MaterialAppearance, SeedSpec, SonicGenome, SymmetryMode,
+    TimbreFamily,
+};
+pub use profile::{MemoryFragment, OrganismProfile, PersonalityVector, SpecimenBundle};
+pub use rng::SplitMix64;
+pub use vec2::Vec2;

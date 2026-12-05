@@ -1,6 +1,10 @@
-﻿[package]
+﻿[workspace]
+members = [".", "crates/noema-core"]
+resolver = "2"
+
+[package]
 name = "noema"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "An experimental generative desktop environment for procedural life, language, and knowledge exploration"
 license = "MIT"
@@ -8,6 +12,7 @@ repository = "https://github.com/ShamelesAbyss/Noema"
 readme = "README.md"
 
 [dependencies]
+noema-core = { path = "crates/noema-core" }
 macroquad = "0.4"
 rodio = { version = "0.17", default-features = false }
 rand = "0.8"

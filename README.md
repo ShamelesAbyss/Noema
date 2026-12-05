@@ -1,54 +1,60 @@
-﻿# NOEMA // Awakening
+﻿# NOEMA // Genesis
 
 [![NOEMA CI](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-NOEMA is an experimental Rust desktop environment where procedural arthropod-like lifeforms roam a typographic knowledge canvas. It combines deterministic specimen generation, live Wikipedia exploration, word-level interactions, Markov-style text mutation, and a custom 48-voice FM sound engine. It is an artful exploratory instrument—not a taxonomy database or a scientific visualization tool.
+NOEMA is an open-source, experimental Rust ecosystem where procedurally generated geometric lifeforms inhabit human knowledge and interact with living typography. It combines a deterministic compositional genome (`GENOME_VERSION = 2`), eight distinct anatomical topologies, modular composable capabilities, persistent digital companionship, live Wikipedia exploration, Markov-style text mutation, and a custom 48-voice FM synthesizer.
 
-**Current release:** [v0.2.0 — Awakening](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.2.0)
+**Current release:** [v0.3.0 — Genesis](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.3.0)
 
 **Repository:** [github.com/ShamelesAbyss/Noema](https://github.com/ShamelesAbyss/Noema)
 
-## Watch NOEMA
+## Watch & Preview NOEMA
 
 [![Watch the NOEMA gameplay and audio demo](https://img.shields.io/badge/Watch-gameplay%20%2B%20audio%20demo-7b61ff?style=for-the-badge)](assets/demo.mp4)
 
-The repository includes a recorded gameplay and FM-audio demonstration at [`assets/demo.mp4`](assets/demo.mp4). It is a demonstration recording, not a live web build.
+| Sanctuary Multi-Organism Habitat | Anatomical Specimen Inspector |
+| --- | --- |
+| ![NOEMA v0.3.0 Sanctuary](assets/screenshots/v0.3.0-sanctuary.png) | ![NOEMA v0.3.0 Inspector](assets/screenshots/v0.3.0-inspector.png) |
 
-## What is implemented
+| Sanctuary & Collection Drawer | Multi-Topology Emergence |
+| --- | --- |
+| ![NOEMA v0.3.0 Gallery](assets/screenshots/v0.3.0-gallery.png) | ![NOEMA v0.3.0 Emergence](assets/screenshots/v0.3.0-emergence.png) |
 
-- **A 1,111-entry procedural specimen catalog.** Specimens are generated deterministically from their catalog IDs and combine articulated spines, procedural limbs, tentacles, palette variation, and six behavioral archetypes.
-- **An evolving article canvas.** NOEMA retrieves plain-text extracts and article links from the English Wikipedia MediaWiki API on a background thread. Search fallback, request timeouts, visible failure status, latest-request handling, and safe URL encoding are implemented.
-- **Source-linked navigation.** Article words route only when the Wikipedia API identified the title as a link. The side panel and lower link map show returned article links; they are not represented as scientific classification or phylogeny. Press **O** to open the active article at Wikipedia.
-- **Procedural interaction.** Creatures move autonomously or toward user-set waypoints and interact with text through beams, tethers, word fragments, and shockwaves. Text altered by NOEMA is an interaction effect, not quoted Wikipedia text.
-- **Generative audio.** A custom 48-voice FM synthesizer creates the ambient drone and interaction sounds, with spatial panning and bounded output. If an output stream cannot be opened, the visual simulation remains usable without audio.
-- **A compact live lexicon.** Retrieved article text seeds a Markov-style language model; words absorbed by a specimen feed the on-canvas composition.
+The repository also includes an earlier recorded gameplay and FM-audio demonstration at [`assets/demo.mp4`](assets/demo.mp4).
 
-When the first Wikipedia request is pending or unavailable, NOEMA displays a short **synthetic seed** explicitly labeled as not Wikipedia content. Generated specimen schematics are also NOEMA artwork, not source-provided scientific diagrams. NOEMA does not fabricate citation numbers, taxonomic ranks, or species counts.
+## What is implemented in v0.3.0
+
+- **Compositional Procedural Genome (`crates/noema-core`).** Abandons fixed archetypes in favor of a deterministic, versioned genome (`GENOME_VERSION = 2`) backed by a portable `SplitMix64` PRNG. Organisms combine 8 structural body topologies (`ArthropodChain`, `SerpentineRibbon`, `RadialMedusa`, `BranchingDendrite`, `AsymmetricAutomaton`, `FractalLattice`, `PolyCoreColony`, `TensegrityWeb`), 10 chamber geometries, 9 head morphologies, 7 dorsal structures, 5 material appearances, 8 locomotion modes, harmonic palettes, and 2–4 modular capabilities (`WordPlucker`, `OrbitalAttractor`, `SilkWeaver`, `ArcResonator`, `CymaticSculptor`, `ImageCarrier`, `ThermalEtcher`, `HyperlinkExplorer`, `SymbioticCommunicator`).
+- **Hexadecimal Genetic Seeds & Founding 1,111 Catalog.** Every specimen displays a prominent `0x...` 64-bit hex seed (`0x7E9C4A1F82B6D305`). Copy seeds (`C`), enter any hex seed or `#1`–`#1111` Founding ID (`G`) to regenerate the exact creature, generate unrestricted new organisms (`R` / `Space`), mutate descendants (`U`), or crossbreed coexisting companions (`X`) without destroying the parents.
+- **Personal Digital Companions & Persistence.** Name organisms (`N`), save favorites (`B`), maintain a personal collection across restarts (`collection.json`), inspect personality drift and discovery memory journals (`V`), and export/import portable `noema.specimen.v2` `.noema.json` files (`E` / `I`).
+- **Multi-Organism Desktop Sanctuary.** Run multiple coexisting organisms (`+` / `-`), click any creature to focus it, watch peer-to-peer symbiotic filaments and harmonic duets, or enter Minimal Observation Mode (`H`) to watch organisms without HUD clutter.
+- **Evolved 48-Voice FM Synthesizer.** Features 12 harmonic/modal scales, 6 `TimbreFamily` profiles (`GlassBell`, `ChitinPercussion`, `HarmonicPad`, `CrystallinePluck`, `SubResonator`, `WindFilament`), spatial panning, master volume (`[` / `]`), muting (`M`), and graceful silent fallback when no audio device is present.
+- **Live Wikipedia Habitat.** Retrieves plain-text extracts and source link titles from the English Wikipedia MediaWiki API asynchronously, keeping NOEMA-generated mutations, synthesis text, and visuals strictly distinct from source content.
 
 ## Controls
 
 | Input | Action |
 | --- | --- |
-| **Left-click empty canvas** | Set the active specimen's waypoint |
-| **Left-click an article link** | Load the Wikipedia article named by that source link |
-| **Ctrl + left-click an article link** | Load the linked article and open it in the system browser |
-| **Mouse brush over the specimen** | Trigger FM sound and tactile motion |
-| **Mouse wheel / W, S / Up, Down** | Move through the article canvas |
-| **Right- or middle-click + drag** | Pan the camera |
-| **A / D or Left / Right** | Cycle through the 1,111 specimen IDs; hold Shift to jump by 17 |
-| **1–6** | Select the six behavior archetype specimens |
-| **R** | Select a random catalog specimen |
-| **Tab**, type a topic, **Enter** | Search Wikipedia for a topic |
-| **P** | Load the next featured topic |
-| **O** | Open the current Wikipedia article in the system browser |
-| **M** | Mute or unmute generated audio |
-| **Escape** or **Tab** in search | Close search without submitting |
+| **Left-click empty canvas** | Set focal organism's waypoint |
+| **Left-click an organism** | Switch focus to that companion |
+| **Left-click an article link** | Load the linked Wikipedia article (`Ctrl + click` also opens in browser) |
+| **Mouse brush over organism** | Trigger FM timbre chimes and tactile joint response |
+| **Mouse wheel / W, S / Up, Down** | Scroll the article canvas (`Right/Middle drag` pans) |
+| **R or Space** | Generate a new procedural organism (`Shift + R` spawns alongside) |
+| **C / G** | Copy active `0x...` hex seed / Enter hex seed or `#1`–`#1111` ID |
+| **U / X** | Mutate descendant / Crossbreed with another Sanctuary organism |
+| **N / B** | Rename companion / Save & favorite to Personal Collection |
+| **E / I** | Export `.noema.json` bundle / Import latest `.noema.json` export |
+| **+ / -** | Add or remove a Sanctuary organism |
+| **A / D or Left / Right** | Browse the preserved 1,111 Founding Catalog (`Shift` jumps by 17) |
+| **1–6 / 7–9** | Summon signature Founding specimens / top 3 saved companions |
+| **V / L / H / F2 / F12** | Anatomical Inspector / Gallery / Pure Observation / Settings / Screenshot |
+| **Tab / P / O** | Search Wikipedia / Cycle featured topic / Open active article in browser |
+| **M / [ / ]** | Mute audio / Decrease or increase master volume |
 
 ## Download a desktop build
 
-Open the [GitHub Releases page](https://github.com/ShamelesAbyss/Noema/releases) and download the platform package. The `v0.2.0` release is built for Windows x64 and Linux x64 by the tag-triggered workflow. Each package includes the executable, this README, the MIT license, and a SHA-256 checksum file. Verify a download with the platform's SHA-256 tool before running it.
-
-The Windows package is a native x64 executable. Linux packages are built on Ubuntu and require the usual system graphics and ALSA runtime libraries. No separate NOEMA data directory is currently needed; the demo video is not required to run the application.
+Open the [GitHub Releases page](https://github.com/ShamelesAbyss/Noema/releases) and download the package for Windows x64 or Linux x64. Each release archive includes the compiled executable, `README.md`, `LICENSE`, `CHANGELOG.md`, and a `.sha256` checksum file.
 
 ## Build from source
 
@@ -66,15 +72,11 @@ On Debian/Ubuntu Linux, install the ALSA development package before building:
 sudo apt-get install build-essential pkg-config libasound2-dev
 ```
 
-Windows builds use the standard MSVC Rust target and Visual Studio C++ build tools. NOEMA requests Wikipedia content over the network; the visual experience can start without a successful request, but article navigation requires connectivity.
-
 ## Current limitations
 
-- Article responses are not cached across launches, so offline article reading is not yet available.
-- Specimen discoveries, browsing history, preferences, and simulation state are not yet saved between sessions.
-- The current user-facing settings are intentionally limited; graphics quality, population, simulation speed, and dedicated volume controls are planned rather than implemented.
-- NOEMA currently shows one active specimen at a time; broader emergent interactions among multiple organisms are future work.
-- Automated builds and tests do not replace interactive testing across the full range of Windows graphics and audio hardware.
+- Real-webpage browser habitation via a Chromium extension is planned for the next milestone (`v0.4.0 — Habitat`).
+- Wikipedia article extracts are not cached across launches, so article navigation requires connectivity (the synthetic startup seed still runs offline).
+- Automated CI validates formatting, Clippy, unit/integration tests, and compilation; physical GPU/audio verification has been performed on Windows 11 x64 (`i9-14900HX`, `RTX 4070 Laptop GPU`) and remains recommended when running on other hardware.
 
 See [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md), [the architecture notes](docs/ARCHITECTURE.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for more.
 

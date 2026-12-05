@@ -2,29 +2,6 @@ use ::rand::seq::SliceRandom;
 use ::rand::Rng;
 use std::collections::{HashMap, VecDeque};
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SemanticValence {
-    pub curiosity: f32,
-    pub vitality: f32,
-}
-
-impl SemanticValence {
-    pub const fn new(curiosity: f32, vitality: f32) -> Self {
-        Self {
-            curiosity,
-            vitality,
-        }
-    }
-
-    pub fn dominant_mood_name(&self) -> &'static str {
-        if self.curiosity > self.vitality {
-            "Inquisitive"
-        } else {
-            "Bioluminescent"
-        }
-    }
-}
-
 pub struct LexiconEngine {
     chains: HashMap<(String, String), Vec<String>>,
     single_chains: HashMap<String, Vec<String>>,

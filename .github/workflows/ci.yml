@@ -26,9 +26,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run tests
-        run: cargo test --all-targets
+        run: cargo test --workspace --all-targets
 
   build:
     name: Build ${{ matrix.platform }}

@@ -753,14 +753,23 @@ dependencies = [
 
 [[package]]
 name = "noema"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "macroquad",
+ "noema-core",
  "rand",
  "rodio",
  "serde",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "noema-core"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

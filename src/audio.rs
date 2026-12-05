@@ -1,3 +1,4 @@
+use noema_core::{SonicGenome, TimbreFamily};
 use rodio::{OutputStream, OutputStreamHandle, Source};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
@@ -12,6 +13,7 @@ pub enum NodeSoundKind {
     LaserBeam,
     WordShatter,
     ArcZap,
+    SymbioticChime,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -32,10 +34,11 @@ pub enum AudioEvent {
         shimmer: f32,
         warmth: f32,
         muted: bool,
+        master_volume: f32,
     },
 }
 
-const SCALES: [[f32; 8]; 8] = [
+const SCALES: [[f32; 8]; 12] = [
     [
         1.0,
         9.0 / 8.0,
@@ -116,6 +119,46 @@ const SCALES: [[f32; 8]; 8] = [
         9.0 / 5.0,
         2.0,
     ],
+    [
+        1.0,
+        8.0 / 7.0,
+        4.0 / 3.0,
+        14.0 / 9.0,
+        16.0 / 9.0,
+        2.0,
+        16.0 / 7.0,
+        8.0 / 3.0,
+    ],
+    [
+        1.0,
+        9.0 / 8.0,
+        4.0 / 3.0,
+        3.0 / 2.0,
+        27.0 / 16.0,
+        2.0,
+        9.0 / 4.0,
+        8.0 / 3.0,
+    ],
+    [
+        1.0,
+        11.0 / 10.0,
+        5.0 / 4.0,
+        11.0 / 8.0,
+        3.0 / 2.0,
+        13.0 / 8.0,
+        15.0 / 8.0,
+        2.0,
+    ],
+    [
+        1.0,
+        7.0 / 6.0,
+        4.0 / 3.0,
+        3.0 / 2.0,
+        7.0 / 4.0,
+        2.0,
+        7.0 / 3.0,
+        3.0,
+    ],
 ];
 
 #[derive(Clone, Copy)]
@@ -154,7 +197,7 @@ impl Default for Voice {
             fm_index: 0.5,
             fm_ratio: 2.0,
             noise_mix: 0.0,
-            rng_state: 0x9E3779B9,
+            rng_state: 0x9E37_79B9,
         }
     }
 }
@@ -172,6 +215,7 @@ struct TactileSynthSource {
     drone_shimmer: f32,
     drone_warmth: f32,
     muted: bool,
+    master_volume: f32,
     delay_l: Vec<f32>,
     delay_r: Vec<f32>,
     delay_idx_l: usize,
@@ -194,6 +238,7 @@ impl TactileSynthSource {
             drone_shimmer: 0.25,
             drone_warmth: 0.4,
             muted: false,
+            master_volume: 0.78,
             delay_l: vec![0.0; 14112],
             delay_r: vec![0.0; 19845],
             delay_idx_l: 0,
@@ -241,12 +286,14 @@ impl TactileSynthSource {
                     shimmer,
                     warmth,
                     muted,
+                    master_volume,
                 } => {
                     self.drone_root = root_freq.clamp(42.0, 220.0);
                     self.drone_ratio = fm_ratio.clamp(0.5, 4.0);
                     self.drone_shimmer = shimmer.clamp(0.0, 1.0);
                     self.drone_warmth = warmth.clamp(0.0, 1.0);
                     self.muted = muted;
+                    self.master_volume = master_volume.clamp(0.0, 1.0);
                 }
             }
         }
@@ -255,6 +302,7 @@ impl TactileSynthSource {
     fn synthesize_stereo_frame(&mut self) -> (f32, f32) {
         self.process_events();
         let muted = self.muted;
+        let vol = self.master_volume;
         let sr = self.sample_rate as f32;
         let tau = std::f32::consts::TAU;
         let mut mix_l = 0.0_f32;
@@ -268,7 +316,7 @@ impl TactileSynthSource {
 
         let drone = (self.drone_phase_a * tau).sin() * 0.52
             + (self.drone_phase_b * tau).sin() * (0.24 * self.drone_warmth);
-        let drone_amp = 0.016 * (0.65 + 0.35 * lfo);
+        let drone_amp = 0.015 * (0.65 + 0.35 * lfo);
         mix_l += drone * drone_amp;
         mix_r += drone * drone_amp;
 
@@ -313,12 +361,12 @@ impl TactileSynthSource {
         self.delay_idx_l = (self.delay_idx_l + 1) % self.delay_l.len();
         self.delay_idx_r = (self.delay_idx_r + 1) % self.delay_r.len();
 
-        if muted {
+        if muted || vol <= 0.0001 {
             (0.0, 0.0)
         } else {
             (
-                (mix_l + dl * 0.28).tanh() * 0.85,
-                (mix_r + dr * 0.28).tanh() * 0.85,
+                ((mix_l + dl * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
+                ((mix_r + dr * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
             )
         }
     }
@@ -357,10 +405,11 @@ pub struct SoundEngine {
     _handle: Option<OutputStreamHandle>,
     tx: Option<Sender<AudioEvent>>,
     pub muted: bool,
+    pub master_volume: f32,
 }
 
 impl SoundEngine {
-    pub fn new() -> Self {
+    pub fn new(master_volume: f32, muted: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         if let Ok((stream, handle)) = OutputStream::try_default() {
             let _ = handle.play_raw(TactileSynthSource::new(rx));
@@ -368,7 +417,8 @@ impl SoundEngine {
                 _stream: Some(stream),
                 _handle: Some(handle),
                 tx: Some(tx),
-                muted: false,
+                muted,
+                master_volume: master_volume.clamp(0.0, 1.0),
             }
         } else {
             Self {
@@ -376,103 +426,122 @@ impl SoundEngine {
                 _handle: None,
                 tx: None,
                 muted: true,
+                master_volume: master_volume.clamp(0.0, 1.0),
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // The sound signature mirrors the independent FM voice controls.
-    pub fn play_specimen_sound(
+    pub fn play_genome_sound(
         &self,
         kind: NodeSoundKind,
-        base_freq: f32,
-        scale_id: usize,
-        fm_ratio: f32,
-        fm_brightness: f32,
+        sonic: &SonicGenome,
         pitch_idx: usize,
         pan: f32,
         intensity: f32,
     ) {
-        if self.muted {
+        if self.muted || self.master_volume <= 0.001 {
             return;
         }
-        let scale = &SCALES[scale_id % SCALES.len()];
+        let scale = &SCALES[(sonic.scale_id as usize) % SCALES.len()];
         let ratio = scale[pitch_idx % scale.len()];
         let octave = (1 << ((pitch_idx / scale.len()) % 3)) as f32;
-        let note_freq = base_freq * ratio * octave;
+        let note_freq = sonic.root_freq * ratio * octave;
         let vel = intensity.clamp(0.15, 1.5);
+
+        let (timbre_decay, timbre_fm, timbre_noise, timbre_ratio_mul): (f32, f32, f32, f32) =
+            match sonic.timbre {
+                TimbreFamily::GlassBell => (1.28, 0.9, 0.02, 2.0),
+                TimbreFamily::ChitinPercussion => (0.58, 1.45, 0.24, 1.414),
+                TimbreFamily::HarmonicPad => (1.55, 0.65, 0.03, 1.0),
+                TimbreFamily::CrystallinePluck => (0.85, 1.25, 0.04, 1.618),
+                TimbreFamily::SubResonator => (1.35, 0.85, 0.06, 0.5),
+                TimbreFamily::WindFilament => (1.42, 0.55, 0.22, 1.5),
+            };
+
+        let fm_ratio = sonic.fm_ratio * timbre_ratio_mul;
+        let fm_bright = sonic.fm_brightness * timbre_fm;
 
         let (f_start, f_end, amp, decay, fm_idx, mod_ratio, noise) = match kind {
             NodeSoundKind::SpineChamber => (
                 note_freq,
                 note_freq * 0.99,
-                0.12 * vel,
-                0.52,
-                fm_brightness * 1.4 * vel,
+                0.11 * vel,
+                0.48 * timbre_decay,
+                fm_bright * 1.3 * vel,
                 fm_ratio,
-                0.05,
+                (0.04 + timbre_noise * 0.3).min(0.6),
             ),
             NodeSoundKind::LegJoint => (
                 note_freq * 1.5,
                 note_freq * 1.2,
-                0.09 * vel,
-                0.20,
-                fm_brightness * 2.2 * vel,
+                0.08 * vel,
+                0.19 * timbre_decay,
+                fm_bright * 2.0 * vel,
                 fm_ratio * 1.414,
-                0.18,
+                (0.15 + timbre_noise * 0.4).min(0.75),
             ),
             NodeSoundKind::TentacleBead => (
                 note_freq * 2.0,
                 note_freq * 2.02,
-                0.08 * vel,
-                0.42,
-                fm_brightness * 1.6,
+                0.075 * vel,
+                0.40 * timbre_decay,
+                fm_bright * 1.5,
                 fm_ratio * 0.5,
                 0.06,
             ),
             NodeSoundKind::OcularCore => (
                 note_freq * 1.5,
                 note_freq * 1.5,
-                0.14 * vel,
-                0.78,
-                fm_brightness * 0.9,
+                0.13 * vel,
+                0.72 * timbre_decay,
+                fm_bright * 0.85,
                 fm_ratio * 2.0,
                 0.02,
             ),
             NodeSoundKind::Footstep => (
                 note_freq * 0.65,
                 note_freq * 0.35,
-                0.032 * vel,
-                0.055,
-                2.5,
+                0.028 * vel,
+                0.055 * timbre_decay,
+                2.2,
                 fm_ratio * 2.3,
-                0.42,
+                (0.35 + timbre_noise * 0.4).min(0.85),
             ),
             NodeSoundKind::LaserBeam => (
-                note_freq * 3.6,
-                note_freq * 0.42,
-                0.14 * vel,
-                0.34,
-                4.2 * vel,
+                note_freq * 3.4,
+                note_freq * 0.44,
+                0.13 * vel,
+                0.32,
+                4.0 * vel,
                 fm_ratio * 1.732,
-                0.26,
+                0.24,
             ),
             NodeSoundKind::WordShatter => (
                 note_freq * 0.85,
-                note_freq * 0.22,
-                0.16 * vel,
-                0.44,
-                5.0,
+                note_freq * 0.24,
+                0.14 * vel,
+                0.40,
+                4.8,
                 fm_ratio * 1.33,
-                0.68,
+                0.62,
             ),
             NodeSoundKind::ArcZap => (
-                note_freq * 2.4,
-                note_freq * 3.8,
-                0.10 * vel,
+                note_freq * 2.3,
+                note_freq * 3.7,
+                0.095 * vel,
                 0.16,
-                5.5,
+                5.2,
                 fm_ratio * std::f32::consts::PI,
-                0.48,
+                0.44,
+            ),
+            NodeSoundKind::SymbioticChime => (
+                note_freq * sonic.chord_interval,
+                note_freq * sonic.chord_interval * 1.004,
+                0.09 * vel,
+                0.85,
+                fm_bright * 0.75,
+                sonic.chord_interval,
+                0.01,
             ),
         };
 
@@ -490,20 +559,15 @@ impl SoundEngine {
         }
     }
 
-    pub fn update_drone(
-        &self,
-        specimen_root_freq: f32,
-        specimen_fm_ratio: f32,
-        curiosity: f32,
-        vitality: f32,
-    ) {
+    pub fn update_drone(&self, sonic: &SonicGenome, curiosity: f32, vitality: f32) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(AudioEvent::SetDroneMood {
-                root_freq: specimen_root_freq * 0.5,
-                fm_ratio: specimen_fm_ratio,
+                root_freq: sonic.root_freq * 0.5,
+                fm_ratio: sonic.fm_ratio,
                 shimmer: curiosity,
                 warmth: vitality,
                 muted: self.muted,
+                master_volume: self.master_volume,
             });
         }
     }
@@ -534,6 +598,7 @@ mod tests {
             shimmer: 0.2,
             warmth: 0.5,
             muted: true,
+            master_volume: 0.8,
         })
         .unwrap();
 
@@ -543,9 +608,18 @@ mod tests {
     }
 
     #[test]
-    fn active_synth_stays_finite_and_below_full_scale() {
+    fn active_synth_stays_finite_and_respects_volume() {
         let (tx, rx) = mpsc::channel();
         let mut source = TactileSynthSource::new(rx);
+        tx.send(AudioEvent::SetDroneMood {
+            root_freq: 110.0,
+            fm_ratio: 1.5,
+            shimmer: 0.4,
+            warmth: 0.6,
+            muted: false,
+            master_volume: 0.25,
+        })
+        .unwrap();
         tx.send(AudioEvent::TriggerVoice {
             freq: 880.0,
             freq_end: 110.0,
@@ -560,7 +634,7 @@ mod tests {
         for _ in 0..256 {
             let (left, right) = source.synthesize_stereo_frame();
             assert!(left.is_finite() && right.is_finite());
-            assert!(left.abs() <= 0.85 && right.abs() <= 0.85);
+            assert!(left.abs() <= 0.25 && right.abs() <= 0.25);
         }
     }
 }

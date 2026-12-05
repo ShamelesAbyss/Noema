@@ -1,23 +1,42 @@
 mod audio;
 mod creature;
 mod lexicon;
+mod persistence;
+mod render;
 mod web;
 
 use ::rand::Rng;
 use audio::SoundEngine;
-use creature::{Crawler, TOTAL_CATALOG_SPECIMENS};
+use creature::{interact_with_peers, Crawler, TOTAL_CATALOG_SPECIMENS};
 use lexicon::LexiconEngine;
 use macroquad::prelude::{
     clear_background, draw_circle, draw_rectangle, draw_rectangle_lines, draw_text,
-    get_char_pressed, get_frame_time, is_key_down, is_key_pressed, is_mouse_button_down,
-    is_mouse_button_pressed, mouse_position, mouse_wheel, next_frame, screen_height, screen_width,
-    set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode, MouseButton, Vec2,
+    get_char_pressed, get_frame_time, get_screen_data, is_key_down, is_key_pressed,
+    is_mouse_button_down, is_mouse_button_pressed, mouse_position, mouse_wheel, next_frame,
+    screen_height, screen_width, set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode,
+    MouseButton, Vec2,
+};
+use noema_core::{parse_seed_input, Genome, OrganismProfile, SeedSpec, FOUNDING_CATALOG_COUNT};
+use persistence::{
+    copy_to_clipboard, read_from_clipboard, unix_timestamp_now, PersistenceStore, SavedCollection,
+};
+use render::{
+    draw_crawler, draw_gallery_overlay, draw_inspection_overlay, draw_settings_overlay,
+    quality_preset_names_used,
 };
 use web::{open_url_in_browser, KnowledgeWeb};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModalInput {
+    None,
+    WikiSearch,
+    SeedEntry,
+    RenameOrganism,
+}
+
 fn window_conf() -> Conf {
     Conf {
-        window_title: "NOEMA // Awakening".to_owned(),
+        window_title: "NOEMA // Genesis".to_owned(),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,
@@ -28,87 +47,194 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    let store = PersistenceStore::new();
+    let mut settings = store.load_settings();
+    let mut collection = store.load_collection();
+    let _ = quality_preset_names_used();
+
     let mut lexicon = LexiconEngine::new();
     let mut web = KnowledgeWeb::new(&mut lexicon);
-    let mut audio = SoundEngine::new();
+    let mut audio = SoundEngine::new(settings.master_volume, settings.muted);
 
-    let mut current_specimen_id: usize = 7;
-    let mut crawlers: Vec<Crawler> = vec![Crawler::from_catalog_id(
-        current_specimen_id,
-        Vec2::new(0.0, -120.0),
-    )];
+    let mut crawlers: Vec<Crawler> = if !collection.active_sanctuary.is_empty() {
+        collection
+            .active_sanctuary
+            .iter()
+            .take(settings.max_organisms)
+            .enumerate()
+            .map(|(i, bundle)| {
+                let offset = Vec2::new(-120.0 + i as f32 * 140.0, -110.0 + (i % 2) as f32 * 70.0);
+                Crawler::from_bundle(bundle.clone(), offset)
+            })
+            .collect()
+    } else {
+        vec![
+            Crawler::from_catalog_id(7, Vec2::new(-120.0, -130.0)),
+            Crawler::from_seed(0x7E9C_4A1F_82B6_D305, Vec2::new(110.0, -70.0)),
+        ]
+    };
+
+    let mut focal_idx: usize = 0;
+    let mut founding_cursor: usize = 7;
 
     let mut cam_target = Vec2::new(0.0, -120.0);
-    let cam_zoom: f32 = 0.00065; // Wide-angle view so the whole Wikipedia page and infobox are visible
+    let cam_zoom: f32 = 0.00065;
     let mut prev_mouse_world: Option<Vec2> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
-    let mut wiki_input_active = false;
-    let mut wiki_query = String::new();
+    let capture_demo_dir = parse_capture_demo_arg();
+    let mut demo_frame: u32 = 0;
+
+    let mut modal = ModalInput::None;
+    let mut modal_buffer = String::new();
+    let mut show_inspector = false;
+    let mut show_gallery = false;
+    let mut show_settings = false;
+    let mut toast_message = String::from("Sanctuary online | Press H for pure observation");
+    let mut toast_timer: f32 = 4.5;
+    let mut autosave_timer: f32 = 0.0;
 
     loop {
         let dt = get_frame_time().min(0.04);
         let sw = screen_width();
         let sh = screen_height();
-        let aspect = sw / sh;
+        let aspect = sw / sh.max(1.0);
+        toast_timer = (toast_timer - dt).max(0.0);
+        autosave_timer += dt;
+
+        if focal_idx >= crawlers.len() {
+            focal_idx = 0;
+        }
 
         if web.poll_bridge(&mut lexicon) {
-            crawlers[0].release_all_tethers(&mut web);
+            let now = unix_timestamp_now();
+            for c in &mut crawlers {
+                c.release_all_tethers(&mut web);
+                c.profile.record_habitat(&web.current_title, now);
+            }
             cam_target = Vec2::new(0.0, -100.0);
         }
 
-        if wiki_input_active {
+        if modal != ModalInput::None {
             while let Some(ch) = get_char_pressed() {
-                if !ch.is_control() && wiki_query.len() < 48 {
-                    wiki_query.push(ch);
+                if !ch.is_control() && modal_buffer.len() < 48 {
+                    modal_buffer.push(ch);
                 }
             }
             if is_key_pressed(KeyCode::Backspace) {
-                wiki_query.pop();
+                modal_buffer.pop();
+            }
+            if modal == ModalInput::SeedEntry
+                && (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
+                && is_key_pressed(KeyCode::V)
+            {
+                if let Ok(clip) = read_from_clipboard() {
+                    modal_buffer = clip.chars().take(24).collect();
+                }
             }
             if is_key_pressed(KeyCode::Enter) {
-                if !wiki_query.trim().is_empty() {
-                    web.bridge.request_topic(&wiki_query);
-                    wiki_query.clear();
+                match modal {
+                    ModalInput::WikiSearch => {
+                        if !modal_buffer.trim().is_empty() {
+                            web.bridge.request_topic(&modal_buffer);
+                        }
+                    }
+                    ModalInput::SeedEntry => match parse_seed_input(&modal_buffer) {
+                        Ok(SeedSpec::HexSeed(seed)) => {
+                            crawlers[focal_idx].release_all_tethers(&mut web);
+                            let pos = crawlers[focal_idx].head_pos();
+                            crawlers[focal_idx] = Crawler::from_seed(seed, pos);
+                            toast_message =
+                                format!("Regenerated {}", crawlers[focal_idx].hex_seed());
+                            toast_timer = 4.0;
+                        }
+                        Ok(SeedSpec::FoundingId(id)) => {
+                            crawlers[focal_idx].release_all_tethers(&mut web);
+                            let pos = crawlers[focal_idx].head_pos();
+                            founding_cursor = id as usize;
+                            crawlers[focal_idx] = Crawler::from_catalog_id(founding_cursor, pos);
+                            toast_message = format!("Summoned Founding #{id:04}");
+                            toast_timer = 4.0;
+                        }
+                        Err(err) => {
+                            toast_message = err;
+                            toast_timer = 4.0;
+                        }
+                    },
+                    ModalInput::RenameOrganism => {
+                        let trimmed = modal_buffer.trim().to_string();
+                        if !trimmed.is_empty() {
+                            crawlers[focal_idx].profile.custom_name = Some(trimmed.clone());
+                            PersistenceStore::upsert_specimen(
+                                &mut collection,
+                                crawlers[focal_idx].to_bundle(),
+                            );
+                            persist_now(&store, &crawlers, &collection, &settings);
+                            toast_message = format!("Named companion '{trimmed}'");
+                            toast_timer = 3.5;
+                        }
+                    }
+                    ModalInput::None => {}
                 }
-                wiki_input_active = false;
+                modal_buffer.clear();
+                modal = ModalInput::None;
             }
             if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Tab) {
-                wiki_input_active = false;
+                modal_buffer.clear();
+                modal = ModalInput::None;
             }
         } else {
-            let step_fwd = is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D);
-            let step_bwd = is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A);
-            let jump = if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
-                17
-            } else {
-                1
-            };
+            // Normal interactive shortcuts
+            let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+            let jump = if shift { 17 } else { 1 };
 
-            if step_fwd {
-                crawlers[0].release_all_tethers(&mut web);
-                current_specimen_id =
-                    ((current_specimen_id - 1 + jump) % TOTAL_CATALOG_SPECIMENS) + 1;
-                let pos = crawlers[0].head_pos();
-                crawlers[0] = Crawler::from_catalog_id(current_specimen_id, pos);
+            if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D) {
+                crawlers[focal_idx].release_all_tethers(&mut web);
+                founding_cursor = ((founding_cursor - 1 + jump) % TOTAL_CATALOG_SPECIMENS) + 1;
+                let pos = crawlers[focal_idx].head_pos();
+                crawlers[focal_idx] = Crawler::from_catalog_id(founding_cursor, pos);
+                toast_message = format!(
+                    "Founding #{:04} | {}",
+                    founding_cursor,
+                    crawlers[focal_idx].hex_seed()
+                );
+                toast_timer = 3.2;
             }
-            if step_bwd {
-                crawlers[0].release_all_tethers(&mut web);
-                current_specimen_id = ((current_specimen_id + TOTAL_CATALOG_SPECIMENS
+            if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A) {
+                crawlers[focal_idx].release_all_tethers(&mut web);
+                founding_cursor = ((founding_cursor + TOTAL_CATALOG_SPECIMENS
                     - 1
                     - (jump % TOTAL_CATALOG_SPECIMENS))
                     % TOTAL_CATALOG_SPECIMENS)
                     + 1;
-                let pos = crawlers[0].head_pos();
-                crawlers[0] = Crawler::from_catalog_id(current_specimen_id, pos);
+                let pos = crawlers[focal_idx].head_pos();
+                crawlers[focal_idx] = Crawler::from_catalog_id(founding_cursor, pos);
+                toast_message = format!(
+                    "Founding #{:04} | {}",
+                    founding_cursor,
+                    crawlers[focal_idx].hex_seed()
+                );
+                toast_timer = 3.2;
             }
 
-            if is_key_pressed(KeyCode::R) {
+            if is_key_pressed(KeyCode::R) || is_key_pressed(KeyCode::Space) {
                 let mut rng = ::rand::thread_rng();
-                crawlers[0].release_all_tethers(&mut web);
-                current_specimen_id = rng.gen_range(1..=TOTAL_CATALOG_SPECIMENS);
-                let pos = crawlers[0].head_pos();
-                crawlers[0] = Crawler::from_catalog_id(current_specimen_id, pos);
+                let seed: u64 = rng.gen();
+                if shift && crawlers.len() < settings.max_organisms {
+                    let pos = crawlers[focal_idx].head_pos() + Vec2::new(110.0, 50.0);
+                    crawlers.push(Crawler::from_seed(seed, pos));
+                    focal_idx = crawlers.len() - 1;
+                } else {
+                    crawlers[focal_idx].release_all_tethers(&mut web);
+                    let pos = crawlers[focal_idx].head_pos();
+                    crawlers[focal_idx] = Crawler::from_seed(seed, pos);
+                }
+                toast_message = format!(
+                    "Emerged {} ({})",
+                    crawlers[focal_idx].display_name(),
+                    crawlers[focal_idx].hex_seed()
+                );
+                toast_timer = 3.8;
             }
 
             let preset_keys = [
@@ -121,15 +247,246 @@ async fn main() {
             ];
             for &(k, target_id) in &preset_keys {
                 if is_key_pressed(k) {
-                    crawlers[0].release_all_tethers(&mut web);
-                    current_specimen_id = target_id;
-                    let pos = crawlers[0].head_pos();
-                    crawlers[0] = Crawler::from_catalog_id(current_specimen_id, pos);
+                    crawlers[focal_idx].release_all_tethers(&mut web);
+                    founding_cursor = target_id.min(FOUNDING_CATALOG_COUNT as usize);
+                    let pos = crawlers[focal_idx].head_pos();
+                    crawlers[focal_idx] = Crawler::from_catalog_id(founding_cursor, pos);
                 }
             }
 
+            for (idx, k) in [(0, KeyCode::Key7), (1, KeyCode::Key8), (2, KeyCode::Key9)] {
+                if is_key_pressed(k) {
+                    if let Some(bundle) = collection.specimens.get(idx).cloned() {
+                        crawlers[focal_idx].release_all_tethers(&mut web);
+                        let pos = crawlers[focal_idx].head_pos();
+                        crawlers[focal_idx] = Crawler::from_bundle(bundle, pos);
+                        toast_message = format!(
+                            "Summoned saved companion {}",
+                            crawlers[focal_idx].display_name()
+                        );
+                        toast_timer = 3.5;
+                    }
+                }
+            }
+
+            if is_key_pressed(KeyCode::C) {
+                let hex = crawlers[focal_idx].hex_seed();
+                match copy_to_clipboard(&hex) {
+                    Ok(()) => toast_message = format!("Copied seed {hex} to clipboard"),
+                    Err(e) => toast_message = format!("Seed: {hex} ({e})"),
+                }
+                toast_timer = 3.5;
+            }
+
+            if is_key_pressed(KeyCode::G) {
+                modal = ModalInput::SeedEntry;
+                modal_buffer.clear();
+                while get_char_pressed().is_some() {}
+            }
+
+            if is_key_pressed(KeyCode::N) {
+                modal = ModalInput::RenameOrganism;
+                modal_buffer = crawlers[focal_idx]
+                    .profile
+                    .custom_name
+                    .clone()
+                    .unwrap_or_default();
+                while get_char_pressed().is_some() {}
+            }
+
+            if is_key_pressed(KeyCode::U) {
+                let mut rng = ::rand::thread_rng();
+                let child_seed: u64 = rng.gen();
+                let mutated = crawlers[focal_idx].genome.mutate(0.45, child_seed);
+                let profile = OrganismProfile::new_for_genome(&mutated, unix_timestamp_now());
+                let pos = crawlers[focal_idx].head_pos() + Vec2::new(85.0, -45.0);
+                if crawlers.len() < settings.max_organisms {
+                    crawlers.push(Crawler::from_genome_and_profile(
+                        (child_seed as usize).max(1),
+                        mutated,
+                        profile,
+                        pos,
+                    ));
+                    focal_idx = crawlers.len() - 1;
+                } else {
+                    crawlers[focal_idx].release_all_tethers(&mut web);
+                    crawlers[focal_idx] = Crawler::from_genome_and_profile(
+                        (child_seed as usize).max(1),
+                        mutated,
+                        profile,
+                        pos,
+                    );
+                }
+                toast_message = format!(
+                    "Mutated descendant {} ({})",
+                    crawlers[focal_idx].display_name(),
+                    crawlers[focal_idx].hex_seed()
+                );
+                toast_timer = 4.0;
+            }
+
+            if is_key_pressed(KeyCode::X) && crawlers.len() >= 2 {
+                let mut rng = ::rand::thread_rng();
+                let mate_idx = (focal_idx + 1) % crawlers.len();
+                let child_seed: u64 = rng.gen();
+                let child_genome = Genome::crossbreed(
+                    &crawlers[focal_idx].genome,
+                    &crawlers[mate_idx].genome,
+                    child_seed,
+                );
+                let profile = OrganismProfile::new_for_genome(&child_genome, unix_timestamp_now());
+                let pos = (crawlers[focal_idx].head_pos() + crawlers[mate_idx].head_pos()) * 0.5;
+                if crawlers.len() < settings.max_organisms {
+                    crawlers.push(Crawler::from_genome_and_profile(
+                        (child_seed as usize).max(1),
+                        child_genome,
+                        profile,
+                        pos,
+                    ));
+                    focal_idx = crawlers.len() - 1;
+                } else {
+                    let replace_idx = (focal_idx + 2) % crawlers.len();
+                    crawlers[replace_idx].release_all_tethers(&mut web);
+                    crawlers[replace_idx] = Crawler::from_genome_and_profile(
+                        (child_seed as usize).max(1),
+                        child_genome,
+                        profile,
+                        pos,
+                    );
+                    focal_idx = replace_idx;
+                }
+                toast_message = format!(
+                    "Crossbred descendant {} ({})",
+                    crawlers[focal_idx].display_name(),
+                    crawlers[focal_idx].hex_seed()
+                );
+                toast_timer = 4.0;
+            }
+
+            if is_key_pressed(KeyCode::B) {
+                crawlers[focal_idx].profile.favorite = !crawlers[focal_idx].profile.favorite;
+                let bundle = crawlers[focal_idx].to_bundle();
+                PersistenceStore::upsert_specimen(&mut collection, bundle);
+                persist_now(&store, &crawlers, &collection, &settings);
+                toast_message = if crawlers[focal_idx].profile.favorite {
+                    format!(
+                        "Saved {} to personal collection",
+                        crawlers[focal_idx].display_name()
+                    )
+                } else {
+                    format!(
+                        "Updated {} in collection",
+                        crawlers[focal_idx].display_name()
+                    )
+                };
+                toast_timer = 3.5;
+            }
+
+            if is_key_pressed(KeyCode::E) {
+                let bundle = crawlers[focal_idx].to_bundle();
+                match store.export_bundle(&bundle) {
+                    Ok(path) => {
+                        toast_message = format!("Exported {}", path.display());
+                    }
+                    Err(e) => toast_message = e,
+                }
+                toast_timer = 4.5;
+            }
+
+            if is_key_pressed(KeyCode::I) {
+                match store.import_latest_export() {
+                    Ok(bundle) => {
+                        let pos = crawlers[focal_idx].head_pos() + Vec2::new(70.0, 40.0);
+                        PersistenceStore::upsert_specimen(&mut collection, bundle.clone());
+                        if crawlers.len() < settings.max_organisms {
+                            crawlers.push(Crawler::from_bundle(bundle, pos));
+                            focal_idx = crawlers.len() - 1;
+                        } else {
+                            crawlers[focal_idx].release_all_tethers(&mut web);
+                            crawlers[focal_idx] = Crawler::from_bundle(bundle, pos);
+                        }
+                        persist_now(&store, &crawlers, &collection, &settings);
+                        toast_message = format!("Imported {}", crawlers[focal_idx].display_name());
+                    }
+                    Err(e) => toast_message = e,
+                }
+                toast_timer = 4.0;
+            }
+
+            if is_key_pressed(KeyCode::Equal) {
+                if show_settings {
+                    settings.max_organisms = (settings.max_organisms + 1).min(8);
+                    let _ = store.save_settings(&settings);
+                } else if crawlers.len() < settings.max_organisms {
+                    let mut rng = ::rand::thread_rng();
+                    let pos = crawlers[focal_idx].head_pos() + Vec2::new(120.0, -40.0);
+                    crawlers.push(Crawler::from_seed(rng.gen(), pos));
+                    focal_idx = crawlers.len() - 1;
+                    toast_message = format!("Sanctuary population: {}", crawlers.len());
+                    toast_timer = 3.0;
+                }
+            }
+
+            if is_key_pressed(KeyCode::Minus) {
+                if show_settings {
+                    settings.max_organisms = settings.max_organisms.saturating_sub(1).max(1);
+                    let _ = store.save_settings(&settings);
+                } else if crawlers.len() > 1 {
+                    let mut removed = crawlers.pop().unwrap();
+                    removed.release_all_tethers(&mut web);
+                    if focal_idx >= crawlers.len() {
+                        focal_idx = crawlers.len() - 1;
+                    }
+                    toast_message = format!("Sanctuary population: {}", crawlers.len());
+                    toast_timer = 3.0;
+                }
+            }
+
+            if is_key_pressed(KeyCode::V) {
+                show_inspector = !show_inspector;
+            }
+            if is_key_pressed(KeyCode::L) {
+                show_gallery = !show_gallery;
+            }
+            if is_key_pressed(KeyCode::H) {
+                settings.minimal_hud = !settings.minimal_hud;
+                let _ = store.save_settings(&settings);
+            }
+            if is_key_pressed(KeyCode::F2) {
+                show_settings = !show_settings;
+            }
+            if is_key_pressed(KeyCode::F12) {
+                let dir = store.screenshots_dir();
+                if std::fs::create_dir_all(&dir).is_ok() {
+                    let path = dir.join(format!("noema-{}.png", unix_timestamp_now()));
+                    get_screen_data().export_png(&path.to_string_lossy());
+                    toast_message = format!("Saved screenshot {}", path.display());
+                    toast_timer = 4.0;
+                }
+            }
+            if is_key_pressed(KeyCode::Q) && show_settings {
+                settings.quality = settings.quality.next();
+                let _ = store.save_settings(&settings);
+            }
+            if is_key_pressed(KeyCode::LeftBracket) {
+                settings.master_volume = (settings.master_volume - 0.08).clamp(0.0, 1.0);
+                audio.master_volume = settings.master_volume;
+                let _ = store.save_settings(&settings);
+                toast_message = format!("Volume: {:.0}%", settings.master_volume * 100.0);
+                toast_timer = 2.0;
+            }
+            if is_key_pressed(KeyCode::RightBracket) {
+                settings.master_volume = (settings.master_volume + 0.08).clamp(0.0, 1.0);
+                audio.master_volume = settings.master_volume;
+                let _ = store.save_settings(&settings);
+                toast_message = format!("Volume: {:.0}%", settings.master_volume * 100.0);
+                toast_timer = 2.0;
+            }
+
             if is_key_pressed(KeyCode::P) {
-                crawlers[0].release_all_tethers(&mut web);
+                for c in &mut crawlers {
+                    c.release_all_tethers(&mut web);
+                }
                 web.cycle_preset_article(&mut lexicon);
             }
             if is_key_pressed(KeyCode::O) {
@@ -137,9 +494,12 @@ async fn main() {
             }
             if is_key_pressed(KeyCode::M) {
                 audio.muted = !audio.muted;
+                settings.muted = audio.muted;
+                let _ = store.save_settings(&settings);
             }
             if is_key_pressed(KeyCode::Tab) {
-                wiki_input_active = true;
+                modal = ModalInput::WikiSearch;
+                modal_buffer.clear();
                 while get_char_pressed().is_some() {}
             }
 
@@ -181,21 +541,41 @@ async fn main() {
 
         let camera_half_w = 1.0 / cam_zoom;
 
-        if is_mouse_button_pressed(MouseButton::Left) && !wiki_input_active && mouse_screen.y > 60.0
+        if is_mouse_button_pressed(MouseButton::Left)
+            && modal == ModalInput::None
+            && mouse_screen.y > 56.0
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-            if !web.check_hyperlink_click(mouse_world, ctrl_held) {
-                crawlers[0].target_pos = mouse_world;
+            let clicked_crawler = crawlers
+                .iter()
+                .enumerate()
+                .find(|(_, c)| {
+                    c.head_pos().distance(mouse_world) < 58.0
+                        || c.centroid().distance(mouse_world) < 58.0
+                })
+                .map(|(i, _)| i);
+
+            if let Some(idx) = clicked_crawler {
+                focal_idx = idx;
+                toast_message = format!(
+                    "Focused {} ({})",
+                    crawlers[focal_idx].display_name(),
+                    crawlers[focal_idx].hex_seed()
+                );
+                toast_timer = 2.5;
+            } else if !web.check_hyperlink_click(mouse_world, ctrl_held) {
+                crawlers[focal_idx].target_pos = mouse_world;
             }
         }
 
         web.update_words(dt, mouse_world, mouse_vel);
 
-        for crawler in &mut crawlers {
+        for (i, crawler) in crawlers.iter_mut().enumerate() {
             crawler.update(
                 dt,
                 mouse_world,
                 mouse_vel,
+                i == focal_idx,
                 &mut web,
                 &mut lexicon,
                 &audio,
@@ -203,115 +583,169 @@ async fn main() {
                 camera_half_w,
             );
         }
+        interact_with_peers(&mut crawlers, &audio, cam_target, camera_half_w);
 
         audio.update_drone(
-            crawlers[0].root_freq,
-            crawlers[0].fm_ratio,
-            crawlers[0].mood.curiosity,
-            crawlers[0].mood.vitality,
+            &crawlers[focal_idx].genome.sonic,
+            crawlers[focal_idx].mood_curiosity(),
+            crawlers[focal_idx].mood_vitality(),
         );
+
+        if autosave_timer >= 12.0 {
+            autosave_timer = 0.0;
+            persist_now(&store, &crawlers, &collection, &settings);
+        }
 
         // =====================================================================
         // RENDER WORLD SPACE
         // =====================================================================
-        clear_background(Color::new(0.022, 0.020, 0.032, 1.0));
+        clear_background(Color::new(0.020, 0.018, 0.030, 1.0));
         set_camera(&camera);
 
-        web.draw(&lexicon, crawlers[0].primary_rgb);
+        web.draw(&lexicon, crawlers[focal_idx].primary_rgb());
 
-        for crawler in &crawlers {
-            crawler.draw(&web);
+        for (i, crawler) in crawlers.iter().enumerate() {
+            draw_crawler(
+                crawler,
+                &web,
+                &settings,
+                i == focal_idx && crawlers.len() > 1,
+            );
         }
 
         // =====================================================================
         // RENDER HUD
         // =====================================================================
         set_default_camera();
-        let (pr, pg, pb) = crawlers[0].primary_rgb;
-        let (lr, lg, lb) = crawlers[0].laser_rgb;
+        let focal = &crawlers[focal_idx];
+        let (pr, pg, pb) = focal.primary_rgb();
+        let (ar, ag, ab) = focal.accent_rgb();
 
-        let badge_x = 22.0;
-        let badge_y = sh - 58.0;
-        draw_rectangle(
-            badge_x,
-            badge_y,
-            255.0,
-            38.0,
-            Color::new(0.03, 0.025, 0.05, 0.90),
-        );
-        draw_rectangle_lines(
-            badge_x,
-            badge_y,
-            255.0,
-            38.0,
-            1.2,
-            Color::new(pr, pg, pb, 0.75),
-        );
-        draw_text(
-            format!("#{:04}", crawlers[0].specimen_id),
-            badge_x + 12.0,
-            badge_y + 25.0,
-            19.0,
-            Color::new(pr, pg, pb, 0.98),
-        );
-        draw_text(
-            &crawlers[0].glyph_tag,
-            badge_x + 82.0,
-            badge_y + 25.0,
-            18.0,
-            Color::new(0.92, 0.94, 1.0, 0.95),
-        );
-        draw_circle(
-            badge_x + 234.0,
-            badge_y + 19.0,
-            6.0,
-            Color::new(lr, lg, lb, 0.98),
-        );
+        if !settings.minimal_hud {
+            // Prominent bottom-left Hex Genetic Seed Badge
+            let badge_x = 20.0;
+            let badge_y = sh - 66.0;
+            let badge_w = 435.0;
+            draw_rectangle(
+                badge_x,
+                badge_y,
+                badge_w,
+                46.0,
+                Color::new(0.028, 0.024, 0.048, 0.92),
+            );
+            draw_rectangle_lines(
+                badge_x,
+                badge_y,
+                badge_w,
+                46.0,
+                1.3,
+                Color::new(pr, pg, pb, 0.80),
+            );
+            draw_text(
+                focal.hex_seed(),
+                badge_x + 12.0,
+                badge_y + 22.0,
+                17.5,
+                Color::new(pr, pg, pb, 1.0),
+            );
+            draw_text(
+                format!(
+                    "{} | {}",
+                    focal.display_name(),
+                    focal.genome.topology.label()
+                ),
+                badge_x + 12.0,
+                badge_y + 39.0,
+                13.0,
+                Color::new(0.86, 0.90, 0.98, 0.94),
+            );
+            draw_text(
+                &focal.genome.glyph_tag,
+                badge_x + 210.0,
+                badge_y + 21.0,
+                14.0,
+                Color::new(0.88, 0.90, 0.96, 0.90),
+            );
+            draw_circle(
+                badge_x + badge_w - 20.0,
+                badge_y + 23.0,
+                6.5,
+                Color::new(ar, ag, ab, 0.98),
+            );
 
-        draw_rectangle(0.0, 0.0, sw, 52.0, Color::new(0.02, 0.018, 0.035, 0.92));
-        draw_text(
-            format!(
-                "{} ({})  |  {}  |  {:.0} Hz  |  Wiki: [{}]  |  {}",
-                crawlers[0].name,
-                crawlers[0].mood.dominant_mood_name(),
-                crawlers[0].behavior.label(),
-                crawlers[0].root_freq,
-                web.current_title,
-                web.source_label
-            ),
-            18.0,
-            21.0,
-            15.5,
-            Color::new(pr * 0.35 + 0.65, pg * 0.35 + 0.65, pb * 0.35 + 0.65, 0.98),
-        );
-        draw_text(
-            "[Autonomous Wanderer Mode]: Roams page | [Click]: Waypoint  |  [A/D]: Specimens  |  [Scroll Wheel]: Scroll Wiki  |  [O]: Open Browser  |  [TAB]: Search",
-            18.0,
-            42.0,
-            13.0,
-            Color::new(0.68, 0.72, 0.86, 0.88),
-        );
+            // Top thin sanctuary bar
+            draw_rectangle(0.0, 0.0, sw, 52.0, Color::new(0.02, 0.018, 0.035, 0.92));
+            draw_text(
+                format!(
+                    "NOEMA ({}/{}) | {} | {:.0} Hz {} | Wiki: [{}] | {}",
+                    focal_idx + 1,
+                    crawlers.len(),
+                    focal.profile.personality.dominant_trait_label(),
+                    focal.genome.sonic.root_freq,
+                    focal.genome.sonic.timbre.label(),
+                    web.current_title,
+                    web.source_label
+                ),
+                16.0,
+                21.0,
+                14.5,
+                Color::new(
+                    (pr * 0.35 + 0.65).min(1.0),
+                    (pg * 0.35 + 0.65).min(1.0),
+                    (pb * 0.35 + 0.65).min(1.0),
+                    0.98,
+                ),
+            );
+            draw_text(
+                "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [X] Crossbreed | [B] Save | [N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings",
+                16.0,
+                42.0,
+                12.5,
+                Color::new(0.66, 0.71, 0.85, 0.88),
+            );
 
-        draw_text(
-            &web.bridge.last_status,
-            292.0,
-            sh - 34.0,
-            14.0,
-            Color::new(0.65, 0.72, 0.88, 0.85),
-        );
+            let bottom_status = if toast_timer > 0.0 {
+                &toast_message
+            } else {
+                &web.bridge.last_status
+            };
+            draw_text(
+                bottom_status,
+                badge_x + badge_w + 18.0,
+                sh - 37.0,
+                13.8,
+                Color::new(0.72, 0.78, 0.92, 0.90),
+            );
+        }
 
-        if wiki_input_active {
-            let mw = 540.0;
+        if show_inspector {
+            draw_inspection_overlay(focal, sw, sh);
+        }
+        if show_gallery {
+            draw_gallery_overlay(&collection, &crawlers, focal_idx, sw, sh);
+        }
+        if show_settings {
+            draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
+        }
+
+        if modal != ModalInput::None {
+            let prompt = match modal {
+                ModalInput::WikiSearch => "SEARCH WIKIPEDIA TOPIC (ENTER):",
+                ModalInput::SeedEntry => "ENTER HEX SEED (0x...) OR #1..#1111 (CTRL+V PASTE):",
+                ModalInput::RenameOrganism => "NAME THIS ORGANISM (ENTER):",
+                ModalInput::None => "",
+            };
+            let mw = 560.0;
             let mh = 112.0;
             let mx = (sw - mw) * 0.5;
             let my = (sh - mh) * 0.5;
             draw_rectangle(mx, my, mw, mh, Color::new(0.04, 0.03, 0.08, 0.96));
             draw_rectangle_lines(mx, my, mw, mh, 1.6, Color::new(pr, pg, pb, 0.92));
             draw_text(
-                "OPEN FULL WIKIPEDIA ARTICLE ON THE CANVAS (PRESS ENTER):",
+                prompt,
                 mx + 20.0,
                 my + 34.0,
-                15.5,
+                15.0,
                 Color::new(0.92, 0.94, 1.0, 0.95),
             );
             draw_rectangle(
@@ -330,7 +764,7 @@ async fn main() {
                 Color::new(pr, pg, pb, 0.75),
             );
             draw_text(
-                format!("{}_", wiki_query),
+                format!("{modal_buffer}_"),
                 mx + 30.0,
                 my + 74.0,
                 18.0,
@@ -338,6 +772,63 @@ async fn main() {
             );
         }
 
+        if let Some(out_dir) = &capture_demo_dir {
+            demo_frame += 1;
+            match demo_frame {
+                130 => {
+                    let _ = std::fs::create_dir_all(out_dir);
+                    get_screen_data().export_png(&format!("{out_dir}/v0.3.0-sanctuary.png"));
+                    show_inspector = true;
+                }
+                170 => {
+                    get_screen_data().export_png(&format!("{out_dir}/v0.3.0-inspector.png"));
+                    show_inspector = false;
+                    show_gallery = true;
+                }
+                210 => {
+                    get_screen_data().export_png(&format!("{out_dir}/v0.3.0-gallery.png"));
+                    show_gallery = false;
+                    let extra_seeds = [0x9A3F_22B1_774C_10E9_u64, 0x3D18_C409_E5A2_6F11_u64];
+                    for (idx, seed) in extra_seeds.into_iter().enumerate() {
+                        if crawlers.len() < 4 {
+                            let pos =
+                                Vec2::new(-220.0 + idx as f32 * 310.0, 20.0 + idx as f32 * 40.0);
+                            crawlers.push(Crawler::from_seed(seed, pos));
+                        }
+                    }
+                    focal_idx = crawlers.len().saturating_sub(1);
+                }
+                275 => {
+                    get_screen_data().export_png(&format!("{out_dir}/v0.3.0-emergence.png"));
+                    persist_now(&store, &crawlers, &collection, &settings);
+                    break;
+                }
+                _ => {}
+            }
+        }
+
         next_frame().await;
     }
+}
+
+fn parse_capture_demo_arg() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--capture-demo" {
+            return args.next();
+        }
+    }
+    None
+}
+
+fn persist_now(
+    store: &PersistenceStore,
+    crawlers: &[Crawler],
+    collection: &SavedCollection,
+    settings: &persistence::AppSettings,
+) {
+    let mut updated = collection.clone();
+    updated.active_sanctuary = crawlers.iter().map(|c| c.to_bundle()).collect();
+    let _ = store.save_collection(&updated);
+    let _ = store.save_settings(settings);
 }

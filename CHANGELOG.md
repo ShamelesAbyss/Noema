@@ -2,6 +2,23 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.3.0] — Genesis — 2026-12-05
+
+### Added
+- **`crates/noema-core` shared genome & anatomy workspace crate:** Deterministic `SplitMix64` PRNG, `GENOME_VERSION = 2` compositional genomes, 8 distinct body topologies (`ArthropodChain`, `SerpentineRibbon`, `RadialMedusa`, `BranchingDendrite`, `AsymmetricAutomaton`, `FractalLattice`, `PolyCoreColony`, `TensegrityWeb`), 10 chamber geometries, 9 head morphologies, 7 dorsal structures, 5 material appearances, 8 locomotion styles, and 9 modular composable capabilities.
+- **Hexadecimal Genetic Seeds & Lineage:** Prominent `0x...` 64-bit seed HUD display, clipboard copy (`C`), seed/catalog entry (`G`), unrestricted procedural emergence (`R`/`Space`), controlled mutation (`U`), and crossbreeding (`X`), alongside the preserved 1,111 Founding Catalog (`#1`–`#1111`).
+- **Personal Companionship & Disk Persistence:** Persistent `collection.json`, `active_sanctuary`, `settings.json`, custom companion naming (`N`), favorites (`B`), personality drift, discovery memory journals, and portable `noema.specimen.v2` `.noema.json` export/import (`E`/`I`).
+- **Multi-Organism Desktop Sanctuary & UI Modes:** Multiple coexisting organisms (`+`/`-`), peer-to-peer symbiotic filaments and harmonic encounters, Anatomical Inspection overlay (`V`), Sanctuary Gallery (`L`), Minimal Observation Mode (`H`), Quality & Audio Settings (`F2`, `[`/`]`), and native GPU framebuffer screenshots (`F12`).
+
+### Changed
+- Evolved `src/audio.rs` from 8 scales to 12 harmonic/modal scales, 6 `TimbreFamily` synthesizer shapings, master volume control, and `SymbioticChime` encounters.
+- Replaced the fixed 6-archetype behavior enum in `src/creature.rs` with modular capability execution driven by `Genome.capabilities`.
+- Updated CI and release workflows to verify and test the full Rust workspace (`--workspace --all-targets`).
+
+### Known limitations
+- Browser extension for inhabiting arbitrary webpages is scheduled for `v0.4.0 — Habitat`.
+- Wikipedia article extracts remain session-only and are not cached offline across launches.
+
 ## [0.2.0] — Awakening — 2026-12-03
 
 ### Added

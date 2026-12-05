@@ -28,9 +28,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
         name: Check formatting
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings
         name: Run Clippy
-      - run: cargo test --all-targets
+      - run: cargo test --workspace --all-targets
         name: Run automated tests
 
   build:
@@ -130,8 +130,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          title="$(head -n 1 ".github/releases/${tag}.md" | sed 's/^# *//')"
+          if [ -z "$title" ]; then
+            title="NOEMA $tag"
+          fi
           gh release create "$tag" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "NOEMA $tag // Awakening" \
+            --title "$title" \
             --notes-file ".github/releases/${tag}.md" \
             dist/NOEMA-*.zip dist/NOEMA-*.tar.gz dist/NOEMA-*.sha256
