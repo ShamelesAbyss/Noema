@@ -216,6 +216,9 @@ impl SpecimenBundle {
         if !bundle.schema.starts_with("noema.specimen.") {
             return Err("Unsupported specimen schema".to_string());
         }
+        if bundle.seed_hex != format_hex_seed(bundle.genome.seed) {
+            return Err("Specimen seed_hex does not match genome seed".to_string());
+        }
         bundle.genome.migrate();
         bundle.genome.validate_bounds();
         Ok(bundle)

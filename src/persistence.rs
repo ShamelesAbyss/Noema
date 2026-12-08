@@ -223,6 +223,15 @@ pub fn unix_timestamp_now() -> u64 {
 }
 
 fn resolve_data_dir() -> PathBuf {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--data-dir" {
+            if let Some(path) = args.next().filter(|p| !p.trim().is_empty()) {
+                return PathBuf::from(path);
+            }
+        }
+    }
+
     #[cfg(target_os = "windows")]
     if let Ok(appdata) = std::env::var("APPDATA") {
         if !appdata.trim().is_empty() {

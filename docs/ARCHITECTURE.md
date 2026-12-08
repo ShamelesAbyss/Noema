@@ -1,29 +1,45 @@
 # NOEMA Architecture
 
-## Cross-environment structure
+## Shared genome and morphology
 
-NOEMA spans three coordinated layers:
+`crates/noema-core` contains UI-free, network-free genome and simulation code. `rng.rs` implements portable SplitMix64 arithmetic. `genome.rs` preserves the eight compositional body topologies, founding catalog, palettes, capabilities, locomotion, and sonic traits while generator 3 adds hierarchical morphology.
 
-- `crates/noema-core`: Pure, zero-UI, zero-network simulation and genome core.
-  - `rng.rs`: Portable `SplitMix64` PRNG using fixed-width 64-bit integer arithmetic and 24-bit mantissa float scaling so native x64 and browser JavaScript produce deterministic parity.
-  - `genome.rs`: Versioned compositional genome (`GENOME_VERSION = 2`) spanning 8 structural topologies (`ArthropodChain`, `SerpentineRibbon`, `RadialMedusa`, `BranchingDendrite`, `AsymmetricAutomaton`, `FractalLattice`, `PolyCoreColony`, `TensegrityWeb`), 10 internal chamber geometries, 9 head morphologies, 7 dorsal structures, 5 material appearances, 8 locomotion modes, 9 modular composable capabilities, harmonic palettes, and 6 sonic timbre families. Supports deterministic generation from `0x...` 64-bit hex seeds, the preserved 1,111-entry Founding Catalog (`#1`–`#1111`), controlled mutation, and crossbreeding.
-  - `anatomy.rs`: Multi-topology live articulated `BodyRig` kinematics (2- and 3-segment IK limbs, Verlet tendrils, radial pulsation, dendritic branching, elastic colony/tensegrity struts and tendons, and pose trails).
-  - `profile.rs`: Mutable personal companion state (`OrganismProfile` with custom names, favorites, growth stage, personality drift, visited habitats, absorbed vocabulary, and bounded memory journals) and portable `SpecimenBundle` (`noema.specimen.v2` JSON).
-- `src/` (root `noema` desktop Sanctuary):
-  - `main.rs`, `creature.rs`, `render.rs`, `persistence.rs`, `web.rs`, `lexicon.rs`, `audio.rs`.
-- `extension/` (Chromium Manifest V3 Browser Extension):
-  - `src/genome.js`: BigInt `SplitMix64` port of `noema-core` verified against Rust golden vectors (`scripts/test_genome_parity.mjs`).
-  - `src/dom_habitat.js`: Non-destructive visible DOM scanner extracting word `Range` rects, headings, hyperlinks, and image descriptors while excluding sensitive form/password/editable elements.
-  - `src/audio_web.js`: Web Audio API 12-scale / 6-timbre FM synthesizer with explicit gesture activation, volume control, and mute.
-  - `src/sim_overlay.js`: Isolated Shadow-DOM canvas overlay rendering all 8 topologies, word plucking/orbiting, silk strands, image proxy transport, pointer responsiveness, and complete **Recall & Restore**.
-  - `popup.html`, `popup.css`, `popup.js`: Companion studio, `0x...` hex seed tools, `chrome.storage.local` collection, and `.noema.json` import/export.
+`morph.rs` defines quantized `u8` segment and appendage genes. A segment encodes dimensions, silhouette, inner structure, layers, partition, organelle, ornament, sensory layout, transparency, hue, angle, flexibility, oscillation, attachment, density, and membrane traits. An appendage records its kind, attachment segment, side/mirroring, joint count, dimensions, branching, node appearance, speed, curl, phase, and hue. Six patterns assign segment pigmentation.
 
-## Data, privacy, and source boundaries
+Validation clamps code ranges and enforces 2–18 segments, at most 16 appendage genes, and at most 22 expanded physical appendages. Binary field helpers use fixed-size arrays; portable companion interchange uses JSON rather than a separate binary DNA file.
 
-- Wikipedia article extracts and link titles in the desktop app come from the English MediaWiki API; NOEMA-generated mutations, synthesis text, and visuals are labeled separately.
-- The browser extension activates only when the user clicks **Release on Page** (`activeTab` + `scripting`), never alters remote website DOM text, never triggers page actions, excludes password/form inputs, and transmits zero browsing data off-device.
-- Saved collections, organism profiles/memories, and settings remain local (`%APPDATA%\NOEMA` / `~/.local/share/noema` on desktop; `chrome.storage.local` in browser).
+`anatomy.rs` retains the existing topology builders, elastic links, articulated IK limbs, Verlet tendrils, and trail state. Segment dimensions alter the generated rig. Appendage genes expand onto the established IK/chain solvers; membrane flaps are animated by the renderer. Named appendage kinds do not each have an independent biomechanics engine.
 
-## Build and test boundaries
+## Identity, inheritance, and persistence
 
-`cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets`, `cargo build --locked --release`, `node scripts/test_genome_parity.mjs`, and `node scripts/test_extension_bundle.mjs` are automated CI/release gates.
+A seed deterministically generates a founder. Mutation and crossbreeding instead inherit and recombine stored genes, so regenerating from a descendant's seed alone cannot reconstruct that descendant. `Genome` stores its inherited morphology, generation, and bounded parent history. Legacy fields deserialize with defaults, and morphology migration fills missing anatomy while existing stored morphology is retained.
+
+`profile.rs` holds names, favorites, personality, growth, vocabulary, habitats, and bounded memory journals. `SpecimenBundle` stores both the complete genome and profile using the existing `noema.specimen.v2` JSON envelope. Generator version and bundle schema version are separate concepts. Desktop F5/E exports the full `.noema.json`; I imports the latest export. The extension imports and exports the same envelope using portable 64-bit seed representations.
+
+`persistence.rs` stores desktop collections, active Sanctuary, settings, screenshots, and exports locally. New `ui_scale` settings default to 1.2 when absent and load within 0.8–1.8. The HUD renders through a separate logical-coordinate camera; world physics and world pointer coordinates keep their own camera.
+
+## Desktop and browser
+
+The root `src/` app combines the Sanctuary loop (`main.rs`), organism behavior (`creature.rs`), rendering (`render.rs`), Wikipedia habitat (`web.rs`), lexical mutation (`lexicon.rs`), and FM audio (`audio.rs`). Deliberate breeding snapshots parent DNA with F4, then creates an offspring with X or Shift+X. Capacity checks preserve both parents. The selected snapshot is session state; born companions persist through the existing collection workflow.
+
+The Chromium Manifest V3 extension provides:
+
+- `src/genome.js`: BigInt SplitMix64 and portable genome generation, with Rust golden-vector parity checks.
+- `src/dom_habitat.js`: Visible word, heading, link, and image geometry scanning that excludes form/password/editable regions.
+- `src/sim_overlay.js`: Removable Shadow-DOM canvas habitat with its own rendering and simulation.
+- `src/audio_web.js`: Gesture-activated Web Audio FM synthesis.
+- `popup.html`, `popup.css`, `popup.js`: Preview, seed and inheritance tools, local collection, and bundle transfer.
+
+Genome compatibility does not imply identical renderer output or identical physics across environments.
+
+## Data and source boundaries
+
+Desktop article extracts and navigable article titles come from the English Wikipedia MediaWiki API. Generated mutations, synthesis text, and visual structures remain distinct from source content. HTTP work runs asynchronously; article extracts remain session-only.
+
+The extension activates on an explicit release action using `activeTab`, `scripting`, and `storage`. Habitat visuals use an overlay rather than rewriting remote page text. Saved state remains in desktop application data or `chrome.storage.local`; NOEMA does not need a hosted genome service.
+
+## Validation and delivery
+
+Release gates run formatting, workspace Clippy, workspace tests, optimized builds, Rust/JavaScript genome parity, and extension bundle tests. Morphology tests cover deterministic diversity, count/code bounds, fixed-byte roundtrips, inherited bundle identity, and physical rig dimensions. Settings tests cover legacy migration and scale bounds.
+
+`.github/workflows/release.yml` compiles Windows x64 and Linux x64 independently, packages the extension, verifies SHA-256 sidecars, checks tag/package version agreement and `main` ancestry, and publishes only after its dependent gates succeed. Local compilation alone is not evidence that Linux packaging or public publication succeeded.

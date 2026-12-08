@@ -2,12 +2,45 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
-## [0.4.0] — Habitat — 2026-12-05
+## [0.5.0] — Metamorphosis — 2026-12-08
+
+### Added
+- Generator 3 hierarchical morphology with quantized segment anatomy, nine outer-shape codes, layered membranes, partitions, organelles, sensors, six pigmentation patterns, and twelve appendage kinds.
+- Segment dimensions applied to the desktop body rig; inherited appendage attachments expanded into IK limbs, Verlet chains, and animated membrane plates.
+- Dedicated **F5** full DNA export, alongside the existing E export and I import workflows.
+- Deliberate desktop breeding: **F4** selects a parent DNA snapshot, **X** crosses it with the focused companion, and **Shift+X** produces same-line offspring. A full Sanctuary refuses breeding rather than replacing either parent.
+- Persistent **F6/F7** UI scaling from 80–180%, defaulting to 120%, with a larger multiline HUD.
+- Morphology bounds, diversity, byte roundtrip, inherited bundle identity, and actual rig-dimension regression coverage; settings migration and scale bounds coverage.
+- Metamorphosis vector wordmark and version-specific release documentation.
+
+### Changed
+- Segment rendering now reads inherited geometry and pigmentation instead of using only a shared chamber style.
+- Wikipedia habitat typography uses cyan, mint, violet, and pink with restrained heading/link halos.
+- Every inherited segment maps to a body node across all eight topology families; appendages mutate and recombine alongside segments.
+- F5 saves DNA to the collection and export file; saved-seed recall preserves inherited traits on desktop and browser.
+- Mutation retains parental morphology and crossbreeding recombines parental segments; generation and parent history accompany descendants.
+- Generator 3 adds morphology to the established base genome. Full specimen bundles remain the interchange format for exact inherited companions; seeds identify generated founders and lineage rather than encoding every inherited trait.
+
+### Fixed
+- Recovered the interrupted morphology source and repaired missing fields, module integration, and inheritance references without discarding the checkpointed work.
+- Old settings retain existing preferences while gaining the default UI scale.
+- Browser imports retain inherited genomes, validate gene types and budgets, and preserve exact 64-bit parent IDs.
+- Mutation and breeding refuse a full Sanctuary instead of replacing a parent.
+- Added a standalone Windows executable and checksum to the gated release payload.
+
+### Performance
+- Morphology validation caps each specimen at 18 segments, 16 appendage genes, and 22 expanded physical appendages. Rendering retains the existing quality controls. No new cross-device performance benchmark is claimed.
+
+### Validation and limitations
+- Local Rust tests and Windows release compilation are recorded in the version-specific release notes; final release publication additionally requires Linux compilation and all workflow gates.
+- Named appendage kinds share the existing solver families. Browser and desktop visuals are not pixel-identical. Offline Wikipedia caching and Chrome Web Store distribution remain outside this milestone.
+
+## [0.4.0] â€” Habitat â€” 2026-12-05
 
 ### Added
 - **Chromium-Compatible Manifest V3 Browser Extension (`extension/`):**
   - Explicit user-activated webpage habitation (`activeTab`, `scripting`, `storage`) with graceful rejection on restricted browser pages.
-  - Non-destructive visible DOM geometry scanner (`extension/src/dom_habitat.js`) detecting visible words (`Range` rects), headings (`h1`–`h4`), hyperlinks, and images while strictly excluding `input`, `textarea`, `select`, `button`, `form`, `[contenteditable]`, `[type="password"]`, and sensitive fields.
+  - Non-destructive visible DOM geometry scanner (`extension/src/dom_habitat.js`) detecting visible words (`Range` rects), headings (`h1`â€“`h4`), hyperlinks, and images while strictly excluding `input`, `textarea`, `select`, `button`, `form`, `[contenteditable]`, `[type="password"]`, and sensitive fields.
   - Isolated Shadow-DOM canvas overlay (`extension/src/sim_overlay.js`) supporting multi-organism coexistence across all 8 topologies, word plucking & orbiting, silk weaving across paragraphs, translucent visual image proxy transport, pointer responsiveness, live synthesis bar, and 100% reversible **Recall & Restore**.
   - Web Audio procedural FM synthesizer (`extension/src/audio_web.js`) matching NOEMA's 12 harmonic scales and 6 `TimbreFamily` voices with gesture-gated activation, volume slider, and mute toggle.
   - Popup studio UI (`popup.html`, `popup.css`, `popup.js`) with live organism preview canvas, `0x...` hex seed display/copy/entry, Random, Mutate, Crossbreed, Naming, Personal Collection (`chrome.storage.local`), and `.noema.json` import/export interoperable with the desktop Sanctuary.
@@ -22,11 +55,11 @@ All notable NOEMA changes are recorded here. Versions follow Semantic Versioning
 - Extension is distributed as an unpacked archive / GitHub Release zip and is not published on the Chrome Web Store.
 - Cross-origin `<img>` elements without CORS headers appear as luminous geometric proxy frames when carried by an organism.
 
-## [0.3.0] — Genesis — 2026-12-05
+## [0.3.0] â€” Genesis â€” 2026-12-05
 
 ### Added
 - **`crates/noema-core` shared genome & anatomy workspace crate:** Deterministic `SplitMix64` PRNG, `GENOME_VERSION = 2` compositional genomes, 8 distinct body topologies (`ArthropodChain`, `SerpentineRibbon`, `RadialMedusa`, `BranchingDendrite`, `AsymmetricAutomaton`, `FractalLattice`, `PolyCoreColony`, `TensegrityWeb`), 10 chamber geometries, 9 head morphologies, 7 dorsal structures, 5 material appearances, 8 locomotion styles, and 9 modular composable capabilities.
-- **Hexadecimal Genetic Seeds & Lineage:** Prominent `0x...` 64-bit seed HUD display, clipboard copy (`C`), seed/catalog entry (`G`), unrestricted procedural emergence (`R`/`Space`), controlled mutation (`U`), and crossbreeding (`X`), alongside the preserved 1,111 Founding Catalog (`#1`–`#1111`).
+- **Hexadecimal Genetic Seeds & Lineage:** Prominent `0x...` 64-bit seed HUD display, clipboard copy (`C`), seed/catalog entry (`G`), unrestricted procedural emergence (`R`/`Space`), controlled mutation (`U`), and crossbreeding (`X`), alongside the preserved 1,111 Founding Catalog (`#1`â€“`#1111`).
 - **Personal Companionship & Disk Persistence:** Persistent `collection.json`, `active_sanctuary`, `settings.json`, custom companion naming (`N`), favorites (`B`), personality drift, discovery memory journals, and portable `noema.specimen.v2` `.noema.json` export/import (`E`/`I`).
 - **Multi-Organism Desktop Sanctuary & UI Modes:** Multiple coexisting organisms (`+`/`-`), peer-to-peer symbiotic filaments and harmonic encounters, Anatomical Inspection overlay (`V`), Sanctuary Gallery (`L`), Minimal Observation Mode (`H`), Quality & Audio Settings (`F2`, `[`/`]`), and native GPU framebuffer screenshots (`F12`).
 
@@ -36,10 +69,10 @@ All notable NOEMA changes are recorded here. Versions follow Semantic Versioning
 - Updated CI and release workflows to verify and test the full Rust workspace (`--workspace --all-targets`).
 
 ### Known limitations
-- Browser extension for inhabiting arbitrary webpages is scheduled for `v0.4.0 — Habitat`.
+- Browser extension for inhabiting arbitrary webpages is scheduled for `v0.4.0 â€” Habitat`.
 - Wikipedia article extracts remain session-only and are not cached offline across launches.
 
-## [0.2.0] — Awakening — 2026-12-03
+## [0.2.0] â€” Awakening â€” 2026-12-03
 
 ### Added
 - Versioned GitHub Actions gates for formatting, Clippy, automated tests, and Linux/Windows x64 compilation.

@@ -134,12 +134,15 @@ impl BodyRig {
             }
         }
 
+        fit_morph_node_count(genome, scale, &mut nodes, &mut links);
+
         // Apply portable segment dimensions to the existing topology and physics rig.
         for (i, node) in nodes.iter_mut().enumerate() {
             if let Some(segment) = genome.morph.segments.get(i) {
                 node.width = segment.width_px() * scale;
                 node.length = segment.length_px() * scale;
                 node.local_angle += segment.local_angle();
+                node.angle += segment.local_angle();
             }
         }
         build_limbs(genome, scale, &nodes, &mut limbs, &mut rng);
@@ -188,6 +191,11 @@ impl BodyRig {
             return Vec::new();
         }
 
+        for (node, gene) in self.nodes.iter_mut().zip(&genome.morph.segments) {
+            node.width = gene.width_px() * scale;
+            node.length = gene.length_px() * scale;
+        }
+
         // Advance core node 0
         self.nodes[0].pos += vel * dt_c;
         if vel.length_squared() > 4.0 {
@@ -214,7 +222,7 @@ impl BodyRig {
                 update_fractal_nodes(genome, &mut self.nodes, dt_c, phase, scale);
             }
             BodyTopology::PolyCoreColony => {
-                update_colony_nodes(&mut self.nodes, &self.links, dt_c, phase, vel);
+                update_colony_nodes(genome, &mut self.nodes, &self.links, dt_c, phase, vel);
             }
             BodyTopology::TensegrityWeb => {
                 update_tensegrity_nodes(genome, &mut self.nodes, &self.links, dt_c, phase, vel);
@@ -350,6 +358,76 @@ impl BodyRig {
     }
 }
 
+/// Morphology owns physical node count without rewriting the portable v2 anatomy fields.
+fn morph_node_count(genome: &Genome) -> Option<usize> {
+    (!genome.morph.segments.is_empty()).then_some(genome.morph.segments.len())
+}
+
+/// Existing builders preserve each topology's structure. Trim surplus branches or grow
+/// new tiered branches so every inherited segment has exactly one physical body node.
+fn fit_morph_node_count(
+    genome: &Genome,
+    scale: f32,
+    nodes: &mut Vec<BodyNode>,
+    links: &mut Vec<ElasticLink>,
+) {
+    let Some(count) = morph_node_count(genome) else {
+        return;
+    };
+    nodes.truncate(count);
+    links.retain(|link| link.a < count && link.b < count);
+    while nodes.len() < count {
+        let i = nodes.len();
+        let parent = match genome.topology {
+            BodyTopology::BranchingDendrite | BodyTopology::FractalLattice => (i - 1) / 2,
+            _ => i - 1,
+        };
+        let mut node = nodes[parent].clone();
+        let side = if i.is_multiple_of(2) { -1.0 } else { 1.0 };
+        let angle = node.local_angle + side * 0.7;
+        let reach = (genome.morph.segments[parent].length_px()
+            + genome.morph.segments[i].length_px())
+            * scale
+            * 0.5;
+        node.parent_idx = Some(parent);
+        node.branch_level = node.branch_level.saturating_add(1);
+        node.local_offset = Vec2::from_angle(angle) * reach;
+        node.local_angle = angle;
+        node.pos += node.local_offset;
+        node.angle = angle;
+        node.pitch_idx = i % 16;
+        nodes.push(node);
+        links.push(ElasticLink {
+            a: parent,
+            b: i,
+            rest_len: reach,
+            stiffness: 0.85,
+            kind: LinkKind::Strut,
+        });
+    }
+}
+
+/// Flexibility modulates each inherited oscillator; absent morphology retains legacy motion.
+fn segment_motion(genome: &Genome, index: usize, phase: f32) -> (f32, f32) {
+    genome.morph.segments.get(index).map_or((1.0, 0.0), |gene| {
+        let flex = 0.1 + gene.flex as f32 / 255.0 * 0.9;
+        let shift = gene.osc_phase as f32 / 255.0 * std::f32::consts::TAU;
+        let wave = (phase * genome.anatomy.oscillation_freq + shift).sin() * gene.osc_amp as f32
+            / 255.0
+            * 0.4
+            * flex;
+        (flex, wave)
+    })
+}
+
+fn segment_rest_angle(genome: &Genome, index: usize) -> f32 {
+    genome
+        .morph
+        .segments
+        .get(index)
+        .map_or(0.0, |gene| gene.local_angle())
+}
+
 fn taper_factor(profile: u8, frac: f32, idx: usize) -> f32 {
     match profile % 6 {
         0 => 1.0 - frac * 0.52,
@@ -380,7 +458,7 @@ fn build_chain_topology(
     nodes: &mut Vec<BodyNode>,
     links: &mut Vec<ElasticLink>,
 ) {
-    let count = genome.anatomy.segment_count as usize;
+    let count = morph_node_count(genome).unwrap_or(genome.anatomy.segment_count as usize);
     let is_serpentine = genome.topology == BodyTopology::SerpentineRibbon;
     let base_w = if is_serpentine {
         24.0 * scale
@@ -442,10 +520,12 @@ fn build_radial_topology(
     nodes: &mut Vec<BodyNode>,
     links: &mut Vec<ElasticLink>,
 ) {
-    let folds = match genome.symmetry {
-        SymmetryMode::Radial { folds } => folds.clamp(4, 9) as usize,
-        _ => (genome.anatomy.segment_count as usize).clamp(5, 8),
-    };
+    let folds = morph_node_count(genome)
+        .map(|count| count - 1)
+        .unwrap_or_else(|| match genome.symmetry {
+            SymmetryMode::Radial { folds } => folds.clamp(4, 9) as usize,
+            _ => (genome.anatomy.segment_count as usize).clamp(5, 8),
+        });
     let core_r = 46.0 * scale;
     nodes.push(BodyNode {
         pos: spawn_pos,
@@ -607,7 +687,8 @@ fn build_asymmetric_topology(
     links: &mut Vec<ElasticLink>,
     rng: &mut SplitMix64,
 ) {
-    let count = (genome.anatomy.segment_count as usize).clamp(4, 9);
+    let count = morph_node_count(genome)
+        .unwrap_or_else(|| (genome.anatomy.segment_count as usize).clamp(4, 9));
     nodes.push(BodyNode {
         pos: spawn_pos,
         vel: Vec2::ZERO,
@@ -755,8 +836,10 @@ fn build_colony_topology(
     nodes: &mut Vec<BodyNode>,
     links: &mut Vec<ElasticLink>,
 ) {
-    let cores = genome.anatomy.colony_cores.clamp(2, 4) as usize;
-    let total = (genome.anatomy.segment_count as usize).clamp(cores + 2, 12);
+    let requested = morph_node_count(genome);
+    let cores = (genome.anatomy.colony_cores.clamp(2, 4) as usize).min(requested.unwrap_or(18));
+    let total =
+        requested.unwrap_or_else(|| (genome.anatomy.segment_count as usize).clamp(cores + 2, 12));
 
     for c in 0..cores {
         let ang = (c as f32 / cores as f32) * std::f32::consts::TAU;
@@ -822,7 +905,9 @@ fn build_tensegrity_topology(
     nodes: &mut Vec<BodyNode>,
     links: &mut Vec<ElasticLink>,
 ) {
-    let vertices = (genome.anatomy.segment_count as usize).clamp(5, 8);
+    let vertices = morph_node_count(genome)
+        .map(|count| count - 1)
+        .unwrap_or_else(|| (genome.anatomy.segment_count as usize).clamp(5, 8));
     let r = 46.0 * scale;
     nodes.push(BodyNode {
         pos: spawn_pos,
@@ -918,8 +1003,10 @@ fn apply_morph_appendages(
     limbs.clear();
     tendrils.clear();
     for gene in &genome.morph.appendages {
-        let node_idx = gene.segment as usize % nodes.len();
-        let node = &nodes[node_idx];
+        let node_idx = gene.segment as usize;
+        let Some(node) = nodes.get(node_idx) else {
+            continue;
+        };
         let sides: &[f32] = match gene.side {
             0 => &[-1.],
             1 => &[1.],
@@ -1129,10 +1216,14 @@ fn update_chain_nodes(genome: &Genome, nodes: &mut [BodyNode], dt_c: f32, phase:
         } else {
             dir
         };
+        let (flex, wave) = segment_motion(genome, i, phase);
         let lateral = dir.perp()
-            * ((phase * genome.anatomy.oscillation_freq * 0.55 - i as f32 * wave_step).sin() * amp);
+            * ((phase * genome.anatomy.oscillation_freq * 0.55 - i as f32 * wave_step).sin()
+                * amp
+                * flex
+                + wave * nodes[i].length * 0.2);
         nodes[i].pos = prev_pos + dir * spacing + lateral * dt_c * 14.0;
-        nodes[i].angle = (-dir.y).atan2(-dir.x);
+        nodes[i].angle = (-dir.y).atan2(-dir.x) + nodes[i].local_angle + wave;
         nodes[i].excite = (nodes[i].excite - dt_c * 2.4).max(0.0);
     }
 }
@@ -1145,7 +1236,11 @@ fn update_radial_nodes(genome: &Genome, nodes: &mut [BodyNode], dt_c: f32, phase
     let ring_r = 44.0 * scale * pulse;
 
     for (k, node) in nodes.iter_mut().enumerate().skip(1) {
-        let ang = base_angle + ((k - 1) as f32 / count as f32) * std::f32::consts::TAU;
+        let (_, wave) = segment_motion(genome, k, phase);
+        let ang = base_angle
+            + ((k - 1) as f32 / count as f32) * std::f32::consts::TAU
+            + segment_rest_angle(genome, k)
+            + wave;
         let target = center + Vec2::from_angle(ang) * ring_r;
         node.pos = node.pos.lerp(target, (dt_c * 10.0).min(1.0));
         node.angle = ang;
@@ -1164,9 +1259,12 @@ fn update_dendrite_nodes(
         let parent_idx = nodes[i].parent_idx.unwrap_or(0).min(i - 1);
         let p_pos = nodes[parent_idx].pos;
         let p_ang = nodes[parent_idx].angle;
+        let (flex, wave) = segment_motion(genome, i, phase);
         let sway = (phase * genome.anatomy.oscillation_freq * 0.5 + i as f32 * 0.6).sin()
             * 0.14
-            * (nodes[i].branch_level as f32);
+            * (nodes[i].branch_level as f32)
+            * flex
+            + wave;
         let target_ang = if nodes[i].branch_level == 0 {
             let delta = nodes[i].pos - p_pos;
             let len = nodes[i].local_offset.length().max(18.0);
@@ -1177,7 +1275,7 @@ fn update_dendrite_nodes(
                 dir
             };
             nodes[i].pos = p_pos + dir * len;
-            (-dir.y).atan2(-dir.x)
+            (-dir.y).atan2(-dir.x) + segment_rest_angle(genome, i) + wave
         } else {
             let world_ang = p_ang + nodes[i].local_angle + sway;
             let len = nodes[i].local_offset.length().max(12.0);
@@ -1202,11 +1300,12 @@ fn update_asymmetric_nodes(
         let parent_idx = nodes[i].parent_idx.unwrap_or(0).min(i - 1);
         let p_pos = nodes[parent_idx].pos;
         let p_ang = nodes[parent_idx].angle;
-        let jitter = (phase * 1.8 + i as f32 * 1.1).sin() * 0.12;
+        let (flex, wave) = segment_motion(genome, i, phase);
+        let jitter = (phase * 1.8 + i as f32 * 1.1).sin() * 0.12 * flex + wave;
         let target_offset = nodes[i].local_offset.rotate(p_ang + spin * 0.35 + jitter);
         let target = p_pos + target_offset;
         nodes[i].pos = nodes[i].pos.lerp(target, (dt_c * 8.5).min(1.0));
-        nodes[i].angle = p_ang + nodes[i].local_angle + spin;
+        nodes[i].angle = p_ang + nodes[i].local_angle + spin + wave;
         nodes[i].excite = (nodes[i].excite - dt_c * 2.4).max(0.0);
     }
 }
@@ -1223,12 +1322,13 @@ fn update_fractal_nodes(
     for i in 1..nodes.len() {
         let parent_idx = nodes[i].parent_idx.unwrap_or(0).min(i - 1);
         let p_pos = nodes[parent_idx].pos;
+        let (flex, wave) = segment_motion(genome, i, phase);
         let spin = if nodes[i].branch_level == 1 {
             spin1
         } else {
             spin2
-        };
-        let breathe = 1.0 + (phase * 1.4 + nodes[i].branch_level as f32).sin() * 0.1;
+        } + wave;
+        let breathe = 1.0 + (phase * 1.4 + nodes[i].branch_level as f32).sin() * 0.1 * flex;
         let target = p_pos + nodes[i].local_offset.rotate(spin) * breathe;
         nodes[i].pos = nodes[i].pos.lerp(target, (dt_c * 12.0).min(1.0));
         nodes[i].angle = nodes[i].local_angle + spin;
@@ -1237,6 +1337,7 @@ fn update_fractal_nodes(
 }
 
 fn update_colony_nodes(
+    genome: &Genome,
     nodes: &mut [BodyNode],
     links: &[ElasticLink],
     dt_c: f32,
@@ -1245,8 +1346,9 @@ fn update_colony_nodes(
 ) {
     let center = nodes[0].pos;
     for (i, node) in nodes.iter_mut().enumerate().skip(1) {
-        let orbit_ang = phase * 0.55 + (i as f32 * 1.7);
-        let swarm_drift = Vec2::from_angle(orbit_ang) * 18.0;
+        let (flex, wave) = segment_motion(genome, i, phase);
+        let orbit_ang = phase * 0.55 + (i as f32 * 1.7) + segment_rest_angle(genome, i) + wave;
+        let swarm_drift = Vec2::from_angle(orbit_ang) * (18.0 * flex);
         let home = center + node.local_offset.rotate(phase * 0.25) + swarm_drift - vel * 0.04;
         let spring = (home - node.pos) * 5.2;
         node.vel = (node.vel + spring * dt_c) * (1.0 - dt_c * 3.8).max(0.0);
@@ -1268,11 +1370,12 @@ fn update_tensegrity_nodes(
     let center = nodes[0].pos;
     let roll = phase * 0.48 * genome.speed_mul + vel.length() * 0.002;
     let squash = 1.0 + (phase * genome.anatomy.oscillation_freq).sin() * 0.08;
-    for node in nodes.iter_mut().skip(1) {
-        let rotated = node.local_offset.rotate(roll);
+    for (i, node) in nodes.iter_mut().enumerate().skip(1) {
+        let (_, wave) = segment_motion(genome, i, phase);
+        let rotated = node.local_offset.rotate(roll + wave);
         let target = center + Vec2::new(rotated.x * squash, rotated.y / squash);
         node.pos = node.pos.lerp(target, (dt_c * 9.5).min(1.0));
-        node.angle = node.local_angle + roll;
+        node.angle = node.local_angle + roll + wave;
         node.excite = (node.excite - dt_c * 2.4).max(0.0);
     }
     relax_links(nodes, links, dt_c);

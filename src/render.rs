@@ -183,7 +183,15 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
     }
 
     // 6. Verlet tendrils
+    let mut chain_genes = crawler
+        .genome
+        .morph
+        .appendages
+        .iter()
+        .filter(|g| g.class() == noema_core::morph::AppendageClass::Chain)
+        .flat_map(|g| std::iter::repeat_n(g, g.physical_count()));
     for tent in &crawler.rig.tendrils {
+        let gene = chain_genes.next();
         for i in 0..tent.nodes.len().saturating_sub(1) {
             let a = to_mq(tent.nodes[i].pos);
             let b = to_mq(tent.nodes[i + 1].pos);
@@ -194,6 +202,19 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
                 Color::new(sr, sg, sb, 0.72)
             };
             draw_line(a.x, a.y, b.x, b.y, 1.4 + ex, col);
+            if let Some(gene) = gene.filter(|g| g.kind == 6 || g.branch > 0) {
+                if i > 0 && i % 2 == 0 {
+                    let direction = (b - a).normalize_or_zero();
+                    let normal = Vec2::new(-direction.y, direction.x);
+                    for side in [-1., 1.] {
+                        let tip =
+                            b + direction * 7. + normal * side * (9. + gene.branch as f32 * 3.);
+                        draw_line(b.x, b.y, tip.x, tip.y, 0.9, col);
+                        draw_circle_lines(tip.x, tip.y, 2., 0.8, col);
+                    }
+                }
+            }
+
             draw_circle_lines(
                 b.x,
                 b.y,
@@ -205,7 +226,15 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
     }
 
     // 7. Articulated IK limbs + tethered word links
+    let mut limb_genes = crawler
+        .genome
+        .morph
+        .appendages
+        .iter()
+        .filter(|g| g.class() == noema_core::morph::AppendageClass::Limb)
+        .flat_map(|g| std::iter::repeat_n(g, g.physical_count()));
     for limb in &crawler.rig.limbs {
+        let gene = limb_genes.next();
         let hip = to_mq(limb.hip_pos);
         let knee = to_mq(limb.knee_pos);
         let ankle = to_mq(limb.ankle_pos);
@@ -268,6 +297,42 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
             2.4 + limb.excite_foot * 2.0,
             Color::new(ar, ag, ab, 0.98),
         );
+
+        if let Some(gene) = gene {
+            let direction = (foot - ankle).normalize_or_zero();
+            let normal = Vec2::new(-direction.y, direction.x);
+            let reach = 8. + gene.taper as f32 / 32.;
+            let col = Color::new(ar, ag, ab, 0.96);
+            match gene.kind {
+                2 | 9 => {
+                    for side in [-1., 1.] {
+                        let elbow = foot + direction * reach * 0.6 + normal * side * reach * 0.65;
+                        let tip = foot + direction * reach * 1.25 + normal * side * reach * 0.22;
+                        draw_line(foot.x, foot.y, elbow.x, elbow.y, 1.5, col);
+                        draw_line(elbow.x, elbow.y, tip.x, tip.y, 1.2, col);
+                    }
+                }
+                3 => {
+                    for side in [-1., 0., 1.] {
+                        let tip = foot + direction * reach + normal * side * reach * 0.6;
+                        draw_line(foot.x, foot.y, tip.x, tip.y, 1.2, col);
+                    }
+                }
+                4 => {
+                    let a = foot + normal * reach * 0.5;
+                    let b = foot - normal * reach * 0.5;
+                    let tip = foot + direction * reach;
+                    draw_triangle(a, b, tip, Color::new(ar, ag, ab, 0.35));
+                    draw_circle_lines(tip.x, tip.y, 3., 1., col);
+                }
+                11 => {
+                    let a = foot + normal * reach * 0.55;
+                    let b = foot - normal * reach * 0.55;
+                    draw_line(a.x, a.y, b.x, b.y, 2., col);
+                }
+                _ => {}
+            }
+        }
 
         if let Some(wid) = limb.tethered_word_id {
             if let Some(word) = web.words.get(wid) {
@@ -465,7 +530,25 @@ fn draw_morph_segment(
             (0.5, 1.),
             (-0.5, 1.),
         ],
-        3 | 4 => &[
+        4 => &[
+            (-1., -0.45),
+            (-0.9, -0.75),
+            (-0.65, -0.95),
+            (-0.4, -1.),
+            (0.4, -1.),
+            (0.65, -0.95),
+            (0.9, -0.75),
+            (1., -0.45),
+            (1., 0.45),
+            (0.9, 0.75),
+            (0.65, 0.95),
+            (0.4, 1.),
+            (-0.4, 1.),
+            (-0.65, 0.95),
+            (-0.9, 0.75),
+            (-1., 0.45),
+        ],
+        3 => &[
             (-1., -0.45),
             (-0.55, -1.),
             (0.55, -1.),
@@ -535,6 +618,14 @@ fn draw_morph_segment(
         let t = i as f32 * 2.39996;
         let p = point(t.cos() * 0.5, t.sin() * 0.5);
         draw_circle_lines(p.x, p.y, 2. + gene.density as f32, 0.8, inner);
+    }
+    for i in 0..gene.ornament {
+        let x = -0.8 + (i as f32 + 0.5) * 1.6 / gene.ornament as f32;
+        for side in [-1., 1.] {
+            let a = point(x, side);
+            let b = point(x + 0.08, side * 1.28);
+            draw_line(a.x, a.y, b.x, b.y, 1., inner);
+        }
     }
     for i in 0..gene.sensory {
         let t = (i as f32 + 0.5) / gene.sensory as f32 * std::f32::consts::TAU;
@@ -851,9 +942,9 @@ pub fn draw_rotated_rect(
 pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
     let (pr, pg, pb) = crawler.primary_rgb();
     let panel_w = 370.0;
-    let panel_h = (sh - 130.0).min(590.0);
+    let panel_h = (sh - 200.0).min(590.0);
     let x = sw - panel_w - 20.0;
-    let y = 64.0;
+    let y = 124.0;
 
     draw_rectangle(
         x,
@@ -895,6 +986,12 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
         ),
         origin_str,
         format!("Topology: {}", crawler.genome.topology.label()),
+        format!(
+            "Generation: {} | Pattern: {} | Appendages: {}",
+            crawler.genome.generation,
+            crawler.genome.morph.pattern + 1,
+            crawler.genome.morph.physical_appendages()
+        ),
         format!("Locomotion: {}", crawler.genome.locomotion.label()),
         format!("Material: {}", crawler.genome.material.label()),
         format!(
@@ -917,7 +1014,14 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
     ];
 
     for line in &lines {
-        draw_text(line, x + 14.0, cy, 13.5, Color::new(0.88, 0.90, 0.96, 0.94));
+        let preview: String = line.chars().take(46).collect();
+        draw_text(
+            &preview,
+            x + 14.0,
+            cy,
+            13.5,
+            Color::new(0.88, 0.90, 0.96, 0.94),
+        );
         cy += 19.0;
     }
 
@@ -974,9 +1078,9 @@ pub fn draw_gallery_overlay(
     sh: f32,
 ) {
     let pw = 420.0;
-    let ph = (sh - 130.0).min(560.0);
+    let ph = (sh - 200.0).min(560.0);
     let x = 20.0;
-    let y = 64.0;
+    let y = 124.0;
     let (pr, pg, pb) = crawlers[focal_idx].primary_rgb();
 
     draw_rectangle(x, y, pw, ph, Color::new(0.025, 0.025, 0.045, 0.94));

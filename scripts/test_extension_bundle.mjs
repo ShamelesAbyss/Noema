@@ -86,6 +86,45 @@ assert.ok(migrated.morph.segments.length>=2);
 const rawLineage = G.stringifyBundle(G.createSpecimenBundle(mutant)).replace('"parent_seed": "9223372036854775809"','"parent_seed": 9223372036854775809');
 assert.equal(G.parseBundleJson(rawLineage).genome.origin.Mutated.parent_seed,"9223372036854775809");
 
+// Reject malformed imported gene types; valid byte codes and counts are normalized.
+for(const damage of [
+  (b)=>b.genome.morph=null,
+  (b)=>b.genome.morph.segments="segments",
+  (b)=>b.genome.morph.appendages=[null],
+  (b)=>b.genome.morph.segments[0].width=-1,
+  (b)=>b.genome.morph.segments[0].outer=256,
+  (b)=>b.genome.morph.segments[0].layers=1.5,
+  (b)=>b.genome.morph.segments[0].hue="128",
+  (b)=>delete b.genome.morph.segments[0].flex,
+  (b)=>b.genome.palette.primary=[null,1,1],
+  (b)=>b.genome.topology="Unknown",
+  (b)=>b.genome.anatomy=null,
+  (b)=>b.genome.seed="1",
+]) {
+  const damaged=structuredClone(bundle);damage(damaged);
+  assert.throws(()=>G.parseBundleJson(JSON.stringify(damaged)),/Invalid|disagree/);
+}
+const excessive=structuredClone(bundle);
+excessive.genome.morph.segments=Array.from({length:40},()=>({...bundle.genome.morph.segments[0],outer:255,layers:255,partition:255}));
+excessive.genome.morph.appendages=Array.from({length:30},()=>({...parentA.morph.appendages[0],segment:255,side:2,joints:255}));
+const bounded=G.parseBundleJson(JSON.stringify(excessive)).genome.morph;
+assert.equal(bounded.segments.length,18);assert.equal(bounded.segments[0].outer,3);
+assert.equal(bounded.segments[0].layers,4);assert.ok(bounded.appendages.length<=11);
+assert.ok(bounded.appendages.every((a)=>a.joints===8 && a.segment<18));
+
+// Morphological descendants actually vary appendages and mix parent anatomy.
+const taggedA=structuredClone(parentA),taggedB=structuredClone(parentB);
+for(const a of taggedA.morph.appendages)a.hue=11;
+for(const a of taggedB.morph.appendages)a.hue=211;
+const mutatedAppendages=G.mutateGenome(taggedA,1,12n).morph.appendages;
+assert.ok(mutatedAppendages.some((a)=>a.hue!==11));
+let mixed=false;
+for(let seed=1n;seed<=32n;seed++) {
+  const hues=new Set(G.crossbreedGenomes(taggedA,taggedB,seed).morph.appendages.map((a)=>a.hue));
+  if(hues.has(11)&&hues.has(211))mixed=true;
+}
+assert.ok(mixed,"crossbreeding should combine appendages from both parents");
+
 // 7. Execute the actual browser rig/update/draw code with a finite-coordinate canvas spy.
 // This checks model integration without claiming a real browser visual smoke test.
 const sandbox = { NoemaGenome:G, NoemaAudio:{WebSynthEngine:class {playNote() {}}}, innerWidth:1280,innerHeight:800 };
@@ -109,5 +148,23 @@ for(let id=1;id<=48;id++) {
   for(const node of rig.nodes)assert.ok([node.x,node.y,node.w,node.l].every(Number.isFinite));
 }
 assert.ok(drawCalls>10000);
+
+// Popup seed entry restores current and collected descendants instead of regenerating them.
+const popupElements=new Map();
+const popupContext=new Proxy({}, {get:()=> (...args)=> {for(const n of args)if(typeof n==="number")assert.ok(Number.isFinite(n));}});
+function popupElement() { return {style:{},value:"",textContent:"",innerHTML:"",width:360,height:140,listeners:{},append(){},appendChild(){},addEventListener(type,fn){this.listeners[type]=fn;},getContext(){return popupContext;}}; }
+const activeSnapshot=G.createSpecimenBundle(mutant,G.createDefaultProfile(mutant,"Current descendant"));
+const collectionSnapshot=G.createSpecimenBundle(child,G.createDefaultProfile(child,"Collected descendant"));
+let popupSaved;
+const popupSandbox={window:{NoemaGenome:G},document:{getElementById(id){if(!popupElements.has(id))popupElements.set(id,popupElement());return popupElements.get(id);},createElement:popupElement},chrome:{storage:{local:{get(_keys,callback){callback({noema_habitat_state_v2:{activeJson:G.stringifyBundle(activeSnapshot),collection:[{seedHex:child.seed_u64_hex,name:"Collected descendant",topology:child.topology,rawJson:G.stringifyBundle(collectionSnapshot)}]}});},set(value){popupSaved=value.noema_habitat_state_v2;}}}}};
+vm.createContext(popupSandbox);
+vm.runInContext(fs.readFileSync(path.join(repoRoot,"extension/popup.js"),"utf8"),popupSandbox);
+for(const expected of [activeSnapshot,collectionSnapshot]) {
+  popupElements.get("seed-input").value=expected.seed_hex;
+  popupElements.get("btn-load-seed").listeners.click();
+  const recalled=G.parseBundleJson(popupSaved.activeJson);
+  assert.deepEqual(G.createSpecimenBundle(recalled.genome,recalled.profile),expected);
+  assert.match(popupElements.get("status-bar").textContent,/Restored saved DNA/);
+}
 
 console.log("PASS: Extension genome bundle, seed parsing, mutation, and crossbreeding tests passed.");

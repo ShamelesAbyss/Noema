@@ -56,7 +56,10 @@ async fn main() {
     let mut web = KnowledgeWeb::new(&mut lexicon);
     let mut audio = SoundEngine::new(settings.master_volume, settings.muted);
 
-    let mut crawlers: Vec<Crawler> = if !collection.active_sanctuary.is_empty() {
+    let capture_demo_dir = parse_capture_demo_arg();
+    let mut crawlers: Vec<Crawler> = if capture_demo_dir.is_none()
+        && !collection.active_sanctuary.is_empty()
+    {
         collection
             .active_sanctuary
             .iter()
@@ -83,8 +86,8 @@ async fn main() {
     let mut prev_mouse_world: Option<Vec2> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
-    let capture_demo_dir = parse_capture_demo_arg();
     let mut demo_frame: u32 = 0;
+    let mut demo_elapsed: f32 = 0.0;
 
     let mut modal = ModalInput::None;
     let mut modal_buffer = String::new();
@@ -311,12 +314,13 @@ async fn main() {
             }
 
             if is_key_pressed(KeyCode::U) {
-                let mut rng = ::rand::thread_rng();
-                let child_seed: u64 = rng.gen();
-                let mutated = crawlers[focal_idx].genome.mutate(0.45, child_seed);
-                let profile = OrganismProfile::new_for_genome(&mutated, unix_timestamp_now());
-                let pos = crawlers[focal_idx].head_pos() + Vec2::new(85.0, -45.0);
-                if crawlers.len() < settings.max_organisms {
+                if crawlers.len() >= settings.max_organisms {
+                    toast_message = "Sanctuary full: raise the organism limit in F2 or remove a companion before mutation.".to_string();
+                } else {
+                    let child_seed: u64 = ::rand::thread_rng().gen();
+                    let mutated = crawlers[focal_idx].genome.mutate(0.45, child_seed);
+                    let profile = OrganismProfile::new_for_genome(&mutated, unix_timestamp_now());
+                    let pos = crawlers[focal_idx].head_pos() + Vec2::new(85.0, -45.0);
                     crawlers.push(Crawler::from_genome_and_profile(
                         (child_seed as usize).max(1),
                         mutated,
@@ -324,20 +328,13 @@ async fn main() {
                         pos,
                     ));
                     focal_idx = crawlers.len() - 1;
-                } else {
-                    crawlers[focal_idx].release_all_tethers(&mut web);
-                    crawlers[focal_idx] = Crawler::from_genome_and_profile(
-                        (child_seed as usize).max(1),
-                        mutated,
-                        profile,
-                        pos,
+                    toast_message = format!(
+                        "Mutated descendant {} ({})",
+                        crawlers[focal_idx].display_name(),
+                        crawlers[focal_idx].hex_seed()
                     );
+                    persist_now(&store, &crawlers, &collection, &settings);
                 }
-                toast_message = format!(
-                    "Mutated descendant {} ({})",
-                    crawlers[focal_idx].display_name(),
-                    crawlers[focal_idx].hex_seed()
-                );
                 toast_timer = 4.0;
             }
 
@@ -411,7 +408,9 @@ async fn main() {
                 let bundle = crawlers[focal_idx].to_bundle();
                 match store.export_bundle(&bundle) {
                     Ok(path) => {
-                        toast_message = format!("Exported {}", path.display());
+                        PersistenceStore::upsert_specimen(&mut collection, bundle);
+                        persist_now(&store, &crawlers, &collection, &settings);
+                        toast_message = format!("Saved DNA {}", path.display());
                     }
                     Err(e) => toast_message = e,
                 }
@@ -610,6 +609,13 @@ async fn main() {
         web.update_words(dt, mouse_world, mouse_vel);
 
         for (i, crawler) in crawlers.iter_mut().enumerate() {
+            if capture_demo_dir.is_some() {
+                crawler.target_pos = Vec2::new(
+                    -340.0 + (i % 2) as f32 * 600.0,
+                    -170.0 + (i / 2) as f32 * 330.0,
+                );
+            }
+
             crawler.update(
                 dt,
                 mouse_world,
@@ -838,20 +844,23 @@ async fn main() {
         set_default_camera();
 
         if let Some(out_dir) = &capture_demo_dir {
-            demo_frame += 1;
+            demo_elapsed += dt;
             match demo_frame {
-                130 => {
+                0 if demo_elapsed >= 4.0 => {
+                    demo_frame = 1;
                     let _ = std::fs::create_dir_all(out_dir);
-                    get_screen_data().export_png(&format!("{out_dir}/v0.3.0-sanctuary.png"));
+                    get_screen_data().export_png(&format!("{out_dir}/v0.5.0-sanctuary.png"));
                     show_inspector = true;
                 }
-                170 => {
-                    get_screen_data().export_png(&format!("{out_dir}/v0.3.0-inspector.png"));
+                1 if demo_elapsed >= 6.0 => {
+                    demo_frame = 2;
+                    get_screen_data().export_png(&format!("{out_dir}/v0.5.0-inspector.png"));
                     show_inspector = false;
                     show_gallery = true;
                 }
-                210 => {
-                    get_screen_data().export_png(&format!("{out_dir}/v0.3.0-gallery.png"));
+                2 if demo_elapsed >= 8.0 => {
+                    demo_frame = 3;
+                    get_screen_data().export_png(&format!("{out_dir}/v0.5.0-gallery.png"));
                     show_gallery = false;
                     let extra_seeds = [0x9A3F_22B1_774C_10E9_u64, 0x3D18_C409_E5A2_6F11_u64];
                     for (idx, seed) in extra_seeds.into_iter().enumerate() {
@@ -863,8 +872,12 @@ async fn main() {
                     }
                     focal_idx = crawlers.len().saturating_sub(1);
                 }
-                275 => {
-                    get_screen_data().export_png(&format!("{out_dir}/v0.3.0-emergence.png"));
+                3 if demo_elapsed >= 11.0 => {
+                    get_screen_data().export_png(&format!("{out_dir}/v0.5.0-emergence.png"));
+                    let bundle = crawlers[focal_idx].to_bundle();
+                    if let Err(error) = store.export_bundle(&bundle) {
+                        panic!("Capture DNA export failed: {error}");
+                    }
                     persist_now(&store, &crawlers, &collection, &settings);
                     break;
                 }

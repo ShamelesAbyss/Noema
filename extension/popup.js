@@ -48,6 +48,51 @@
     const pal = g.palette;
     const cx = w * 0.5;
     const cy = h * 0.52;
+    if(g.morph?.segments.length) {
+      const segments=g.morph.segments,radial=["RadialMedusa","FractalLattice","TensegrityWeb"].includes(g.topology);
+      const lengths=segments.map((gene)=>12+gene.length*62/255),widths=segments.map((gene)=>10+gene.width*76/255);
+      const total=lengths.reduce((a,b)=>a+b,0),scale=Math.min(radial ? .42 : (w-36)/total,(h-24)/(Math.max(...widths)+100),.7);
+      const positions=[];
+      let cursor=cx-total*scale*.5;
+      for(let i=0;i<segments.length;i++) {
+        const a=radial?i/segments.length*Math.PI*2:0;
+        positions.push({x:radial?cx+Math.cos(a)*32:cursor+lengths[i]*scale*.5,y:radial?cy+Math.sin(a)*32:cy+Math.sin(i*.8)*(g.topology==="SerpentineRibbon"?8:3),angle:a});
+        cursor+=lengths[i]*scale;
+      }
+      // Preview uses the saved genes, including inherited appendage locations and sizes.
+      for(const gene of g.morph.appendages) {
+        const p=positions[gene.segment%positions.length],sides=gene.side===2?[-1,1]:[gene.side===0?-1:1];
+        const length=(24+gene.length*110/255)*scale*.65;
+        for(const side of sides) {
+          ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.angle);
+          ctx.strokeStyle=rgbStr(pal.secondary,.8);ctx.lineWidth=1;
+          ctx.beginPath();ctx.moveTo(0,0);
+          if([8,10].includes(gene.kind)) {ctx.lineTo(length*.4,side*length);ctx.lineTo(length,side*length*.4);ctx.closePath();}
+          else {ctx.lineTo(length*.3,side*length*.5);ctx.lineTo(length*.1,side*length);}
+          ctx.stroke();ctx.restore();
+        }
+      }
+      const outlines=[
+        [[-1,-1],[1,-1],[1,1],[-1,1]], [[-1,0],[0,-1],[1,0],[0,1]],
+        [[-1,0],[-.5,-1],[.5,-1],[1,0],[.5,1],[-.5,1]],
+        [[-1,-.45],[-.55,-1],[.55,-1],[1,-.45],[1,.45],[.55,1],[-.55,1],[-1,.45]],
+        [[-1,-.45],[-.55,-1],[.55,-1],[1,-.45],[1,.45],[.55,1],[-.55,1],[-1,.45]],
+        [[-1,-1],[0,-.55],[1,-1],[.5,0],[1,1],[0,.55],[-1,1],[-.5,0]],
+        [[-1,0],[.4,-1],[1,0],[.4,1]], [[-1,-1],[1,-.55],[1,.55],[-1,1]], [[-1,-1],[1,0],[-1,1]],
+      ];
+      segments.forEach((gene,i)=> {
+        const p=positions[i],color=G.segmentColor(g.morph,pal,i),outline=outlines[gene.outer%9];
+        ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.angle+(gene.angle-128)*.5/128);
+        for(let layer=0;layer<gene.layers;layer++) {
+          const inset=1-layer*.18;
+          ctx.beginPath();outline.forEach(([x,y],j)=> {const px=x*lengths[i]*scale*.5*inset,py=y*widths[i]*scale*.5*inset;if(j===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);});ctx.closePath();
+          if(layer===0){ctx.fillStyle=rgbStr(color,.05+gene.transparency*.5/255);ctx.fill();}
+          ctx.strokeStyle=rgbStr(layer===0?color:pal.secondary,.95);ctx.lineWidth=layer===0?1.2:.7;ctx.stroke();
+        }
+        ctx.restore();
+      });
+      return;
+    }
     const count = Math.min(8, Math.max(3, g.anatomy.segment_count));
 
     ctx.strokeStyle = rgbStr(pal.secondary, 0.5);
@@ -300,14 +345,25 @@
   document.getElementById("btn-load-seed").addEventListener("click", () => {
     try {
       const parsed = G.parseSeedInput(el.seedInput.value);
-      state.currentGenome =
-        parsed.kind === "founding"
-          ? G.generateFoundingGenome(parsed.catalogId)
-          : G.generateGenomeFromSeed(parsed.seed);
-      state.currentProfile = G.createDefaultProfile(state.currentGenome);
+      const requestedHex=G.formatHexSeed(parsed.seed);
+      let restored=false;
+      if(requestedHex===state.currentGenome.seed_u64_hex) {
+        restored=true;
+      } else {
+        const saved=state.collection.find((item)=> {
+          try {return G.formatHexSeed(G.parseSeedInput(item.seedHex).seed)===requestedHex;}catch(_){return false;}
+        });
+        if(saved) {
+          const specimen=G.parseBundleJson(saved.rawJson);
+          state.currentGenome=specimen.genome;state.currentProfile=specimen.profile;restored=true;
+        } else {
+          state.currentGenome=parsed.kind==="founding"?G.generateFoundingGenome(parsed.catalogId):G.generateGenomeFromSeed(parsed.seed);
+          state.currentProfile=G.createDefaultProfile(state.currentGenome);
+        }
+      }
       saveStorage();
       renderUI();
-      setStatus(`Regenerated ${state.currentGenome.seed_u64_hex}`);
+      setStatus(`${restored?"Restored saved DNA":"Generated"} ${state.currentGenome.seed_u64_hex}`);
     } catch (err) {
       setStatus(err.message, true);
     }

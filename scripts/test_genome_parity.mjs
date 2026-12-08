@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execSync, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,3 +120,26 @@ for (const rustG of golden) {
 }
 
 console.log(`PASS: ${golden.length}/${golden.length} golden genomes match 100% between Rust noema-core and JS extension.`);
+
+// Real JS -> Rust -> JS transfer for descendants, including altered inherited DNA.
+const transferParents=[NoemaGenome.generateGenomeFromSeed(0x8000000000000001n),NoemaGenome.generateFoundingGenome(15)];
+const descendants=[NoemaGenome.mutateGenome(transferParents[0],.6,0xffffffffffffffffn),NoemaGenome.crossbreedGenomes(...transferParents,0xfffffffffffffffen)];
+function assertTransferEqual(a,b,label) {
+  if(typeof a==="number" && typeof b==="number") {
+    if(!approxEq(a,b))throw new Error(`${label}: transfer changed number ${a} -> ${b}`);
+  } else if(a && typeof a==="object") {
+    if(!b || JSON.stringify(Object.keys(a))!==JSON.stringify(Object.keys(b)))throw new Error(`${label}: transfer changed fields`);
+    for(const key of Object.keys(a))assertTransferEqual(a[key],b[key],`${label}.${key}`);
+  } else if(a!==b)throw new Error(`${label}: transfer changed ${a} -> ${b}`);
+}
+for(const descendant of descendants) {
+  descendant.morph.segments[0].width=219;
+  descendant.species_name="Inherited transfer fixture";
+  const profile=NoemaGenome.createDefaultProfile(descendant,"Transfer test");
+  const original=NoemaGenome.createSpecimenBundle(descendant,profile);
+  const rustOutput=execFileSync("cargo",["run","--quiet","-p","noema-core","--example","roundtrip_bundle"],{cwd:repoRoot,input:NoemaGenome.stringifyBundle(original),encoding:"utf8"});
+  const returned=NoemaGenome.parseBundleJson(rustOutput);
+  const finalBundle=NoemaGenome.createSpecimenBundle(returned.genome,returned.profile);
+  assertTransferEqual(original,finalBundle,"descendant");
+}
+console.log("PASS: Descendant bundles survive actual JS -> Rust -> JS transfer.");

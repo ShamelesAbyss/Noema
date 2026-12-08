@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" role="img" aria-labelledby="title desc">
+  <title id="title">NOEMA — Metamorphosis</title>
+  <desc id="desc">A luminous segmented organism beside the NOEMA wordmark, with cyan and violet geometric membranes.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#090b1d"/><stop offset="1" stop-color="#18102a"/></linearGradient>
+    <linearGradient id="body" x2="1" y2="1"><stop stop-color="#7df9ed"/><stop offset="1" stop-color="#aa87ff"/></linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#b5b8ff" stroke-opacity=".055"/></pattern>
+  </defs>
+  <rect width="1200" height="280" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="280" rx="22" fill="url(#grid)"/>
+  <path d="M28 26H1172M28 254H1172" stroke="#b5b8ff" stroke-opacity=".18"/>
+  <g transform="translate(145 140)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <circle r="94" stroke="#a894ff" stroke-opacity=".15"/>
+    <path d="M-89 0H89M0-89V89" stroke="#a894ff" stroke-opacity=".12"/>
+    <g stroke="#b28dff" stroke-width="2">
+      <path d="M-24-40L-57-66L-73-49M24-40L57-66L73-49M-28 5L-67-4L-85 15M28 5L67-4L85 15M-21 39L-54 53L-66 76M21 39L54 53L66 76"/>
+      <path d="M-20-64L-34-86M20-64L34-86" stroke="#77efe4"/>
+      <path d="M-28-10L-70-28L-54 6ZM28-10L70-28L54 6Z" fill="#7de8f2" fill-opacity=".055" stroke-opacity=".6"/>
+    </g>
+    <g stroke="url(#body)" stroke-width="2.4" fill="#7df9ed" fill-opacity=".055">
+      <path d="M0-76L25-60V-32L0-18L-25-32V-60ZM0-57L13-48L0-35L-13-48Z"/>
+      <path d="M-29-16L-17-26H17L29-16V18L17 28H-17L-29 18Z"/>
+      <path d="M-20-8H20V17H-20ZM0-8V17"/>
+      <path d="M0 29L24 45L13 67H-13L-24 45ZM0 40L12 48L0 59L-12 48Z"/>
+    </g>
+    <g fill="#c8fff4"><circle cx="-9" cy="-56" r="2.7"/><circle cx="9" cy="-56" r="2.7"/><circle cy="4" r="3"/></g>
+    <path d="M-5 72L0 85L5 72" stroke="#bb8cf4" stroke-width="2"/>
+  </g>
+  <text x="288" y="143" fill="#edf9ff" font-family="Consolas, 'Courier New', monospace" font-size="87" font-weight="700" letter-spacing="17">NOEMA</text>
+  <path d="M292 167H1092" stroke="url(#body)" stroke-opacity=".5"/>
+  <text x="294" y="199" fill="#9dece3" font-family="Consolas, 'Courier New', monospace" font-size="23" letter-spacing="6">METAMORPHOSIS</text>
+  <text x="294" y="229" fill="#b5adc9" font-family="Consolas, 'Courier New', monospace" font-size="13" letter-spacing="2">PROCEDURAL LIFE / INHERITED FORM / v0.5.0</text>
+  <g transform="translate(1068 119)" fill="none" stroke="#b28dff" stroke-width="1.4" opacity=".6"><path d="M0-39L34-19V19L0 39L-34 19V-19ZM0-25L22-12V12L0 25L-22 12V-12Z"/><circle r="7"/></g>
+</svg>

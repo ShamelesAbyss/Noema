@@ -1,95 +1,110 @@
-﻿# NOEMA // Habitat
+# NOEMA // METAMORPHOSIS
+
+![NOEMA Metamorphosis](assets/noema-metamorphosis.svg)
 
 [![NOEMA CI](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-NOEMA is an open-source digital art ecosystem where procedurally generated geometric lifeforms inhabit human knowledge and interact with the visual fabric of the Internet. It pairs a native Rust desktop Sanctuary with a Chromium-compatible browser extension sharing a deterministic compositional genome (`GENOME_VERSION = 2`), portable companion files (`.noema.json`), and generative FM sound.
+Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanctuary with a Chromium browser habitat: geometric companions explore words, respond to touch, and turn movement into generative FM sound.
 
-**Current release:** [v0.4.0 — Habitat](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.4.0)
+**Metamorphosis v0.5.0** adds inherited segment anatomy, varied appendages, deliberate breeding, portable DNA saves, and a larger adjustable HUD. [Published builds and checksums](https://github.com/ShamelesAbyss/Noema/releases) · [Version-specific notes](.github/releases/v0.5.0.md) · [Development progress](METAMORPHOSIS_PROGRESS.md)
 
-**Repository:** [github.com/ShamelesAbyss/Noema](https://github.com/ShamelesAbyss/Noema)
+## A living genome
 
-## Preview NOEMA
+- **Shape at every segment.** Generator 3 extends the existing eight body topologies with quantized segment dimensions, nine outer-shape codes, nested membranes, partitions, organelles, sensors, and six pigmentation patterns. Segment dimensions reach the desktop physics rig; the renderer reads the inherited anatomy directly.
+- **Appendages with structure.** Twelve appendage kinds combine attachment segments, mirrored or individual sides, joint counts, length, taper, curl, and phase. Existing IK limbs, flexible Verlet chains, and animated membrane plates bring them into the desktop simulation.
+- **Descendants retain their DNA.** Mutation varies inherited anatomy; crossbreeding recombines parental segments and records lineage. A seed reproduces a generated founder, but a descendant's exact inherited traits require its full `.noema.json` bundle. Save DNA with **F5** before transferring or archiving a companion.
+- **Companionship beyond appearance.** Names, favorites, personality drift, growth, visited habitats, vocabulary, and memory journals persist locally. Multiple organisms coexist, exchange harmonic encounters, and share the Sanctuary.
+- **Sound and language.** A 48-voice desktop FM synthesizer combines 12 scales and six timbre families. Wikipedia extracts and returned article links form an explorable canvas; generated mutations remain distinct from source content.
 
-| Native Desktop Sanctuary | Live Webpage Habitat Extension |
-| --- | --- |
-| ![NOEMA Sanctuary](assets/screenshots/v0.3.0-emergence.png) | ![NOEMA Web Habitat](assets/screenshots/v0.4.0-web-habitat.png) |
+Morphology is bounded to 18 segments, 16 appendage genes, and 22 expanded physical appendages per specimen. Complexity limits keep generated and imported anatomy manageable; they are not a measured frame-rate guarantee.
 
-| Anatomical Specimen Inspector | Browser Extension Popup |
-| --- | --- |
-| ![NOEMA Inspector](assets/screenshots/v0.3.0-inspector.png) | ![NOEMA Extension Popup](assets/screenshots/v0.4.0-extension-popup.png) |
+## Desktop: enter the Sanctuary
 
-The repository also includes an earlier gameplay and FM-audio demonstration recording at [`assets/demo.mp4`](assets/demo.mp4).
+Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Each archive has a SHA-256 sidecar. A standalone `NOEMA-0.5.0-windows-x64.exe` and matching checksum are also published.
 
-## What is implemented
-
-- **Compositional Procedural Genome (`crates/noema-core` + `extension/src/genome.js`).** Deterministic `SplitMix64` generator (`GENOME_VERSION = 2`) with verified Rust-vs-JavaScript parity (`scripts/test_genome_parity.mjs`). Organisms combine 8 body topologies (`ArthropodChain`, `SerpentineRibbon`, `RadialMedusa`, `BranchingDendrite`, `AsymmetricAutomaton`, `FractalLattice`, `PolyCoreColony`, `TensegrityWeb`), 10 chamber geometries, 9 head morphologies, 7 dorsal structures, 5 material appearances, 8 locomotion styles, harmonic palettes, and 2–4 modular capabilities (`WordPlucker`, `OrbitalAttractor`, `SilkWeaver`, `ArcResonator`, `CymaticSculptor`, `ImageCarrier`, `ThermalEtcher`, `HyperlinkExplorer`, `SymbioticCommunicator`).
-- **Hexadecimal Genetic Seeds & Founding 1,111 Catalog.** Every specimen displays a prominent `0x...` 64-bit hex seed (`0x7E9C4A1F82B6D305`). Copy seeds, enter any hex seed or `#1`–`#1111` Founding ID to regenerate the exact creature, spawn unrestricted procedural organisms, mutate descendants, or crossbreed companions without destroying parents.
-- **The Internet as a Habitat (Chromium Browser Extension, `extension/`).** Manifest V3 extension using explicit user-activated permissions (`activeTab`, `scripting`, `storage`). Release organisms onto standard `http://` or `https://` webpages (Wikipedia, articles, documentation, galleries) in an isolated Shadow-DOM canvas overlay: organisms traverse visible headings and paragraphs, pluck and orbit words, weave luminous silk threads, carry translucent image proxies, respond to pointer movement with Web Audio FM synthesis, and recall cleanly without ever modifying remote websites or scanning sensitive inputs (`input[type="password"]`, forms, `[contenteditable]`).
-- **Personal Digital Companions & Portable Bundles.** Name companions, save favorites, maintain persistent collections and memory journals (`collection.json` on desktop, `chrome.storage.local` in browser), and transfer specimens seamlessly between desktop and browser using `.noema.json` (`noema.specimen.v2`).
-- **Native Desktop Sanctuary & Evolved 48-Voice FM Synthesizer.** Multi-organism simulation (`+` / `-`), peer symbiotic filaments, 12 harmonic/modal scales, 6 `TimbreFamily` voices, quality presets (`Low`, `Balanced`, `High`, `Ultra`), volume/mute controls, Minimal Observation Mode (`H`), Anatomical Inspector (`V`), Gallery (`L`), and native PNG screenshots (`F12`).
-- **Live Wikipedia Habitat.** Retrieves plain-text extracts and source link titles asynchronously from the English Wikipedia MediaWiki API, keeping NOEMA-generated mutations, synthesis text, and visuals strictly distinct from source content.
-
-## Browser Extension Installation (Unpacked Developer Mode)
-
-NOEMA's Chromium extension is distributed via source and GitHub Releases (`NOEMA-<version>-chromium-extension.zip`). **It is not currently published on the Chrome Web Store.**
-
-1. Download and extract `NOEMA-0.4.0-chromium-extension.zip` from the [GitHub Releases page](https://github.com/ShamelesAbyss/Noema/releases), or use the [`extension/`](extension/README.md) directory directly from this repository.
-2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) and enable **Developer mode**.
-3. Click **Load unpacked** and select the extracted extension directory.
-4. Visit any standard `http://` or `https://` webpage, open **NOEMA // Habitat** from the toolbar, and click **Release on Page**. Restricted browser pages (`chrome://`, Chrome Web Store, `edge://`) fail gracefully.
-
-## Desktop Controls
+Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA runtime support (`libasound2`, or the distribution's replacement package), a graphical session, and working OpenGL drivers. Source builds also need the development packages listed below.
 
 | Input | Action |
 | --- | --- |
-| **Left-click empty canvas** | Set focal organism's waypoint |
-| **Left-click an organism** | Switch focus to that companion |
-| **Left-click an article link** | Load the linked Wikipedia article (`Ctrl + click` also opens in browser) |
-| **Mouse brush over organism** | Trigger FM timbre chimes and tactile joint response |
-| **Mouse wheel / W, S / Up, Down** | Scroll the article canvas (`Right/Middle drag` pans) |
-| **R or Space** | Generate a new procedural organism (`Shift + R` spawns alongside) |
-| **C / G** | Copy active `0x...` hex seed / Enter hex seed or `#1`–`#1111` ID |
-| **U / X** | Mutate descendant / Crossbreed with another Sanctuary organism |
-| **N / B** | Rename companion / Save & favorite to Personal Collection |
-| **E / I** | Export `.noema.json` bundle / Import latest `.noema.json` export |
-| **+ / -** | Add or remove a Sanctuary organism |
-| **A / D or Left / Right** | Browse the preserved 1,111 Founding Catalog (`Shift` jumps by 17) |
-| **1–6 / 7–9** | Summon signature Founding specimens / top 3 saved companions |
-| **V / L / H / F2 / F12** | Anatomical Inspector / Gallery / Pure Observation / Settings / Screenshot |
-| **Tab / P / O** | Search Wikipedia / Cycle featured topic / Open active article in browser |
-| **M / [ / ]** | Mute audio / Decrease or increase master volume |
+| Click companion / empty canvas | Focus companion / set its waypoint |
+| Mouse brush | Touch joints and trigger FM chimes |
+| Wheel, W/S, Up/Down | Scroll the habitat; right/middle drag pans |
+| R or Space / Shift+R | Generate a companion / spawn alongside |
+| C / G | Copy seed / enter hex seed or founding ID `#1`–`#1111` |
+| U | Create a mutated descendant |
+| F4, then click another companion, then X | Select parent DNA and crossbreed deliberately |
+| Shift+X | Create same-line offspring from the focused companion |
+| F5 or E / I | Save full DNA bundle / import latest export |
+| N / B | Name / toggle favorite and save to the collection |
+| + / - | Add or remove an organism; in Settings, adjust population limit |
+| A/D or Left/Right | Browse the founding catalog; Shift jumps by 17 |
+| 1–6 / 7–9 | Summon signature founders / first three saved companions |
+| V / L / H | Inspector / Gallery / Pure Observation |
+| F2 / F6 / F7 / F12 | Settings / smaller UI / larger UI / screenshot |
+| Tab / P / O | Search Wikipedia / featured topic / open article in browser |
+| M / [ / ] | Mute / decrease or increase volume |
 
-## Download a build
+Breeding adds a child and preserves its parents. If the Sanctuary is full, raise the limit in **F2** or remove a companion first. The UI defaults to 120% and saves adjustments from 80–180%. The selected F4 parent is a DNA snapshot retained for the current session. Mutation also preserves its parent and requires an available slot.
 
-Open the [GitHub Releases page](https://github.com/ShamelesAbyss/Noema/releases) to download:
-- `NOEMA-<version>-windows-x64.zip` (native Windows x64 executable)
-- `NOEMA-<version>-linux-x64.tar.gz` (Linux x64 executable)
-- `NOEMA-<version>-chromium-extension.zip` (unpacked Chromium Manifest V3 extension)
+Collections, settings, and DNA exports stay in `%APPDATA%\NOEMA` on Windows or `~/.local/share/noema` on Linux. Exports are in the `exports` subdirectory. Use `--data-dir <directory>` to carry settings and companions in a chosen portable directory. F5 also adds the saved DNA to your collection; entering a known saved seed restores its inherited genome. **A copied seed is not a substitute for an inherited companion's DNA file.**
 
-Each archive includes a `.sha256` checksum sidecar.
+## Browser: inhabit a webpage
 
-## Build & verify from source
+The Manifest V3 extension uses `activeTab`, `scripting`, and `storage` when activated. Companions traverse visible words, headings, links, and image proxies inside a removable Shadow-DOM canvas overlay. Web Audio synthesis requires a user gesture. Form, password, and editable fields are excluded from the habitat scan.
+
+1. Extract `NOEMA-<version>-chromium-extension.zip` from [Releases](https://github.com/ShamelesAbyss/Noema/releases), or use this repository's `extension/` directory.
+2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) and enable **Developer mode**.
+3. Select **Load unpacked**, then select the extracted extension directory.
+4. Visit a standard HTTP(S) webpage, open NOEMA from the toolbar, and choose **Release on Page**. Use **Recall & Restore** to remove the overlay.
+
+The popup provides seed tools, mutation, crossbreeding, naming, a local collection, and `.noema.json` import/export. The shared Rust/JavaScript generator is checked for deterministic parity; browser and desktop rendering and physics are separate implementations. See the [extension guide](extension/README.md).
+
+## Metamorphosis in motion
+
+![NOEMA v0.5.0 — four companions with inherited segment anatomy in the neon Wikipedia habitat](assets/screenshots/v0.5.0-emergence.png)
+
+| Anatomy inspector | Companion gallery |
+| --- | --- |
+| ![v0.5.0 anatomy inspector](assets/screenshots/v0.5.0-inspector.png) | ![v0.5.0 companion gallery](assets/screenshots/v0.5.0-gallery.png) |
+
+These are captures from the compiled Windows v0.5.0 app. The [browser habitat preview from v0.4.0](assets/screenshots/v0.4.0-web-habitat.png) and [earlier audio demonstration](assets/demo.mp4) remain available as historical references.
+
+## Build and validate
 
 ```sh
 git clone https://github.com/ShamelesAbyss/Noema.git
 cd Noema
 cargo run --release
-node scripts/test_genome_parity.mjs
 ```
 
-On Debian/Ubuntu Linux, install ALSA development headers before building:
+On Debian/Ubuntu, install build dependencies first:
 
 ```sh
 sudo apt-get install build-essential pkg-config libasound2-dev
 ```
 
-## Current limitations
+Release checks:
 
-- The Chromium extension is loaded via Developer Mode (`Load unpacked`) and does not claim Chrome Web Store review or approval.
-- Cross-origin webpage images (`<img>` without CORS headers) render as luminous geometric frame proxies rather than pixel clones due to browser canvas tainting rules.
-- Desktop Wikipedia extracts remain session-only and are not cached offline across launches.
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+cargo build --locked --release
+node scripts/test_genome_parity.mjs
+node scripts/test_extension_bundle.mjs
+```
 
-See [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md), [the architecture notes](docs/ARCHITECTURE.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for more.
+The tag-triggered release workflow builds Windows and Linux separately, packages the browser extension, and verifies every archive's SHA-256 before publishing. Downloadable source archives do not replace compiled executable packages.
+
+## Boundaries and next steps
+
+- The extension is distributed for unpacked Developer Mode; it is not on the Chrome Web Store. Restricted browser pages cannot host it.
+- Cross-origin images without CORS headers appear as geometric proxies.
+- Wikipedia extracts are session-only; persistent offline article caching is still planned.
+- Appendage families reuse IK, Verlet, and membrane animation solvers rather than individual biomechanical simulations for every named kind.
+- Seed-only regeneration does not recreate a descendant's inherited genome. Transfer its complete DNA bundle.
+
+See the [changelog](CHANGELOG.md), [roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE.md), and [contributor guide](CONTRIBUTING.md).
 
 ## In Loving Memory of Ashlan Haley Rapponotti
 

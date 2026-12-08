@@ -701,6 +701,20 @@ impl Genome {
                 *segment = fresh_morph.segments[i % fresh_morph.segments.len()];
             }
         }
+        for (i, appendage) in child.morph.appendages.iter_mut().enumerate() {
+            if !fresh_morph.appendages.is_empty() && rng.chance(rate) {
+                *appendage = fresh_morph.appendages[i % fresh_morph.appendages.len()];
+            }
+        }
+        if rng.chance(rate * 0.3) {
+            if rng.chance(0.5) {
+                if let Some(gene) = fresh_morph.appendages.first() {
+                    child.morph.appendages.push(*gene);
+                }
+            } else {
+                child.morph.appendages.pop();
+            }
+        }
         child.validate_bounds();
         child
     }
@@ -868,6 +882,12 @@ impl Genome {
             let donor = if pick_a(&mut rng) { &a.morph } else { &b.morph };
             if !donor.segments.is_empty() {
                 *segment = donor.segments[i % donor.segments.len()];
+            }
+        }
+        for (i, appendage) in child.morph.appendages.iter_mut().enumerate() {
+            let donor = if pick_a(&mut rng) { &a.morph } else { &b.morph };
+            if !donor.appendages.is_empty() {
+                *appendage = donor.appendages[i % donor.appendages.len()];
             }
         }
         child.validate_bounds();

@@ -107,6 +107,10 @@ jobs:
           Compress-Archive -Path "$name/*" -DestinationPath "$name.zip"
           $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          $standalone = "NOEMA-$version-windows-x64.exe"
+          Copy-Item target/release/noema.exe $standalone
+          $exeHash = (Get-FileHash $standalone -Algorithm SHA256).Hash.ToLower()
+          "$exeHash  $standalone" | Out-File -Encoding ascii "$standalone.sha256"
       - name: Package Linux x64
         if: runner.os == 'Linux'
         shell: bash
@@ -123,6 +127,7 @@ jobs:
           name: ${{ matrix.platform == 'Windows x64' && 'windows-x64' || 'linux-x64' }}
           path: |
             NOEMA-*.zip
+            NOEMA-*.exe
             NOEMA-*.tar.gz
             NOEMA-*.sha256
           if-no-files-found: error
@@ -160,6 +165,8 @@ jobs:
         run: |
           test -s dist/NOEMA-*-windows-x64.zip
           test -s dist/NOEMA-*-windows-x64.zip.sha256
+          test -s dist/NOEMA-*-windows-x64.exe
+          test -s dist/NOEMA-*-windows-x64.exe.sha256
           test -s dist/NOEMA-*-linux-x64.tar.gz
           test -s dist/NOEMA-*-linux-x64.tar.gz.sha256
           test -s dist/NOEMA-*-chromium-extension.zip
@@ -179,4 +186,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "$title" \
             --notes-file ".github/releases/${tag}.md" \
-            dist/NOEMA-*.zip dist/NOEMA-*.tar.gz dist/NOEMA-*.sha256
+            dist/NOEMA-*.zip dist/NOEMA-*.exe dist/NOEMA-*.tar.gz dist/NOEMA-*.sha256
