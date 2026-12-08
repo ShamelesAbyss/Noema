@@ -1,4 +1,4 @@
-use crate::rng::SplitMix64;
+﻿use crate::rng::SplitMix64;
 use crate::{FOUNDING_CATALOG_COUNT, GENOME_VERSION};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -424,13 +424,13 @@ pub struct Genome {
     pub sonic: SonicGenome,
 }
 
-const PREFIXES: [&str; 24] = [
+pub(crate) const PREFIXES: [&str; 24] = [
     "Xeno", "Chitin", "Pyro", "Vortex", "Cryo", "Tesla", "Aether", "Nyx", "Lumen", "Kronos",
     "Sclero", "Mycel", "Stridul", "Phasmo", "Vex", "Orphic", "Helio", "Morpho", "Cymat", "Lyra",
     "Aster", "Kinet", "Plect", "Mneme",
 ];
 
-const SUFFIXES: [&str; 24] = [
+pub(crate) const SUFFIXES: [&str; 24] = [
     "weaver",
     "clast",
     "mantis",
@@ -457,7 +457,7 @@ const SUFFIXES: [&str; 24] = [
     "automaton",
 ];
 
-const GLYPHS: [&str; 16] = [
+pub(crate) const GLYPHS: [&str; 16] = [
     "~*NOEMA*~",
     "~*KAIROS*~",
     "~*SYLPH*~",
@@ -476,7 +476,7 @@ const GLYPHS: [&str; 16] = [
     "~*PRISM*~",
 ];
 
-const FM_RATIOS: [f32; 10] = [
+pub(crate) const FM_RATIOS: [f32; 10] = [
     0.5,
     1.0,
     std::f32::consts::SQRT_2,
@@ -553,267 +553,62 @@ impl Genome {
             palette,
             capabilities,
             sonic,
+            morph: Morphology::default(),
+            generation: 0,
+            history: Vec::new(),
+            legacy_version: 0,
         };
         genome.validate_bounds();
+        genome.finish_generation();
         genome
     }
 
+    /// Attach the v3 hierarchical morphology to a freshly generated base genome.
+    pub fn finish_generation(&mut self) {
+        self.morph = Morphology::generate(self.seed, self.topology, self.symmetry);
+        anatomy_sync(&self.morph, &mut self.anatomy);
+        self.validate_bounds();
+        self.canonicalize();
+    }
+
+    /// Upgrade a legacy (pre-v3) genome in place, preserving every v2 trait.
+    /// Returns true when a migration was performed.
+    pub fn migrate(&mut self) -> bool {
+        if !self.morph.segments.is_empty() && self.generator_version >= GENOME_VERSION {
+            return false;
+        }
+        if self.morph.segments.is_empty() {
+            self.legacy_version = self.generator_version.max(1);
+            self.morph = Morphology::generate(self.seed, self.topology, self.symmetry);
+            anatomy_sync(&self.morph, &mut self.anatomy);
+        }
+        self.generator_version = GENOME_VERSION;
+        self.validate_bounds();
+        self.canonicalize();
+        true
+    }
+
+    /// Mutate at an explicit intensity (inheritance engine, see `inherit.rs`).
+    pub fn mutate_with(&self, intensity: crate::inherit::MutationIntensity, child_seed: u64) -> Self {
+        crate::inherit::mutate(self, intensity, child_seed)
+    }
+
+    /// Legacy rate-based entry point; the rate selects the nearest intensity tier.
     pub fn mutate(&self, rate: f32, child_seed: u64) -> Self {
-        let rate = rate.clamp(0.05, 1.0);
-        let mut rng = SplitMix64::new(child_seed ^ 0xA5A5_5A5A_1357_2468);
-        let fresh = Self::from_seed(child_seed);
-
-        let mut child = self.clone();
-        child.seed = child_seed;
-        child.generator_version = GENOME_VERSION;
-        child.origin = GenomeOrigin::Mutated {
-            parent_seed: self.seed,
-            rate,
-        };
-
-        if rng.chance(rate * 0.28) {
-            child.topology = fresh.topology;
-            child.locomotion = fresh.locomotion;
-            child.symmetry = fresh.symmetry;
-        } else if rng.chance(rate * 0.35) {
-            child.locomotion = pick_locomotion_for_topology(child.topology, &mut rng);
-        }
-
-        if rng.chance(rate * 0.55) {
-            child.primary_chamber = fresh.primary_chamber;
-        }
-        if rng.chance(rate * 0.55) {
-            child.secondary_chamber = fresh.secondary_chamber;
-        }
-        if rng.chance(rate * 0.50) {
-            child.head_morphology = fresh.head_morphology;
-        }
-        if rng.chance(rate * 0.50) {
-            child.dorsal_structure = fresh.dorsal_structure;
-        }
-        if rng.chance(rate * 0.45) {
-            child.material = fresh.material;
-        }
-
-        if rng.chance(rate * 0.65) {
-            child.palette = fresh.palette;
-        } else {
-            child.palette.primary = lerp_rgb(child.palette.primary, fresh.palette.primary, 0.35);
-            child.palette.secondary =
-                lerp_rgb(child.palette.secondary, fresh.palette.secondary, 0.35);
-            child.palette.accent = lerp_rgb(child.palette.accent, fresh.palette.accent, 0.40);
-            child.palette.glow = lerp_rgb(child.palette.glow, fresh.palette.glow, 0.40);
-        }
-
-        if rng.chance(rate * 0.60) {
-            child.anatomy.segment_count = fresh.anatomy.segment_count;
-        }
-        if rng.chance(rate * 0.60) {
-            child.anatomy.limb_pairs = fresh.anatomy.limb_pairs;
-            child.anatomy.limb_reach = fresh.anatomy.limb_reach;
-        }
-        if rng.chance(rate * 0.60) {
-            child.anatomy.tendril_count = fresh.anatomy.tendril_count;
-            child.anatomy.tendril_nodes = fresh.anatomy.tendril_nodes;
-        }
-        child.anatomy.base_scale = lerp_f32(
-            child.anatomy.base_scale,
-            fresh.anatomy.base_scale,
-            rate * 0.5,
-        );
-        child.anatomy.bioluminescence = lerp_f32(
-            child.anatomy.bioluminescence,
-            fresh.anatomy.bioluminescence,
-            rate * 0.6,
-        );
-        child.speed_mul = lerp_f32(child.speed_mul, fresh.speed_mul, rate * 0.5);
-
-        if rng.chance(rate * 0.60) {
-            child.capabilities = fresh.capabilities;
-        } else if !child.capabilities.is_empty() && !fresh.capabilities.is_empty() {
-            let replace_idx = rng.range_u32(0, child.capabilities.len() as u32) as usize;
-            let candidate = fresh.capabilities[0];
-            if !child.capabilities.iter().any(|c| c.kind == candidate.kind) {
-                child.capabilities[replace_idx] = candidate;
-            }
-        }
-
-        if rng.chance(rate * 0.50) {
-            child.sonic.timbre = fresh.sonic.timbre;
-            child.sonic.scale_id = fresh.sonic.scale_id;
-        }
-        child.sonic.root_freq = lerp_f32(child.sonic.root_freq, fresh.sonic.root_freq, rate * 0.4);
-        child.sonic.fm_brightness = lerp_f32(
-            child.sonic.fm_brightness,
-            fresh.sonic.fm_brightness,
-            rate * 0.5,
-        );
-
-        let p_idx = rng.range_u32(0, PREFIXES.len() as u32) as usize;
-        let s_idx = rng.range_u32(0, SUFFIXES.len() as u32) as usize;
-        child.species_name = if rng.chance(0.5) {
-            format!("{}{}", PREFIXES[p_idx], SUFFIXES[s_idx])
-        } else {
-            fresh.species_name
-        };
-        child.glyph_tag = fresh.glyph_tag;
-        child.validate_bounds();
-        child
+        crate::inherit::mutate(
+            self,
+            crate::inherit::MutationIntensity::from_rate(rate),
+            child_seed,
+        )
     }
 
     pub fn crossbreed(a: &Self, b: &Self, child_seed: u64) -> Self {
-        let mut rng = SplitMix64::new(child_seed ^ 0x517C_C1B7_2722_0A95);
-        let pick_a = |r: &mut SplitMix64| r.chance(0.5);
+        crate::inherit::crossbreed(a, b, child_seed)
+    }
 
-        let topology = if pick_a(&mut rng) {
-            a.topology
-        } else {
-            b.topology
-        };
-        let symmetry = if topology == a.topology && rng.chance(0.75) {
-            a.symmetry
-        } else if topology == b.topology && rng.chance(0.75) {
-            b.symmetry
-        } else {
-            pick_symmetry_for_topology(topology, &mut rng)
-        };
-        let locomotion = if topology == a.topology && rng.chance(0.7) {
-            a.locomotion
-        } else if topology == b.topology && rng.chance(0.7) {
-            b.locomotion
-        } else {
-            pick_locomotion_for_topology(topology, &mut rng)
-        };
-
-        let blend_t = rng.range_f32(0.25, 0.75);
-        let palette = ColorPalette {
-            primary: lerp_rgb(a.palette.primary, b.palette.primary, blend_t),
-            secondary: lerp_rgb(a.palette.secondary, b.palette.secondary, 1.0 - blend_t),
-            accent: if pick_a(&mut rng) {
-                a.palette.accent
-            } else {
-                b.palette.accent
-            },
-            glow: lerp_rgb(a.palette.glow, b.palette.glow, 0.5),
-        };
-
-        let mut capabilities = Vec::new();
-        for cap in a.capabilities.iter().chain(b.capabilities.iter()) {
-            if !capabilities
-                .iter()
-                .any(|c: &CapabilityGene| c.kind == cap.kind)
-                && (capabilities.len() < 4 && (capabilities.len() < 2 || rng.chance(0.55)))
-            {
-                capabilities.push(*cap);
-            }
-        }
-        if capabilities.len() < 2 {
-            capabilities = build_capabilities(topology, &mut rng);
-        }
-
-        let anatomy = AnatomyGenes {
-            segment_count: ((a.anatomy.segment_count as u16 + b.anatomy.segment_count as u16) / 2)
-                as u8,
-            base_scale: lerp_f32(a.anatomy.base_scale, b.anatomy.base_scale, blend_t),
-            taper_profile: if pick_a(&mut rng) {
-                a.anatomy.taper_profile
-            } else {
-                b.anatomy.taper_profile
-            },
-            limb_pairs: if pick_a(&mut rng) {
-                a.anatomy.limb_pairs
-            } else {
-                b.anatomy.limb_pairs
-            },
-            limb_reach: lerp_f32(a.anatomy.limb_reach, b.anatomy.limb_reach, 0.5),
-            limb_segments: if pick_a(&mut rng) {
-                a.anatomy.limb_segments
-            } else {
-                b.anatomy.limb_segments
-            },
-            tendril_count: ((a.anatomy.tendril_count as u16 + b.anatomy.tendril_count as u16) / 2)
-                as u8,
-            tendril_nodes: ((a.anatomy.tendril_nodes as u16 + b.anatomy.tendril_nodes as u16) / 2)
-                as u8,
-            branch_depth: a.anatomy.branch_depth.max(b.anatomy.branch_depth),
-            colony_cores: ((a.anatomy.colony_cores as u16 + b.anatomy.colony_cores as u16) / 2)
-                as u8,
-            asymmetry_bias: lerp_f32(a.anatomy.asymmetry_bias, b.anatomy.asymmetry_bias, blend_t),
-            oscillation_freq: lerp_f32(a.anatomy.oscillation_freq, b.anatomy.oscillation_freq, 0.5),
-            bioluminescence: lerp_f32(
-                a.anatomy.bioluminescence,
-                b.anatomy.bioluminescence,
-                blend_t,
-            ),
-        };
-
-        let sonic = SonicGenome {
-            root_freq: lerp_f32(a.sonic.root_freq, b.sonic.root_freq, blend_t),
-            scale_id: if pick_a(&mut rng) {
-                a.sonic.scale_id
-            } else {
-                b.sonic.scale_id
-            },
-            fm_ratio: if pick_a(&mut rng) {
-                a.sonic.fm_ratio
-            } else {
-                b.sonic.fm_ratio
-            },
-            fm_brightness: lerp_f32(a.sonic.fm_brightness, b.sonic.fm_brightness, 0.5),
-            timbre: if pick_a(&mut rng) {
-                a.sonic.timbre
-            } else {
-                b.sonic.timbre
-            },
-            rhythm_density: lerp_f32(a.sonic.rhythm_density, b.sonic.rhythm_density, 0.5),
-            chord_interval: if pick_a(&mut rng) {
-                a.sonic.chord_interval
-            } else {
-                b.sonic.chord_interval
-            },
-        };
-
-        let p_idx = rng.range_u32(0, PREFIXES.len() as u32) as usize;
-        let s_idx = rng.range_u32(0, SUFFIXES.len() as u32) as usize;
-        let g_idx = rng.range_u32(0, GLYPHS.len() as u32) as usize;
-
-        let mut child = Self {
-            generator_version: GENOME_VERSION,
-            seed: child_seed,
-            origin: GenomeOrigin::Crossbred {
-                parent_a: a.seed,
-                parent_b: b.seed,
-            },
-            species_name: format!("{}{}", PREFIXES[p_idx], SUFFIXES[s_idx]),
-            glyph_tag: GLYPHS[g_idx].to_string(),
-            topology,
-            symmetry,
-            primary_chamber: a.primary_chamber,
-            secondary_chamber: b.secondary_chamber,
-            head_morphology: if pick_a(&mut rng) {
-                a.head_morphology
-            } else {
-                b.head_morphology
-            },
-            dorsal_structure: if pick_a(&mut rng) {
-                a.dorsal_structure
-            } else {
-                b.dorsal_structure
-            },
-            material: if pick_a(&mut rng) {
-                a.material
-            } else {
-                b.material
-            },
-            locomotion,
-            speed_mul: lerp_f32(a.speed_mul, b.speed_mul, 0.5),
-            anatomy,
-            palette,
-            capabilities,
-            sonic,
-        };
-        child.validate_bounds();
-        child
+    /// Same-line breeding: the child recombines the parent with its own subtle variant.
+    pub fn line_breed(&self, child_seed: u64) -> Self {
+        crate::inherit::line_breed(self, child_seed)
     }
 
     pub fn has_capability(&self, kind: CapabilityKind) -> Option<f32> {
@@ -868,10 +663,16 @@ impl Genome {
         for c in &mut self.capabilities {
             c.affinity = finite_clamp(c.affinity, 0.25, 1.0, 0.7);
         }
+
+        if !self.morph.segments.is_empty() {
+            self.morph.validate();
+            anatomy_sync(&self.morph, &mut self.anatomy);
+        }
+        self.history.truncate(8);
     }
 }
 
-fn pick_symmetry_for_topology(topology: BodyTopology, rng: &mut SplitMix64) -> SymmetryMode {
+pub(crate) fn pick_symmetry_for_topology(topology: BodyTopology, rng: &mut SplitMix64) -> SymmetryMode {
     match topology {
         BodyTopology::RadialMedusa => SymmetryMode::Radial {
             folds: rng.range_u32(5, 10) as u8,
@@ -910,7 +711,7 @@ fn pick_symmetry_for_topology(topology: BodyTopology, rng: &mut SplitMix64) -> S
     }
 }
 
-fn pick_locomotion_for_topology(topology: BodyTopology, rng: &mut SplitMix64) -> LocomotionStyle {
+pub(crate) fn pick_locomotion_for_topology(topology: BodyTopology, rng: &mut SplitMix64) -> LocomotionStyle {
     match topology {
         BodyTopology::ArthropodChain => {
             if rng.chance(0.75) {
@@ -986,7 +787,7 @@ fn build_color_palette(rng: &mut SplitMix64) -> ColorPalette {
     }
 }
 
-fn build_capabilities(topology: BodyTopology, rng: &mut SplitMix64) -> Vec<CapabilityGene> {
+pub(crate) fn build_capabilities(topology: BodyTopology, rng: &mut SplitMix64) -> Vec<CapabilityGene> {
     let count = rng.range_u32(2, 5) as usize;
     let mut chosen = Vec::with_capacity(count);
 
@@ -1064,12 +865,12 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
 }
 
 #[inline]
-fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+pub(crate) fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
 #[inline]
-fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+pub(crate) fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [
         lerp_f32(a[0], b[0], t),
         lerp_f32(a[1], b[1], t),
@@ -1078,7 +879,7 @@ fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 }
 
 #[inline]
-fn finite_clamp(v: f32, min: f32, max: f32, fallback: f32) -> f32 {
+pub(crate) fn finite_clamp(v: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if v.is_finite() {
         v.clamp(min, max)
     } else {
