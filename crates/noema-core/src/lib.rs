@@ -1,10 +1,11 @@
 pub mod anatomy;
 pub mod genome;
+pub mod morph;
 pub mod profile;
 pub mod rng;
 pub mod vec2;
 
-pub const GENOME_VERSION: u32 = 2;
+pub const GENOME_VERSION: u32 = 3;
 pub const FOUNDING_CATALOG_COUNT: u16 = 1_111;
 pub const SPECIMEN_BUNDLE_SCHEMA: &str = "noema.specimen.v2";
 

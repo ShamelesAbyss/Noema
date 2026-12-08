@@ -33,6 +33,9 @@ function assertVec3Eq(a, b, label, ctx) {
 for (const rustG of golden) {
   const seedBig = BigInt(rustG.seed);
   const jsG = NoemaGenome.generateGenomeFromSeed(seedBig);
+  if (JSON.stringify(rustG.morph) !== JSON.stringify(jsG.morph)) {
+    throw new Error(`Morphology mismatch for ${rustG.seed}: rust=${JSON.stringify(rustG.morph)} js=${JSON.stringify(jsG.morph)}`);
+  }
   const ctx = `Seed ${NoemaGenome.formatHexSeed(seedBig)} (${rustG.species_name})`;
 
   const exactFields = [

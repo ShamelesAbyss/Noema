@@ -57,6 +57,12 @@ pub struct AppSettings {
     pub minimal_hud: bool,
     pub max_organisms: usize,
     pub trail_opacity: f32,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
+}
+
+fn default_ui_scale() -> f32 {
+    1.2
 }
 
 impl Default for AppSettings {
@@ -68,6 +74,7 @@ impl Default for AppSettings {
             minimal_hud: false,
             max_organisms: 5,
             trail_opacity: 0.65,
+            ui_scale: default_ui_scale(),
         }
     }
 }
@@ -111,6 +118,11 @@ impl PersistenceStore {
         settings.master_volume = settings.master_volume.clamp(0.0, 1.0);
         settings.max_organisms = settings.max_organisms.clamp(1, 8);
         settings.trail_opacity = settings.trail_opacity.clamp(0.0, 1.0);
+        settings.ui_scale = if settings.ui_scale.is_finite() {
+            settings.ui_scale.clamp(0.8, 1.8)
+        } else {
+            default_ui_scale()
+        };
         settings
     }
 
@@ -134,6 +146,7 @@ impl PersistenceStore {
             .iter_mut()
             .chain(col.active_sanctuary.iter_mut())
         {
+            b.genome.migrate();
             b.genome.validate_bounds();
         }
         col
@@ -320,6 +333,40 @@ mod tests {
     use noema_core::{Genome, OrganismProfile};
 
     #[test]
+    fn legacy_settings_keep_preferences_and_gain_readable_ui_scale() {
+        let settings: AppSettings = serde_json::from_str(r#"{"quality":"Balanced","master_volume":0.3,"muted":true,"minimal_hud":false,"max_organisms":3,"trail_opacity":0.4}"#).unwrap();
+        assert_eq!(settings.ui_scale, 1.2);
+        assert_eq!(settings.quality, QualityPreset::Balanced);
+        assert!(settings.muted);
+    }
+
+    #[test]
+    fn stored_ui_scale_is_bounded_without_resetting_other_preferences() {
+        let dir = std::env::temp_dir().join(format!(
+            "noema_test_ui_scale_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = PersistenceStore::with_root(dir.clone());
+        let mut settings = AppSettings {
+            ui_scale: 8.0,
+            muted: true,
+            ..AppSettings::default()
+        };
+        store.save_settings(&settings).unwrap();
+        let loaded = store.load_settings();
+        assert_eq!(loaded.ui_scale, 1.8);
+        assert!(loaded.muted);
+        settings.ui_scale = 0.1;
+        store.save_settings(&settings).unwrap();
+        assert_eq!(store.load_settings().ui_scale, 0.8);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn persistence_roundtrips_settings_collection_and_exports() {
         let dir = std::env::temp_dir().join(format!("noema_test_persist_{}", unix_timestamp_now()));
         let _ = fs::remove_dir_all(&dir);
@@ -332,6 +379,7 @@ mod tests {
             minimal_hud: true,
             max_organisms: 6,
             trail_opacity: 0.8,
+            ui_scale: 1.4,
         };
         store.save_settings(&settings).unwrap();
         assert_eq!(store.load_settings(), settings);

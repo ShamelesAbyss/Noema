@@ -32,9 +32,48 @@
     return (genome.capabilities || []).find((c) => c.kind === kind);
   }
 
+
+  const MORPH_OUTLINES = [
+    [[-1,-1],[1,-1],[1,1],[-1,1]],
+    [[-1,0],[0,-1],[1,0],[0,1]],
+    [[-1,0],[-.5,-1],[.5,-1],[1,0],[.5,1],[-.5,1]],
+    [[-1,-.45],[-.55,-1],[.55,-1],[1,-.45],[1,.45],[.55,1],[-.55,1],[-1,.45]],
+    [[-1,-.45],[-.55,-1],[.55,-1],[1,-.45],[1,.45],[.55,1],[-.55,1],[-1,.45]],
+    [[-1,-1],[0,-.55],[1,-1],[.5,0],[1,1],[0,.55],[-1,1],[-.5,0]],
+    [[-1,0],[.4,-1],[1,0],[.4,1]],
+    [[-1,-1],[1,-.55],[1,.55],[-1,1]],
+    [[-1,-1],[1,0],[-1,1]],
+  ];
+  function drawMorphSegment(ctx,n,gene,color,inner) {
+    const outline=MORPH_OUTLINES[gene.outer%9];
+    ctx.lineWidth=1.6;
+    for(let layer=0;layer<gene.layers;layer++) {
+      const scale=1-layer*.18;
+      ctx.beginPath();
+      outline.forEach(([x,y],i)=> { const px=x*n.l*.5*scale,py=y*n.w*.5*scale; if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py); });
+      ctx.closePath();
+      if(layer===0) { ctx.fillStyle=rgbCss(color,.05+gene.transparency*.5/255);ctx.fill(); }
+      ctx.strokeStyle=rgbCss(layer===0?color:inner,.9);ctx.stroke();
+    }
+    ctx.strokeStyle=rgbCss(inner,.8);ctx.lineWidth=.8;
+    for(let i=0;i<gene.partition;i++) {
+      const x=(-.75+1.5*(i+1)/(gene.partition+1))*n.l*.5;
+      ctx.beginPath();ctx.moveTo(x,-n.w*.325);ctx.lineTo(x,n.w*.325);ctx.stroke();
+    }
+    for(let i=0;i<gene.organelle;i++) {
+      const t=i*2.39996;
+      ctx.beginPath();ctx.arc(Math.cos(t)*n.l*.25,Math.sin(t)*n.w*.25,2+gene.density,0,tau);ctx.stroke();
+    }
+    ctx.fillStyle=rgbCss(color,.95);
+    for(let i=0;i<gene.sensory;i++) {
+      const t=(i+.5)/gene.sensory*tau;
+      ctx.beginPath();ctx.arc(Math.cos(t)*n.l*.45,Math.sin(t)*n.w*.45,2,0,tau);ctx.fill();
+    }
+  }
+
   function createRig(genome, spawnX, spawnY) {
     const scale = Math.max(0.65, Math.min(1.45, genome.anatomy.base_scale || 1.0)) * 0.72;
-    const count = Math.max(2, Math.min(14, genome.anatomy.segment_count || 6));
+    const count = Math.max(2, Math.min(18, genome.morph?.segments.length || genome.anatomy.segment_count || 6));
     const topo = genome.topology;
     const nodes = [];
     const links = [];
@@ -218,7 +257,34 @@
       tendrils.push({ attach, baseOff, spacing: 9.5 * scale, nodes: chain });
     }
 
-    return { nodes, links, limbs, tendrils, trail: [], trailTimer: 0 };
+    // Expand mirrored quantized genes into actual IK and flexible appendages.
+    const flaps = [];
+    if (genome.morph?.appendages) {
+      limbs.length=0; tendrils.length=0;
+      for(const gene of genome.morph.appendages) {
+        const nodeIdx=gene.segment%nodes.length, seg=nodes[nodeIdx];
+        const sides=gene.side===2?[-1,1]:[gene.side===0?-1:gene.side===1?1:0];
+        const length=(24+gene.length*110/255)*scale;
+        for(const side of sides) {
+          if([8,10].includes(gene.kind)) { flaps.push({nodeIdx,side,length,gene}); continue; }
+          if([1,5,6,7].includes(gene.kind)) {
+            const joints=Math.max(2,Math.min(8,gene.joints)),chain=[];
+            for(let i=0;i<joints;i++)chain.push({x:seg.x,y:seg.y,vx:0,vy:0,size:Math.max(1.2,5*(1-i/joints*gene.taper/255)*scale),excite:0});
+            tendrils.push({attach:nodeIdx,baseOff:gene.kind===1?side*.55:Math.PI+side*.5,spacing:length/(joints-1),nodes:chain,gene,side});
+          } else {
+            limbs.push({nodeIdx,side:side||1,reach:length,fwdBias:(128-gene.curl)/128*length*.25,
+              hipX:seg.x,hipY:seg.y,kneeX:seg.x,kneeY:seg.y,footX:seg.x+side*length,footY:seg.y,
+              stepStartX:seg.x,stepStartY:seg.y,stepTargetX:seg.x,stepTargetY:seg.y,
+              stepProg:1,stepping:false,excite:0,pitchIdx:limbs.length%16,gene});
+          }
+        }
+      }
+    }
+    nodes.forEach((node,i) => {
+      const gene = genome.morph?.segments[i];
+      if(gene) { node.w=(10+gene.width*76/255)*scale; node.l=(12+gene.length*62/255)*scale; }
+    });
+    return { nodes, links, limbs, tendrils, flaps, trail: [], trailTimer: 0 };
   }
 
   class HabitatController {
@@ -572,7 +638,7 @@
             steppingCount += 1;
           }
         } else {
-          limb.stepProg += dt * 7.5;
+          limb.stepProg += dt * (limb.gene ? 3.5+limb.gene.speed/255*8 : 7.5);
           if (limb.stepProg >= 1) {
             limb.stepProg = 1;
             limb.footX = limb.stepTargetX;
@@ -608,7 +674,7 @@
         for (let i = 1; i < tent.nodes.length; i++) {
           const prev = tent.nodes[i - 1];
           const cur = tent.nodes[i];
-          const wave = Math.sin(org.phase * 1.4 - i * 0.5 + t) * 18 * (i / tent.nodes.length);
+          const wave = Math.sin(org.phase * (tent.gene ? .6+tent.gene.speed/128 : 1.4) - i * 0.5 + t + (tent.gene?.phase||0)/255*tau) * (tent.gene ? 8+tent.gene.curl/255*22 : 18) * (i / tent.nodes.length);
           const desX = prev.x + bx * tent.spacing - by * wave * dt;
           const desY = prev.y + by * tent.spacing + bx * wave * dt;
           const ox = cur.x - prev.x;
@@ -852,6 +918,10 @@
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(b.x, b.y);
             ctx.stroke();
+            if(tent.gene?.kind===6 && i>0 && i%(Math.max(1,3-tent.gene.branch))===0) {
+              const a0=Math.atan2(b.y-a.y,b.x-a.x);
+              for(const side of [-1,1]) {ctx.beginPath();ctx.moveTo(b.x,b.y);ctx.lineTo(b.x+Math.cos(a0+side*.8)*tent.spacing*.65,b.y+Math.sin(a0+side*.8)*tent.spacing*.65);ctx.stroke();}
+            }
             ctx.strokeStyle = rgbCss(pal.primary, 0.8);
             ctx.beginPath();
             ctx.arc(b.x, b.y, b.size * 0.45, 0, tau);
@@ -872,8 +942,32 @@
           ctx.beginPath();
           ctx.arc(limb.footX, limb.footY, 2.2 + limb.excite * 2, 0, tau);
           ctx.fill();
+          if(limb.gene && [2,3,4,9].includes(limb.gene.kind)) {
+            const a=Math.atan2(limb.footY-limb.kneeY,limb.footX-limb.kneeX), spread=limb.gene.kind===9?.65:1.0;
+            ctx.strokeStyle=rgbCss(pal.accent,.95);ctx.beginPath();
+            for(const side of [-1,1]) {
+              ctx.moveTo(limb.footX,limb.footY);
+              const x=limb.footX+Math.cos(a+side*spread)*9,y=limb.footY+Math.sin(a+side*spread)*9;
+              ctx.lineTo(x,y);
+              if(limb.gene.kind===9)ctx.lineTo(x+Math.cos(a-side*.5)*5,y+Math.sin(a-side*.5)*5);
+            }
+            ctx.stroke();
+          }
         }
 
+        // Membrane fins and wings share the same bounded portable appendage genes.
+        for(const flap of org.rig.flaps) {
+          const node=org.rig.nodes[flap.nodeIdx],gene=flap.gene;
+          const wave=Math.sin(org.phase*(.7+gene.speed/128)+gene.phase/255*tau);
+          ctx.save();ctx.translate(node.x,node.y);ctx.rotate(node.ang+(flap.side||1)*(.75+wave*.24));
+          const span=flap.length,depth=span*(gene.kind===10?.7:.4)*(flap.side||1);
+          ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(span*.3,depth);ctx.lineTo(span,depth*.45);ctx.lineTo(span*.8,0);ctx.closePath();
+          ctx.fillStyle=rgbCss(pal.secondary,.12);ctx.strokeStyle=rgbCss(pal.accent,.82);ctx.lineWidth=1.2;ctx.fill();ctx.stroke();
+          for(let rib=1;rib<=3+gene.branch;rib++) {
+            const t=rib/(4+gene.branch);ctx.beginPath();ctx.moveTo(span*.8*t,0);ctx.lineTo(span*t,depth*(1-t*.55));ctx.stroke();
+          }
+          ctx.restore();
+        }
         // Body nodes
         for (let i = 0; i < org.rig.nodes.length; i++) {
           const n = org.rig.nodes[i];
@@ -881,6 +975,12 @@
           ctx.save();
           ctx.translate(n.x, n.y);
           ctx.rotate(n.ang);
+          const gene = org.genome.morph?.segments[i];
+          if (gene) {
+            drawMorphSegment(ctx,n,gene,globalScope.NoemaGenome.segmentColor(org.genome.morph,pal,i),pal.secondary);
+            ctx.restore();
+            continue;
+          }
           ctx.fillStyle = rgbCss(pal.primary, 0.18 + n.excite * 0.3);
           ctx.strokeStyle = rgbCss(pal.primary, 0.95);
           ctx.lineWidth = 1.6;

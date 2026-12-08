@@ -216,6 +216,7 @@ impl SpecimenBundle {
         if !bundle.schema.starts_with("noema.specimen.") {
             return Err("Unsupported specimen schema".to_string());
         }
+        bundle.genome.migrate();
         bundle.genome.validate_bounds();
         Ok(bundle)
     }

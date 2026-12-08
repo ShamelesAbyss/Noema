@@ -1,7 +1,7 @@
 //! Hierarchical segment- and appendage-level morphology (generator v3).
 //!
 //! Every field is a quantized `u8` so that the morphology has an exact, portable binary form
-//! (see `dna.rs`) and identical interpretation in Rust and JavaScript.
+//! (via specimen JSON) and identical interpretation in Rust and JavaScript.
 
 use crate::genome::{AnatomyGenes, BodyTopology, ColorPalette, SymmetryMode};
 use crate::rng::SplitMix64;
@@ -24,7 +24,15 @@ pub const APPENDAGE_KINDS: u8 = 12;
 pub const PATTERNS: u8 = 6;
 
 pub const OUTER_NAMES: [&str; 9] = [
-    "Rect", "Diamond", "Hex", "Oct", "Capsule", "Chevron", "Kite", "Trapezoid", "Wedge",
+    "Rect",
+    "Diamond",
+    "Hex",
+    "Oct",
+    "Capsule",
+    "Chevron",
+    "Kite",
+    "Trapezoid",
+    "Wedge",
 ];
 pub const APPENDAGE_NAMES: [&str; 12] = [
     "Leg",
@@ -99,7 +107,7 @@ impl SegmentGene {
         ]
     }
 
-    pub fn from_bytes(b: &[u8]) -> Self {
+    pub fn from_bytes(b: &[u8; SEGMENT_BYTES]) -> Self {
         Self {
             length: b[0],
             width: b[1],
@@ -200,7 +208,7 @@ impl AppendageGene {
         ]
     }
 
-    pub fn from_bytes(b: &[u8]) -> Self {
+    pub fn from_bytes(b: &[u8; APPENDAGE_BYTES]) -> Self {
         Self {
             kind: b[0],
             segment: b[1],
@@ -293,7 +301,7 @@ impl Morphology {
             .sum()
     }
 
-    /// Deterministic generator shared bit-for-bit with `extension/src/genome.js`.
+    /// Deterministic quantized morphology generator.
     pub fn generate(seed: u64, topology: BodyTopology, symmetry: SymmetryMode) -> Self {
         let mut rng = SplitMix64::new(seed ^ MORPH_SALT);
         let elong = rng.range_u32(0, 256) as i32;
@@ -423,11 +431,7 @@ impl Morphology {
                 1 => n - 1,
                 _ => rng.range_u32(0, n as u32) as usize,
             };
-            let side = if asym {
-                rng.range_u32(0, 3) as u8
-            } else {
-                2
-            };
+            let side = if asym { rng.range_u32(0, 3) as u8 } else { 2 };
             appendages.push(AppendageGene {
                 kind,
                 segment: seg as u8,
@@ -688,21 +692,21 @@ pub fn segment_color(morph: &Morphology, palette: &ColorPalette, i: usize) -> [f
             ]
         }
         2 => {
-            if (i / (freq / 2).max(1)) % 2 == 0 {
+            if (i / (freq / 2).max(1)).is_multiple_of(2) {
                 p.primary
             } else {
                 p.secondary
             }
         }
         3 => {
-            if (i / 2) % 2 == 0 {
+            if (i / 2).is_multiple_of(2) {
                 p.primary
             } else {
                 p.secondary
             }
         }
         4 => {
-            if i % freq == 0 {
+            if i.is_multiple_of(freq) {
                 p.accent
             } else {
                 p.primary
@@ -766,6 +770,6 @@ pub fn complexity_cost(morph: &Morphology) -> u32 {
 
 pub fn anatomy_sync(morph: &Morphology, anatomy: &mut AnatomyGenes) {
     anatomy.segment_count = morph.segments.len() as u8;
-    anatomy.limb_pairs = ((morph.count_class(AppendageClass::Limb) + 1) / 2).min(8) as u8;
+    anatomy.limb_pairs = morph.count_class(AppendageClass::Limb).div_ceil(2).min(8) as u8;
     anatomy.tendril_count = morph.count_class(AppendageClass::Chain).min(10) as u8;
 }

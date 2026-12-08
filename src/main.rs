@@ -36,7 +36,7 @@ enum ModalInput {
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: "NOEMA // Habitat".to_owned(),
+        window_title: "NOEMA // Metamorphosis".to_owned(),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,
@@ -76,9 +76,10 @@ async fn main() {
 
     let mut focal_idx: usize = 0;
     let mut founding_cursor: usize = 7;
+    let mut breeding_parent: Option<Genome> = None;
 
     let mut cam_target = Vec2::new(0.0, -120.0);
-    let cam_zoom: f32 = 0.00065;
+    let cam_zoom: f32 = 0.0011;
     let mut prev_mouse_world: Option<Vec2> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
@@ -143,7 +144,22 @@ async fn main() {
                         Ok(SeedSpec::HexSeed(seed)) => {
                             crawlers[focal_idx].release_all_tethers(&mut web);
                             let pos = crawlers[focal_idx].head_pos();
-                            crawlers[focal_idx] = Crawler::from_seed(seed, pos);
+                            let saved = crawlers
+                                .iter()
+                                .find(|c| c.genome.seed == seed)
+                                .map(Crawler::to_bundle)
+                                .or_else(|| {
+                                    collection
+                                        .specimens
+                                        .iter()
+                                        .find(|b| b.genome.seed == seed)
+                                        .cloned()
+                                });
+                            crawlers[focal_idx] = if let Some(bundle) = saved {
+                                Crawler::from_bundle(bundle, pos)
+                            } else {
+                                Crawler::from_seed(seed, pos)
+                            };
                             toast_message =
                                 format!("Regenerated {}", crawlers[focal_idx].hex_seed());
                             toast_timer = 4.0;
@@ -325,18 +341,31 @@ async fn main() {
                 toast_timer = 4.0;
             }
 
-            if is_key_pressed(KeyCode::X) && crawlers.len() >= 2 {
-                let mut rng = ::rand::thread_rng();
-                let mate_idx = (focal_idx + 1) % crawlers.len();
-                let child_seed: u64 = rng.gen();
-                let child_genome = Genome::crossbreed(
-                    &crawlers[focal_idx].genome,
-                    &crawlers[mate_idx].genome,
-                    child_seed,
+            if is_key_pressed(KeyCode::F4) {
+                breeding_parent = Some(crawlers[focal_idx].genome.clone());
+                toast_message = format!(
+                    "Parent DNA {} selected | Click mate, then X.",
+                    crawlers[focal_idx].hex_seed()
                 );
-                let profile = OrganismProfile::new_for_genome(&child_genome, unix_timestamp_now());
-                let pos = (crawlers[focal_idx].head_pos() + crawlers[mate_idx].head_pos()) * 0.5;
-                if crawlers.len() < settings.max_organisms {
+                toast_timer = 7.0;
+            }
+            if is_key_pressed(KeyCode::X) {
+                let same_line = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                let parent = &crawlers[focal_idx].genome;
+                let mate = if same_line {
+                    Some(parent)
+                } else {
+                    breeding_parent.as_ref()
+                };
+                if crawlers.len() >= settings.max_organisms {
+                    toast_message = "Sanctuary full: raise the organism limit in F2 or remove a companion before breeding.".to_string();
+                } else if let Some(mate) = mate {
+                    let child_seed: u64 = ::rand::thread_rng().gen();
+                    let child_genome = Genome::crossbreed(parent, mate, child_seed);
+                    let parent_ids = format!("{} + {}", parent.hex_seed(), mate.hex_seed());
+                    let profile =
+                        OrganismProfile::new_for_genome(&child_genome, unix_timestamp_now());
+                    let pos = crawlers[focal_idx].head_pos() + Vec2::new(85.0, -45.0);
                     crawlers.push(Crawler::from_genome_and_profile(
                         (child_seed as usize).max(1),
                         child_genome,
@@ -344,23 +373,19 @@ async fn main() {
                         pos,
                     ));
                     focal_idx = crawlers.len() - 1;
-                } else {
-                    let replace_idx = (focal_idx + 2) % crawlers.len();
-                    crawlers[replace_idx].release_all_tethers(&mut web);
-                    crawlers[replace_idx] = Crawler::from_genome_and_profile(
-                        (child_seed as usize).max(1),
-                        child_genome,
-                        profile,
-                        pos,
+                    toast_message = format!(
+                        "{} descendant {} from {}",
+                        if same_line { "Same-line" } else { "Crossbred" },
+                        crawlers[focal_idx].hex_seed(),
+                        parent_ids
                     );
-                    focal_idx = replace_idx;
+                    persist_now(&store, &crawlers, &collection, &settings);
+                } else {
+                    toast_message =
+                        "F4 selects parent DNA; click mate then X. Shift+X: same-line offspring."
+                            .to_string();
                 }
-                toast_message = format!(
-                    "Crossbred descendant {} ({})",
-                    crawlers[focal_idx].display_name(),
-                    crawlers[focal_idx].hex_seed()
-                );
-                toast_timer = 4.0;
+                toast_timer = 7.0;
             }
 
             if is_key_pressed(KeyCode::B) {
@@ -382,7 +407,7 @@ async fn main() {
                 toast_timer = 3.5;
             }
 
-            if is_key_pressed(KeyCode::E) {
+            if is_key_pressed(KeyCode::E) || is_key_pressed(KeyCode::F5) {
                 let bundle = crawlers[focal_idx].to_bundle();
                 match store.export_bundle(&bundle) {
                     Ok(path) => {
@@ -454,6 +479,20 @@ async fn main() {
             }
             if is_key_pressed(KeyCode::F2) {
                 show_settings = !show_settings;
+            }
+            if is_key_pressed(KeyCode::F6) || is_key_pressed(KeyCode::F7) {
+                let delta = if is_key_pressed(KeyCode::F7) {
+                    0.1
+                } else {
+                    -0.1
+                };
+                settings.ui_scale = (settings.ui_scale + delta).clamp(0.8, 1.8);
+                let _ = store.save_settings(&settings);
+                toast_message = format!(
+                    "UI scale {:.0}% | F6 smaller / F7 larger",
+                    settings.ui_scale * 100.0
+                );
+                toast_timer = 3.0;
             }
             if is_key_pressed(KeyCode::F12) {
                 let dir = store.screenshots_dir();
@@ -543,7 +582,7 @@ async fn main() {
 
         if is_mouse_button_pressed(MouseButton::Left)
             && modal == ModalInput::None
-            && mouse_screen.y > 56.0
+            && (settings.minimal_hud || mouse_screen.y > 106.0 * settings.ui_scale)
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             let clicked_crawler = crawlers
@@ -617,6 +656,14 @@ async fn main() {
         // RENDER HUD
         // =====================================================================
         set_default_camera();
+        let ui_scale = settings.ui_scale;
+        let sw = sw / ui_scale;
+        let sh = sh / ui_scale;
+        set_camera(&Camera2D {
+            target: Vec2::new(sw * 0.5, sh * 0.5),
+            zoom: Vec2::new(2.0 / sw, 2.0 / sh),
+            ..Default::default()
+        });
         let focal = &crawlers[focal_idx];
         let (pr, pg, pb) = focal.primary_rgb();
         let (ar, ag, ab) = focal.accent_rgb();
@@ -674,7 +721,7 @@ async fn main() {
             );
 
             // Top thin sanctuary bar
-            draw_rectangle(0.0, 0.0, sw, 52.0, Color::new(0.02, 0.018, 0.035, 0.92));
+            draw_rectangle(0.0, 0.0, sw, 106.0, Color::new(0.02, 0.018, 0.035, 0.92));
             draw_text(
                 format!(
                     "NOEMA ({}/{}) | {} | {:.0} Hz {} | Wiki: [{}] | {}",
@@ -696,13 +743,29 @@ async fn main() {
                     0.98,
                 ),
             );
-            draw_text(
-                "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [X] Crossbreed | [B] Save | [N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings",
-                16.0,
-                42.0,
-                12.5,
-                Color::new(0.66, 0.71, 0.85, 0.88),
-            );
+            for (row, text) in [
+                "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [B] Favorite | [F5] Save DNA",
+                "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line offspring",
+                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F6/F7] UI scale",
+            ].iter().enumerate() {
+                draw_text(text, 16.0, 42.0 + row as f32 * 18.0, 14.0, Color::new(0.76, 0.81, 0.95, 0.94));
+            }
+            let mate_status = breeding_parent
+                .as_ref()
+                .map(|g| {
+                    format!(
+                        "Parent DNA: {} | UI: {:.0}%",
+                        g.hex_seed(),
+                        settings.ui_scale * 100.0
+                    )
+                })
+                .unwrap_or_else(|| {
+                    format!(
+                        "Parent DNA: select with F4 | UI: {:.0}%",
+                        settings.ui_scale * 100.0
+                    )
+                });
+            draw_text(&mate_status, 16.0, 96.0, 13.5, Color::new(ar, ag, ab, 0.95));
 
             let bottom_status = if toast_timer > 0.0 {
                 &toast_message
@@ -771,6 +834,8 @@ async fn main() {
                 Color::new(pr, pg, pb, 1.0),
             );
         }
+
+        set_default_camera();
 
         if let Some(out_dir) = &capture_demo_dir {
             demo_frame += 1;

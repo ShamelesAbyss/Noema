@@ -1,9 +1,9 @@
-// Pure JavaScript BigInt port of crates/noema-core (GENOME_VERSION = 2).
+// Pure JavaScript BigInt port of crates/noema-core (GENOME_VERSION = 3).
 // Works in classic browser scripts (content/popup) and Node.js CommonJS tests.
 (function (globalScope) {
   "use strict";
 
-  const GENOME_VERSION = 2;
+  const GENOME_VERSION = 3;
   const FOUNDING_CATALOG_COUNT = 1111;
   const SPECIMEN_BUNDLE_SCHEMA = "noema.specimen.v2";
 
@@ -392,6 +392,141 @@
     };
   }
 
+
+  // Integer-only morphology matches noema-core; division truncates as in Rust.
+  const intDiv = (a, b) => Math.trunc(a / b);
+  const byteClamp = (v) => Math.max(0, Math.min(255, Math.trunc(v)));
+  const SEGMENT_RANGES = [[3,14],[7,18],[5,9],[5,11],[3,8],[5,13],[4,12],[5,10]];
+  function clampSegment(s) {
+    for (const [key, limit] of Object.entries({outer:9,inner:8,partition:7,organelle:7,ornament:7,sensory:6,density:4,membrane:4})) s[key] %= limit;
+    s.layers = Math.max(1, Math.min(4, s.layers));
+    s.length = Math.max(8, s.length); s.width = Math.max(8, s.width);
+    return s;
+  }
+  function validateMorphology(m) {
+    if (!m || typeof m!=="object" || !Array.isArray(m.segments) || !Array.isArray(m.appendages)) {
+      throw new Error("Invalid morphology: expected segment and appendage arrays");
+    }
+    const byteFields=(record,fields,label)=> {
+      if(!record || typeof record!=="object")throw new Error(`Invalid morphology ${label}`);
+      for(const field of fields)if(!Number.isInteger(record[field]) || record[field]<0 || record[field]>255) {
+        throw new Error(`Invalid morphology ${label}.${field}: expected an unsigned byte`);
+      }
+    };
+    for(const [i,segment] of m.segments.entries())byteFields(segment,["length","width","outer","inner","layers","partition","organelle","ornament","sensory","transparency","hue","angle","flex","osc_amp","osc_phase","attach","density","membrane"],`segment ${i}`);
+    for(const [i,appendage] of m.appendages.entries())byteFields(appendage,["kind","segment","side","joints","length","taper","branch","node_shape","speed","curl","phase","hue"],`appendage ${i}`);
+    byteFields(m,["pattern","pattern_freq"],"pattern");
+    const def = {length:128,width:128,outer:0,inner:0,layers:1,partition:0,organelle:0,ornament:0,sensory:0,transparency:128,hue:128,angle:128,flex:128,osc_amp:64,osc_phase:0,attach:128,density:0,membrane:0};
+    if (!m.segments.length) m.segments.push(def);
+    while (m.segments.length < 2) m.segments.push({...m.segments[m.segments.length-1]});
+    m.segments = m.segments.slice(0,18).map(clampSegment);
+    m.appendages = m.appendages.slice(0,16);
+    let physical = 0;
+    m.appendages = m.appendages.filter((a) => {
+      a.kind %= 12; a.segment %= m.segments.length; a.side %= 4;
+      a.joints = Math.max(2, Math.min(8,a.joints)); a.length = Math.max(24,a.length);
+      a.branch %= 4; a.node_shape %= 4;
+      physical += a.side === 2 ? 2 : 1;
+      return physical <= 22;
+    });
+    m.pattern %= 6; m.pattern_freq = Math.max(2,Math.min(6,m.pattern_freq));
+    return m;
+  }
+  function taperPercent(profile,i,n) {
+    const tri = 100 - Math.abs(intDiv(200*i,Math.max(n-1,1))-100);
+    switch(profile) {
+      case 0: return 100-intDiv(i*50,Math.max(n,1));
+      case 1: return 55+intDiv(tri*45,100);
+      case 2: return i%2===0 ? 114 : 72;
+      case 3: return 70+intDiv(tri*40,100);
+      case 4: return i===0 ? 132 : 86-intDiv(30*i,Math.max(n,1));
+      default: return 96;
+    }
+  }
+  function regionTemplate(rng,region,elong,armor,richness) {
+    const R = (a,b) => rng.rangeU32(a,b);
+    const outer = elong>150 ? [0,4,1,5][R(0,4)] : armor>150 ? [2,3,7,0][R(0,4)] : R(0,9);
+    const inner=R(0,8), layers=1+R(0,2+intDiv(richness,128)), partition=R(0,7);
+    const organelle=richness>60 ? R(0,7) : 0;
+    const ornament=R(0,100)<50 ? 1+R(0,6) : 0;
+    const sensory=region===0 ? (R(0,3)<2 ? 1+R(0,5):0) : (R(0,100)<12 ? 1+R(0,5):0);
+    const transparency=40+R(0,160), hue=R(0,256);
+    const width=elong>150 ? 40+R(0,50) : armor>150 ? 140+R(0,90) : 80+R(0,90);
+    const length=byteClamp(60+R(0,100)+intDiv(elong*60,255));
+    const angle=elong>150 || armor>150 ? 122+R(0,13) : 96+R(0,65);
+    const flex=R(0,256), osc_amp=R(0,256), osc_phase=R(0,256), attach=60+R(0,136), density=R(0,4), membrane=R(0,4);
+    return {length,width,outer,inner,layers,partition,organelle,ornament,sensory,transparency,hue,angle,flex,osc_amp,osc_phase,attach,density,membrane};
+  }
+  function generateMorphology(seed,topology,symmetry) {
+    const rng=new SplitMix64(BigInt(seed)^0x4d4f5250485f5633n), R=(a,b)=>rng.rangeU32(a,b);
+    const elong=R(0,256), armor=R(0,256), legginess=R(0,256), tendrilDom=R(0,256), richness=R(0,256);
+    const [smin,smax]=SEGMENT_RANGES[TOPOLOGIES.indexOf(topology)];
+    const jitter=R(0,3)-1;
+    const n=Math.max(smin,Math.min(smax,smin+intDiv((smax-smin)*elong,255)+jitter));
+    const regions=1+R(0,3), taper=R(0,6), segments=[];
+    let start=0;
+    for(let r=0;r<regions;r++) {
+      const end=r+1===regions ? n : intDiv(n*(r+1),regions);
+      const template=regionTemplate(rng,r,elong,armor,richness), period=1+R(0,3), subs=[];
+      for(let p=0;p<period;p++) {
+        const s={...template};
+        if(p>0) {
+          s.inner=R(0,8);s.partition=R(0,7);
+          if(richness>60)s.organelle=R(0,7);
+          const wscale=80+R(0,41);s.width=byteClamp(intDiv(s.width*wscale,100));
+        }
+        subs.push(s);
+      }
+      for(let i=start;i<end;i++) {
+        const s={...subs[(i-start)%period]}, pct=taperPercent(taper,i,n), jw=R(0,13)-6, jl=R(0,13)-6;
+        s.width=byteClamp(intDiv(s.width*pct,100)+jw);
+        s.length=byteClamp(intDiv(s.length*(50+intDiv(pct,2)),100)+jl);
+        if(R(0,100)<12) {
+          const field=['organelle','ornament','partition','inner'][R(0,4)];
+          s[field]=R(0,field==='inner'?8:7);
+        }
+        s.osc_phase=(i*37+s.osc_phase)%256;segments.push(clampSegment(s));
+      }
+      start=end;
+    }
+    const appendages=[], asym=symmetry==='Asymmetric', groups=intDiv(legginess*7,255);
+    for(let g=0;g<groups;g++) {
+      const segment=intDiv(g*n,Math.max(groups,1)),kind=[0,0,0,2,3,4,9,11][R(0,8)];
+      const side=asym && R(0,100)<60 ? R(0,2) : 2, joints=kind===4 ? 3+R(0,3) : 2+R(0,3);
+      appendages.push({kind,segment,side,joints,length:byteClamp(70+R(0,120)),taper:R(0,256),branch:kind===3?2:R(0,2),node_shape:R(0,4),speed:byteClamp(100+R(0,120)),curl:R(0,256),phase:R(0,256),hue:R(0,256)});
+    }
+    const antennae=R(0,3);
+    for(let i=0;i<antennae;i++)appendages.push({kind:1,segment:0,side:2,joints:3+R(0,3),length:byteClamp(60+R(0,100)),taper:R(0,256),branch:R(0,2),node_shape:R(0,4),speed:byteClamp(90+R(0,100)),curl:R(0,256),phase:R(0,256),hue:R(0,256)});
+    const tgroups=intDiv(tendrilDom*6,255);
+    for(let i=0;i<tgroups;i++) {
+      const kind=[5,5,6,7][R(0,4)], place=R(0,3),segment=place===0?0:place===1?n-1:R(0,n), side=asym?R(0,3):2;
+      appendages.push({kind,segment,side,joints:4+R(0,5),length:byteClamp(60+R(0,140)),taper:R(0,256),branch:kind===6?1+R(0,3):0,node_shape:R(0,4),speed:byteClamp(80+R(0,120)),curl:R(0,256),phase:R(0,256),hue:R(0,256)});
+    }
+    if(R(0,100)<45) {
+      const count=1+R(0,2);
+      for(let i=0;i<count;i++) {
+        const kind=R(0,2)===0?8:10,limit=Math.max(intDiv(n,3),1);
+        appendages.push({kind,segment:R(0,limit),side:2,joints:2,length:byteClamp(80+R(0,140)),taper:R(0,256),branch:R(0,3),node_shape:R(0,4),speed:byteClamp(100+R(0,100)),curl:R(0,256),phase:R(0,256),hue:R(0,256)});
+      }
+    }
+    return validateMorphology({segments,appendages,pattern:R(0,6),pattern_freq:2+R(0,5)});
+  }
+
+
+  function segmentColor(morph,palette,i) {
+    const n=Math.max(1,morph.segments.length),freq=Math.max(2,morph.pattern_freq), pattern=morph.pattern%6;
+    let base=palette.primary;
+    if(pattern===1)base=lerpRgb(palette.primary,palette.secondary,i/Math.max(1,n-1));
+    else if(pattern===2)base=intDiv(i,Math.max(1,intDiv(freq,2)))%2===0?palette.primary:palette.secondary;
+    else if(pattern===3)base=intDiv(i,2)%2===0?palette.primary:palette.secondary;
+    else if(pattern===4)base=i%freq===0?palette.accent:palette.primary;
+    else if(pattern===5)base=i<intDiv(n,3)?palette.primary:i>intDiv(2*n,3)?palette.accent:palette.secondary;
+    const shift=morph.segments[i]?(morph.segments[i].hue-128)*36/128:0;
+    const [r,g,b]=base,max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min;
+    let h=d<1e-6?0:Math.abs(max-r)<1e-6?60*((((g-b)/d)%6+6)%6):Math.abs(max-g)<1e-6?60*((b-r)/d+2):60*((r-g)/d+4);
+    return hsvToRgb(((h+shift)%360+360)%360,max<1e-6?0:d/max,max);
+  }
+
   function generateGenomeFromSeed(seedBig) {
     const seed = BigInt(seedBig) & MASK64;
     const rng = new SplitMix64(seed);
@@ -435,6 +570,8 @@
       palette,
       capabilities,
       sonic,
+      morph: generateMorphology(seed, topology, symmetry),
+      generation: 0, history: [], legacy_version: 0,
     };
   }
 
@@ -493,6 +630,16 @@
     }
     child.species_name = fresh.species_name;
     child.glyph_tag = fresh.glyph_tag;
+    child.generation = Math.min(4294967295, (parent.generation || 0) + 1);
+    child.history = [parent.seed_u64_hex];
+    child.morph = JSON.parse(JSON.stringify(parent.morph || generateMorphology(BigInt(parent.seed_num_unsafe), parent.topology, parent.symmetry)));
+    child.morph.segments = child.morph.segments.map((s,i) => rng.chance(r) ? {...fresh.morph.segments[i%fresh.morph.segments.length]} : s);
+    child.morph.appendages = child.morph.appendages.map((a,i) => rng.chance(r) && fresh.morph.appendages.length ? {...fresh.morph.appendages[i%fresh.morph.appendages.length]} : a);
+    if(rng.chance(r*.3)) {
+      if(rng.chance(.5) && fresh.morph.appendages.length) child.morph.appendages.push({...fresh.morph.appendages[rng.rangeU32(0,fresh.morph.appendages.length)]});
+      else child.morph.appendages.pop();
+    }
+    validateMorphology(child.morph);
     return child;
   }
 
@@ -515,7 +662,7 @@
     const pIdx = rng.rangeU32(0, PREFIXES.length);
     const sIdx = rng.rangeU32(0, SUFFIXES.length);
     const gIdx = rng.rangeU32(0, GLYPHS.length);
-    return {
+    const child = {
       generator_version: GENOME_VERSION,
       seed_u64_hex: formatHexSeed(childSeed),
       seed_num_unsafe: childSeed.toString(),
@@ -552,6 +699,9 @@
         accent: pickA() ? a.palette.accent : b.palette.accent,
         glow: lerpRgb(a.palette.glow, b.palette.glow, 0.5),
       },
+      morph: JSON.parse(JSON.stringify(pickA() ? a.morph : b.morph)),
+      generation: Math.min(4294967295,Math.max(a.generation||0,b.generation||0)+1),
+      history: [a.seed_u64_hex,b.seed_u64_hex], legacy_version:0,
       capabilities: capabilities.slice(0, 4),
       sonic: {
         root_freq: lerpF32(a.sonic.root_freq, b.sonic.root_freq, blendT),
@@ -563,6 +713,16 @@
         chord_interval: pickA() ? a.sonic.chord_interval : b.sonic.chord_interval,
       },
     };
+    child.morph.segments=child.morph.segments.map((segment,i)=> {
+      const donor=pickA()?a.morph:b.morph;
+      return donor?.segments.length?{...donor.segments[i%donor.segments.length]}:segment;
+    });
+    child.morph.appendages=child.morph.appendages.map((appendage,i)=> {
+      const donor=pickA()?a.morph:b.morph;
+      return donor?.appendages.length?{...donor.appendages[i%donor.appendages.length]}:appendage;
+    });
+    validateMorphology(child.morph);
+    return child;
   }
 
   function createDefaultProfile(genome, customName) {
@@ -621,6 +781,10 @@
         palette: genome.palette,
         capabilities: genome.capabilities,
         sonic: genome.sonic,
+        morph: genome.morph,
+        generation: genome.generation || 0,
+        history: genome.history || [],
+        legacy_version: genome.legacy_version || 0,
       },
       profile: nowProfile,
     };
@@ -628,7 +792,7 @@
 
   function parseBundleJson(jsonText) {
     // Preserve 64-bit integer seed precision by quoting large `"seed": 12345...` numbers before JSON.parse
-    const safeText = String(jsonText).replace(/"seed"\s*:\s*(\d+)/g, '"seed":"$1"');
+    const safeText = String(jsonText).replace(/"(seed|parent_seed|parent_a|parent_b)"\s*:\s*(\d+)/g, '"$1":"$2"');
     const obj = JSON.parse(safeText);
     if (!obj || !obj.schema || !String(obj.schema).startsWith("noema.specimen.")) {
       throw new Error("Unsupported NOEMA specimen schema");
@@ -643,10 +807,35 @@
     } else {
       throw new Error("Specimen bundle missing genetic seed");
     }
-    const regen = generateGenomeFromSeed(seedBig);
-    if (obj.genome && obj.genome.origin) {
-      regen.origin = obj.genome.origin;
+    if(seedBig<0n || seedBig>MASK64)throw new Error("Specimen seed is outside the unsigned 64-bit range");
+    if(obj.genome?.seed!==undefined && BigInt(obj.genome.seed)!==seedBig)throw new Error("Specimen seed and seed_hex disagree");
+    let needsMorph=!obj.genome || obj.genome.morph===undefined;
+    if(obj.genome && obj.genome.morph!==undefined) {
+      needsMorph=Array.isArray(obj.genome.morph?.segments) && obj.genome.morph.segments.length===0;
+      validateMorphology(obj.genome.morph);
     }
+    const regen = generateGenomeFromSeed(seedBig);
+    // Saved descendants are full genomes, not seed recipes. Preserve inherited traits.
+    if (obj.genome) {
+      for (const field of ["generator_version","origin","species_name","glyph_tag","topology","symmetry","primary_chamber","secondary_chamber","head_morphology","dorsal_structure","material","locomotion","speed_mul","anatomy","palette","capabilities","sonic","morph","generation","history","legacy_version"]) {
+        if (obj.genome[field] !== undefined) regen[field] = obj.genome[field];
+      }
+    }
+    if(!TOPOLOGIES.includes(regen.topology))throw new Error("Invalid specimen body topology");
+    for(const name of ["anatomy","sonic"]) {
+      const baseline=generateGenomeFromSeed(seedBig)[name];
+      if(!regen[name] || typeof regen[name]!=="object")throw new Error(`Invalid specimen ${name}`);
+      for(const [key,value] of Object.entries(baseline))if(typeof value==="number" && (typeof regen[name][key]!=="number" || !Number.isFinite(regen[name][key])))throw new Error(`Invalid specimen ${name}.${key}`);
+    }
+    if(!regen.palette || ["primary","secondary","accent","glow"].some((name)=>!Array.isArray(regen.palette[name]) || regen.palette[name].length!==3 || regen.palette[name].some((v)=>typeof v!=="number" || !Number.isFinite(v))))throw new Error("Invalid specimen color palette");
+    if(!Array.isArray(regen.capabilities) || regen.capabilities.some((c)=>!c || typeof c.kind!=="string" || typeof c.affinity!=="number" || !Number.isFinite(c.affinity)))throw new Error("Invalid specimen capabilities");
+    if(typeof regen.speed_mul!=="number" || !Number.isFinite(regen.speed_mul))throw new Error("Invalid specimen speed");
+    if (needsMorph) {
+      regen.morph = generateMorphology(seedBig, regen.topology, regen.symmetry);
+      regen.legacy_version = regen.generator_version || 1;
+      regen.generator_version = GENOME_VERSION;
+    }
+    validateMorphology(regen.morph);
     const profile = obj.profile || createDefaultProfile(regen);
     return { genome: regen, profile };
   }
@@ -669,6 +858,9 @@
     foundingSeed,
     parseSeedInput,
     randomSeed64,
+    segmentColor,
+    generateMorphology,
+    validateMorphology,
     generateGenomeFromSeed,
     generateFoundingGenome,
     mutateGenome,

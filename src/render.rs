@@ -323,17 +323,34 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
             );
         }
 
-        draw_chamber_node(
-            pos,
-            l,
-            w,
-            node.angle,
-            node.style,
-            crawler.genome.topology,
-            fill,
-            stroke,
-            inner_stroke,
-        );
+        if let Some(gene) = crawler.genome.morph.segments.get(idx) {
+            let rgb = noema_core::morph::segment_color(
+                &crawler.genome.morph,
+                &crawler.genome.palette,
+                idx,
+            );
+            draw_morph_segment(
+                pos,
+                l,
+                w,
+                node.angle,
+                gene,
+                Color::new(rgb[0], rgb[1], rgb[2], stroke.a),
+                inner_stroke,
+            );
+        } else {
+            draw_chamber_node(
+                pos,
+                l,
+                w,
+                node.angle,
+                node.style,
+                crawler.genome.topology,
+                fill,
+                stroke,
+                inner_stroke,
+            );
+        }
 
         // Dorsal ornament on primary nodes
         if idx < 3 && (idx == 0 || crawler.genome.topology != BodyTopology::RadialMedusa) {
@@ -364,11 +381,165 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
         }
     }
 
+    // Membrane appendages flap around their inherited attachment and side.
+    for gene in &crawler.genome.morph.appendages {
+        if gene.class() != noema_core::morph::AppendageClass::Flap {
+            continue;
+        }
+        if let Some(node) = crawler.rig.nodes.get(gene.segment as usize) {
+            let sides: &[f32] = match gene.side {
+                0 => &[-1.],
+                1 => &[1.],
+                2 => &[-1., 1.],
+                _ => &[1.],
+            };
+            for &side in sides {
+                let root = to_mq(node.pos);
+                let phase =
+                    crawler.phase * (0.6 + gene.speed as f32 / 128.) + gene.phase as f32 / 40.;
+                let angle = node.angle + side * (1.1 + phase.sin() * 0.32);
+                let tip = root
+                    + Vec2::from_angle(angle)
+                        * gene.length_px()
+                        * crawler.genome.anatomy.base_scale;
+                let edge = root + Vec2::from_angle(angle + side * 0.65) * gene.length_px() * 0.7;
+                let color = Color::new(ar, ag, ab, 0.22);
+                draw_triangle(root, tip, edge, color);
+                draw_line(
+                    root.x,
+                    root.y,
+                    tip.x,
+                    tip.y,
+                    1.2,
+                    inner_membrane_color(ar, ag, ab),
+                );
+                draw_line(
+                    tip.x,
+                    tip.y,
+                    edge.x,
+                    edge.y,
+                    1.2,
+                    inner_membrane_color(ar, ag, ab),
+                );
+                for rib in 1..4 {
+                    let p = tip.lerp(edge, rib as f32 / 4.);
+                    draw_line(root.x, root.y, p.x, p.y, 0.7, color);
+                }
+            }
+        }
+    }
+
     // 9. Focal companion subtle reticle
     if is_focal {
         let head = crawler.head_pos();
         let r = (crawler.rig.nodes.first().map(|n| n.width).unwrap_or(30.0) * 1.15).max(34.0);
         draw_circle_lines(head.x, head.y, r, 1.0, Color::new(ar, ag, ab, 0.38));
+    }
+}
+
+fn inner_membrane_color(r: f32, g: f32, b: f32) -> Color {
+    Color::new(r, g, b, 0.85)
+}
+
+/// Draw the quantized genome directly: silhouette, nested membranes, partitions and sensors.
+fn draw_morph_segment(
+    center: Vec2,
+    length: f32,
+    width: f32,
+    angle: f32,
+    gene: &noema_core::morph::SegmentGene,
+    stroke: Color,
+    inner: Color,
+) {
+    let axis = Vec2::from_angle(angle);
+    let normal = Vec2::new(-axis.y, axis.x);
+    let point = |x: f32, y: f32| center + axis * (x * length * 0.5) + normal * (y * width * 0.5);
+    let outline: &[(f32, f32)] = match gene.outer {
+        0 => &[(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)],
+        1 => &[(-1., 0.), (0., -1.), (1., 0.), (0., 1.)],
+        2 => &[
+            (-1., 0.),
+            (-0.5, -1.),
+            (0.5, -1.),
+            (1., 0.),
+            (0.5, 1.),
+            (-0.5, 1.),
+        ],
+        3 | 4 => &[
+            (-1., -0.45),
+            (-0.55, -1.),
+            (0.55, -1.),
+            (1., -0.45),
+            (1., 0.45),
+            (0.55, 1.),
+            (-0.55, 1.),
+            (-1., 0.45),
+        ],
+        5 => &[
+            (-1., -1.),
+            (0., -0.55),
+            (1., -1.),
+            (0.5, 0.),
+            (1., 1.),
+            (0., 0.55),
+            (-1., 1.),
+            (-0.5, 0.),
+        ],
+        6 => &[(-1., 0.), (0.4, -1.), (1., 0.), (0.4, 1.)],
+        7 => &[(-1., -1.), (1., -0.55), (1., 0.55), (-1., 1.)],
+        _ => &[(-1., -1.), (1., 0.), (-1., 1.)],
+    };
+    for layer in 0..gene.layers {
+        let scale = 1.0 - layer as f32 * 0.18;
+        for i in 0..outline.len() {
+            let (x, y) = outline[i];
+            let (nx, ny) = outline[(i + 1) % outline.len()];
+            let a = point(x * scale, y * scale);
+            let b = point(nx * scale, ny * scale);
+            if layer == 0 {
+                draw_triangle(
+                    center,
+                    a,
+                    b,
+                    Color::new(stroke.r, stroke.g, stroke.b, gene.alpha() * 0.18),
+                );
+            }
+            draw_line(
+                a.x,
+                a.y,
+                b.x,
+                b.y,
+                if layer == 0 { 1.6 } else { 0.8 },
+                if layer == 0 { stroke } else { inner },
+            );
+        }
+    }
+    for i in 0..gene.partition {
+        let x = -0.75 + 1.5 * (i + 1) as f32 / (gene.partition + 1) as f32;
+        let a = point(x, -0.65);
+        let b = point(x, 0.65);
+        draw_line(a.x, a.y, b.x, b.y, 0.8, inner);
+    }
+    if gene.inner > 0 {
+        draw_poly_lines(
+            center.x,
+            center.y,
+            3 + gene.inner,
+            width.min(length) * 0.22,
+            angle.to_degrees(),
+            1.,
+            inner,
+        );
+    }
+    for i in 0..gene.organelle {
+        let t = i as f32 * 2.39996;
+        let p = point(t.cos() * 0.5, t.sin() * 0.5);
+        draw_circle_lines(p.x, p.y, 2. + gene.density as f32, 0.8, inner);
+    }
+    for i in 0..gene.sensory {
+        let t = (i as f32 + 0.5) / gene.sensory as f32 * std::f32::consts::TAU;
+        let p = point(t.cos() * 0.9, t.sin() * 0.9);
+        draw_circle(p.x, p.y, 2., stroke);
     }
 }
 
@@ -889,7 +1060,7 @@ pub fn draw_gallery_overlay(
 
 pub fn draw_settings_overlay(settings: &AppSettings, primary: (f32, f32, f32), sw: f32, sh: f32) {
     let mw = 460.0;
-    let mh = 225.0;
+    let mh = 255.0;
     let mx = (sw - mw) * 0.5;
     let my = (sh - mh) * 0.5;
     let (pr, pg, pb) = primary;
@@ -906,6 +1077,7 @@ pub fn draw_settings_overlay(settings: &AppSettings, primary: (f32, f32, f32), s
     );
     let rows = [
         format!("[Q] Quality Preset: {}", settings.quality.label()),
+        format!("[F6 / F7] UI Scale: {:.0}%", settings.ui_scale * 100.0),
         format!(
             "[ [ / ] ] Master Volume: {:.0}%  (Muted: {})",
             settings.master_volume * 100.0,

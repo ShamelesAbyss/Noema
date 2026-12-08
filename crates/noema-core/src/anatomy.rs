@@ -134,8 +134,20 @@ impl BodyRig {
             }
         }
 
+        // Apply portable segment dimensions to the existing topology and physics rig.
+        for (i, node) in nodes.iter_mut().enumerate() {
+            if let Some(segment) = genome.morph.segments.get(i) {
+                node.width = segment.width_px() * scale;
+                node.length = segment.length_px() * scale;
+                node.local_angle += segment.local_angle();
+            }
+        }
         build_limbs(genome, scale, &nodes, &mut limbs, &mut rng);
         build_tendrils(genome, scale, &nodes, &mut tendrils);
+
+        if !genome.morph.segments.is_empty() {
+            apply_morph_appendages(genome, scale, &nodes, &mut limbs, &mut tendrils);
+        }
 
         Self {
             nodes,
@@ -873,6 +885,94 @@ fn build_tensegrity_topology(
                 stiffness: 0.9,
                 kind: LinkKind::Strut,
             });
+        }
+    }
+}
+
+/// Expand mirrored appendage genes onto the existing IK and Verlet solvers.
+fn apply_morph_appendages(
+    genome: &Genome,
+    scale: f32,
+    nodes: &[BodyNode],
+    limbs: &mut Vec<ArticulatedLimb>,
+    tendrils: &mut Vec<TendrilChain>,
+) {
+    use crate::morph::AppendageClass;
+    if nodes.is_empty() {
+        return;
+    }
+    let mut templates = genome.clone();
+    templates.anatomy.limb_pairs = 1;
+    templates.anatomy.tendril_count = 1;
+    templates.symmetry = SymmetryMode::Bilateral;
+    let mut fallback_limbs = Vec::new();
+    build_limbs(
+        &templates,
+        scale,
+        nodes,
+        &mut fallback_limbs,
+        &mut SplitMix64::new(genome.seed),
+    );
+    let mut fallback_chains = Vec::new();
+    build_tendrils(&templates, scale, nodes, &mut fallback_chains);
+    limbs.clear();
+    tendrils.clear();
+    for gene in &genome.morph.appendages {
+        let node_idx = gene.segment as usize % nodes.len();
+        let node = &nodes[node_idx];
+        let sides: &[f32] = match gene.side {
+            0 => &[-1.],
+            1 => &[1.],
+            2 => &[-1., 1.],
+            _ => &[0.],
+        };
+        for &side in sides {
+            let axis = Vec2::from_angle(node.angle);
+            let direction = if side == 0. {
+                -axis
+            } else {
+                axis.perp() * side
+            };
+            let hip = node.pos + direction * node.width * 0.45;
+            let reach = gene.length_px() * scale;
+            match gene.class() {
+                AppendageClass::Limb => {
+                    let mut limb = fallback_limbs[0].clone();
+                    limb.node_idx = node_idx;
+                    limb.side = if side == 0. { 1. } else { side };
+                    limb.rest_reach = reach;
+                    limb.joint_shape = gene.node_shape;
+                    limb.three_segment = gene.joints >= 3;
+                    limb.hip_pos = hip;
+                    limb.foot_pos = hip + direction * reach;
+                    limb.knee_pos = hip.lerp(limb.foot_pos, 0.36);
+                    limb.ankle_pos = hip.lerp(limb.foot_pos, 0.72);
+                    limb.step_start = limb.foot_pos;
+                    limb.step_target = limb.foot_pos;
+                    limb.pitch_idx = limbs.len() % 16;
+                    limbs.push(limb);
+                }
+                AppendageClass::Chain => {
+                    let mut chain = fallback_chains[0].clone();
+                    chain.attach_node = node_idx;
+                    chain.side_offset = Vec2::new(0., side * node.width * 0.25);
+                    chain.base_angle_offset = direction.y.atan2(direction.x) - node.angle;
+                    let count = gene.joints as usize + 2;
+                    chain.spacing = reach / count as f32;
+                    let template = chain.nodes[0].clone();
+                    chain.nodes = (0..count)
+                        .map(|i| {
+                            let mut n = template.clone();
+                            n.pos = hip + direction * (i as f32 * chain.spacing);
+                            n.box_size = (6. * scale) * (1. - i as f32 / count as f32 * 0.7);
+                            n.pitch_idx = i % 16;
+                            n
+                        })
+                        .collect();
+                    tendrils.push(chain);
+                }
+                AppendageClass::Flap => {} // Animated membrane plates are drawn directly from genes.
+            }
         }
     }
 }

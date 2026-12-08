@@ -959,9 +959,9 @@ impl KnowledgeWeb {
 
                     let mut base_col = match w.style {
                         WordStyle::ArticleTitle | WordStyle::SectionHeader => {
-                            Color::new(0.96, 0.96, 0.98, vis.max(0.85))
+                            Color::new(0.25, 1.0, 0.88, vis.max(0.85))
                         }
-                        WordStyle::ListMarker => Color::new(0.92, 0.92, 0.96, vis),
+                        WordStyle::ListMarker => Color::new(1.0, 0.35, 0.78, vis),
                         WordStyle::BodyText => {
                             if w.mutate_flash > 0.05 {
                                 Color::new(
@@ -971,16 +971,16 @@ impl KnowledgeWeb {
                                     1.0,
                                 )
                             } else {
-                                Color::new(0.90, 0.90, 0.92, vis)
+                                Color::new(0.50, 0.90, 1.0, vis)
                             }
                         }
                         WordStyle::SemanticAccent => {
                             // Warm coral/salmon biological highlight matching 002439.jpg
-                            Color::new(0.92, 0.58, 0.54, (vis + 0.15).min(1.0))
+                            Color::new(1.0, 0.38, 0.72, (vis + 0.15).min(1.0))
                         }
                         WordStyle::Hyperlink => {
                             // Crisp periwinkle/indigo Wikipedia dark-mode link color
-                            Color::new(0.52, 0.58, 0.96, (vis + 0.12).min(1.0))
+                            Color::new(0.70, 0.50, 1.0, (vis + 0.12).min(1.0))
                         }
                     };
 
@@ -991,6 +991,22 @@ impl KnowledgeWeb {
                     }
 
                     let y_offset = w.height * 0.36;
+                    // A restrained halo keeps source text crisp while making the habitat luminous.
+                    if matches!(
+                        w.style,
+                        WordStyle::ArticleTitle | WordStyle::SectionHeader | WordStyle::Hyperlink
+                    ) {
+                        for (dx, dy) in [(-1.2, 0.), (1.2, 0.), (0., -1.2), (0., 1.2)] {
+                            draw_text(
+                                &w.text,
+                                w.pos.x - w.width * 0.5 + dx,
+                                w.pos.y + y_offset + dy,
+                                w.font_size,
+                                Color::new(base_col.r, base_col.g, base_col.b, base_col.a * 0.16),
+                            );
+                        }
+                    }
+
                     draw_text(
                         &w.text,
                         w.pos.x - w.width * 0.5,
