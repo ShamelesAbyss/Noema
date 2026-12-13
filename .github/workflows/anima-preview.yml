@@ -48,8 +48,22 @@ jobs:
         shell: bash
         run: |
           google-chrome --headless --no-sandbox --disable-gpu --allow-file-access-from-files --window-size=1440,1000 --dump-dom "file://$PWD/scripts/test_habitat_visibility.html" > browser-result.html
+          grep -F '<output id="result">' browser-result.html
           grep -F '<output id="result">NOEMA_VISIBILITY_OK</output>' browser-result.html
       - run: cargo build --locked --release
+      - name: Set up pinned Windows software OpenGL for the smoke test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $driverRoot = Join-Path $env:RUNNER_TEMP 'noema-ci-mesa'
+          New-Item -ItemType Directory -Path $driverRoot | Out-Null
+          $archive = Join-Path $driverRoot 'mesa.7z'
+          curl.exe --fail --location --retry 2 --output $archive https://github.com/pal1000/mesa-dist-win/releases/download/25.2.7/mesa3d-25.2.7-release-msvc.7z
+          if ($LASTEXITCODE -ne 0) { throw "Mesa download failed" }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '476317bd7f0ba692965e26a449dc0b54ee6ab475297f0d644bfd1f795db2887d') { throw "Mesa digest mismatch" }
+          7z x $archive "-o$driverRoot" -y
+          if ($LASTEXITCODE -ne 0) { throw "Mesa extraction failed" }
+          "NOEMA_CI_OPENGL=$driverRoot\x64" >> $env:GITHUB_ENV
       - name: Verify generated review package and native window
         run: python scripts/verify_anima_preview.py ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4

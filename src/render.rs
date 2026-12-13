@@ -402,6 +402,7 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
                 gene,
                 Color::new(rgb[0], rgb[1], rgb[2], stroke.a),
                 inner_stroke,
+                crawler.phase + idx as f32 * 0.71,
             );
         } else {
             draw_chamber_node(
@@ -507,6 +508,7 @@ fn inner_membrane_color(r: f32, g: f32, b: f32) -> Color {
 }
 
 /// Draw the quantized genome directly: silhouette, nested membranes, partitions and sensors.
+#[allow(clippy::too_many_arguments)]
 fn draw_morph_segment(
     center: Vec2,
     length: f32,
@@ -515,10 +517,13 @@ fn draw_morph_segment(
     gene: &noema_core::morph::SegmentGene,
     stroke: Color,
     inner: Color,
+    phase: f32,
 ) {
     let axis = Vec2::from_angle(angle);
     let normal = Vec2::new(-axis.y, axis.x);
-    let point = |x: f32, y: f32| center + axis * (x * length * 0.5) + normal * (y * width * 0.5);
+    let breath = 1.0 + (0.025 + f32::from(gene.membrane.min(3)) * 0.018) * phase.sin();
+    let point =
+        |x: f32, y: f32| center + axis * (x * length * 0.5) + normal * (y * width * 0.5 * breath);
     let outline: &[(f32, f32)] = match gene.outer {
         0 => &[(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)],
         1 => &[(-1., 0.), (0., -1.), (1., 0.), (0., 1.)],
@@ -584,7 +589,19 @@ fn draw_morph_segment(
                     center,
                     a,
                     b,
-                    Color::new(stroke.r, stroke.g, stroke.b, gene.alpha() * 0.18),
+                    Color::new(stroke.r, stroke.g, stroke.b, gene.alpha() * 0.34),
+                );
+                let shimmer = 0.08 + 0.12 * (phase + i as f32 * 0.7).cos().max(0.0);
+                draw_triangle(
+                    center + normal * (width * 0.07),
+                    center.lerp(a, 0.77),
+                    center.lerp(b, 0.77),
+                    Color::new(
+                        stroke.r * 0.65 + inner.r * 0.35,
+                        stroke.g * 0.65 + inner.g * 0.35,
+                        stroke.b * 0.65 + inner.b * 0.35,
+                        shimmer,
+                    ),
                 );
             }
             draw_line(
@@ -593,7 +610,11 @@ fn draw_morph_segment(
                 b.x,
                 b.y,
                 if layer == 0 { 1.6 } else { 0.8 },
-                if layer == 0 { stroke } else { inner },
+                if layer == 0 {
+                    stroke
+                } else {
+                    Color::new(inner.r, inner.g, inner.b, 0.36)
+                },
             );
         }
     }

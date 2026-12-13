@@ -22,7 +22,7 @@ impl Propulsion {
         for segment in &genome.morph.segments {
             let surface = segment.width_px() * segment.length_px();
             area += surface;
-            load += surface * (0.25 + 0.75 * f32::from(segment.density) / 255.0);
+            load += surface * (0.25 + 0.75 * f32::from(segment.density.min(3)) / 3.0);
             flexibility += surface * f32::from(segment.flex) / 255.0;
         }
         let normalizer = area.max(1.0);
@@ -171,7 +171,7 @@ mod tests {
         }
         let light = Propulsion::from_genome(&g);
         for gene in &mut g.morph.segments {
-            gene.density = 255;
+            gene.density = 3;
         }
         for gene in &mut g.morph.appendages {
             gene.kind = 1;

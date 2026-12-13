@@ -112,6 +112,7 @@ async fn main() {
         Habitat::default()
     };
     let mut habitat_time = 0.0_f32;
+    let mut pelagic_view = false;
     let mut demo_frame: u32 = 0;
     let mut demo_elapsed: f32 = 0.0;
 
@@ -612,6 +613,18 @@ async fn main() {
                 }
                 web.cycle_preset_article(&mut lexicon);
             }
+            if is_key_pressed(KeyCode::F10) {
+                pelagic_view = !pelagic_view;
+                for c in &mut crawlers {
+                    c.release_all_tethers(&mut web);
+                }
+                toast_message = if pelagic_view {
+                    "Pelagic view: F10 returns to the knowledge habitat".into()
+                } else {
+                    "Knowledge habitat restored".into()
+                };
+                toast_timer = 4.0;
+            }
             if is_key_pressed(KeyCode::F9) {
                 if let Some(page) = trail.entries().get(trail_cursor).cloned() {
                     trail_cursor = (trail_cursor + 1) % trail.entries().len();
@@ -682,7 +695,7 @@ async fn main() {
 
         if is_mouse_button_pressed(MouseButton::Left)
             && modal == ModalInput::None
-            && (settings.minimal_hud || mouse_screen.y > 106.0 * settings.ui_scale)
+            && (settings.minimal_hud || pelagic_view || mouse_screen.y > 106.0 * settings.ui_scale)
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             let clicked_crawler = crawlers
@@ -702,7 +715,7 @@ async fn main() {
                     crawlers[focal_idx].hex_seed()
                 );
                 toast_timer = 2.5;
-            } else if !web.check_hyperlink_click(mouse_world, ctrl_held) {
+            } else if pelagic_view || !web.check_hyperlink_click(mouse_world, ctrl_held) {
                 crawlers[focal_idx].target_pos = mouse_world;
             }
         }
@@ -733,6 +746,7 @@ async fn main() {
                 cam_target,
                 camera_half_w,
                 Vec2::new(drift.x, drift.y),
+                !pelagic_view,
             );
         }
         interact_with_peers(&mut crawlers, &audio, cam_target, camera_half_w);
@@ -761,7 +775,9 @@ async fn main() {
         set_camera(&camera);
 
         draw_current(habitat, habitat_time);
-        web.draw(&lexicon, crawlers[focal_idx].primary_rgb());
+        if !pelagic_view {
+            web.draw(&lexicon, crawlers[focal_idx].primary_rgb());
+        }
 
         for (i, crawler) in crawlers.iter().enumerate() {
             draw_crawler(
@@ -788,7 +804,7 @@ async fn main() {
         let (pr, pg, pb) = focal.primary_rgb();
         let (ar, ag, ab) = focal.accent_rgb();
 
-        if !settings.minimal_hud {
+        if !settings.minimal_hud && !pelagic_view {
             // Prominent bottom-left Hex Genetic Seed Badge
             let badge_x = 20.0;
             let badge_y = sh - 66.0;
@@ -866,7 +882,7 @@ async fn main() {
             for (row, text) in [
                 "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [B] Favorite | [F5] Save DNA",
                 "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line offspring",
-                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail",
+                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail | [F10] Pelagic",
             ].iter().enumerate() {
                 draw_text(text, 16.0, 42.0 + row as f32 * 18.0, 14.0, Color::new(0.76, 0.81, 0.95, 0.94));
             }
@@ -980,6 +996,7 @@ async fn main() {
                     demo_frame = 3;
                     get_screen_data().export_png(&format!("{out_dir}/anima-gallery.png"));
                     show_gallery = false;
+                    pelagic_view = true;
                     let extra_seeds = [0x9A3F_22B1_774C_10E9_u64, 0x3D18_C409_E5A2_6F11_u64];
                     for (idx, seed) in extra_seeds.into_iter().enumerate() {
                         if crawlers.len() < 4 {

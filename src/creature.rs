@@ -203,6 +203,7 @@ impl Crawler {
         camera_center: MqVec2,
         camera_half_width: f32,
         ambient_flow: MqVec2,
+        knowledge_interaction: bool,
     ) {
         let dt_c = dt.min(0.033);
         let now_unix = unix_timestamp_now();
@@ -237,7 +238,7 @@ impl Crawler {
         if self.wander_timer <= 0.0 || h_pos.distance(self.target_pos) < 58.0 {
             let mut rng = ::rand::thread_rng();
             self.wander_timer = rng.gen_range(4.2..10.5);
-            if !web.words.is_empty() && rng.gen_bool(0.65) {
+            if knowledge_interaction && !web.words.is_empty() && rng.gen_bool(0.65) {
                 let sample = &web.words[rng.gen_range(0..web.words.len())];
                 self.target_pos = MqVec2::new(sample.home_pos.x, sample.home_pos.y)
                     + MqVec2::new(rng.gen_range(-90.0..90.0), rng.gen_range(-70.0..70.0));
@@ -292,63 +293,66 @@ impl Crawler {
             }
         }
 
-        // Shadow carve under body nodes
-        for node in &self.rig.nodes {
-            let n_pos = to_mq(node.pos);
-            let shadow_rad = (node.width * 2.2).max(58.0);
-            for w in &mut web.words {
-                if w.state == WordState::InPage {
-                    let d = w.pos.distance(n_pos);
-                    if d < shadow_rad {
-                        let carve = (1.0 - d / shadow_rad).powf(1.2);
-                        if carve > w.shadow_carve {
-                            w.shadow_carve = carve;
+        if knowledge_interaction {
+            // Shadow carve under body nodes
+            for node in &self.rig.nodes {
+                let n_pos = to_mq(node.pos);
+                let shadow_rad = (node.width * 2.2).max(58.0);
+                for w in &mut web.words {
+                    if w.state == WordState::InPage {
+                        let d = w.pos.distance(n_pos);
+                        if d < shadow_rad {
+                            let carve = (1.0 - d / shadow_rad).powf(1.2);
+                            if carve > w.shadow_carve {
+                                w.shadow_carve = carve;
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Update limb tethers
-        let mut rng = ::rand::thread_rng();
-        for l_idx in 0..self.rig.limbs.len() {
-            let Some(wid) = self.rig.limbs[l_idx].tethered_word_id else {
-                continue;
-            };
-            self.rig.limbs[l_idx].tether_timer += dt_c;
-            let foot = to_mq(self.rig.limbs[l_idx].foot_pos);
-            let node_ang = self.rig.nodes[self.rig.limbs[l_idx].node_idx].angle;
-            let fwd = MqVec2::new(node_ang.cos(), node_ang.sin());
-            let right = MqVec2::new(-fwd.y, fwd.x);
-            let side = self.rig.limbs[l_idx].side;
+            // Update limb tethers
+            let mut rng = ::rand::thread_rng();
+            for l_idx in 0..self.rig.limbs.len() {
+                let Some(wid) = self.rig.limbs[l_idx].tethered_word_id else {
+                    continue;
+                };
+                self.rig.limbs[l_idx].tether_timer += dt_c;
+                let foot = to_mq(self.rig.limbs[l_idx].foot_pos);
+                let node_ang = self.rig.nodes[self.rig.limbs[l_idx].node_idx].angle;
+                let fwd = MqVec2::new(node_ang.cos(), node_ang.sin());
+                let right = MqVec2::new(-fwd.y, fwd.x);
+                let side = self.rig.limbs[l_idx].side;
 
-            if wid < web.words.len() {
-                let target_hold = foot + right * (side * 22.0);
-                web.words[wid].pos = web.words[wid].pos.lerp(target_hold, (dt_c * 9.0).min(1.0));
-                web.words[wid].angle = (self.phase * 1.5 + l_idx as f32).sin() * 0.36;
+                if wid < web.words.len() {
+                    let target_hold = foot + right * (side * 22.0);
+                    web.words[wid].pos =
+                        web.words[wid].pos.lerp(target_hold, (dt_c * 9.0).min(1.0));
+                    web.words[wid].angle = (self.phase * 1.5 + l_idx as f32).sin() * 0.36;
 
-                if self.rig.limbs[l_idx].tether_timer > 1.7 {
-                    let fling_dir = right * side + fwd * rng.gen_range(-0.6_f32..0.6_f32);
-                    web.words[wid].vel =
-                        fling_dir.normalize_or_zero() * rng.gen_range(65.0_f32..140.0_f32);
-                    web.words[wid].ang_vel = rng.gen_range(-2.2_f32..2.2_f32);
-                    web.words[wid].state = WordState::Plucked {
-                        timer: 0.0,
-                        max_life: rng.gen_range(5.5_f32..8.5_f32),
-                        filled_highlight: rng.gen_bool(0.28),
-                    };
-                    let absorbed = web.words[wid].clean_word.clone();
-                    lexicon.absorb_plucked_word(&mut rng, &absorbed);
-                    self.profile.record_word(&absorbed, now_unix);
+                    if self.rig.limbs[l_idx].tether_timer > 1.7 {
+                        let fling_dir = right * side + fwd * rng.gen_range(-0.6_f32..0.6_f32);
+                        web.words[wid].vel =
+                            fling_dir.normalize_or_zero() * rng.gen_range(65.0_f32..140.0_f32);
+                        web.words[wid].ang_vel = rng.gen_range(-2.2_f32..2.2_f32);
+                        web.words[wid].state = WordState::Plucked {
+                            timer: 0.0,
+                            max_life: rng.gen_range(5.5_f32..8.5_f32),
+                            filled_highlight: rng.gen_bool(0.28),
+                        };
+                        let absorbed = web.words[wid].clean_word.clone();
+                        lexicon.absorb_plucked_word(&mut rng, &absorbed);
+                        self.profile.record_word(&absorbed, now_unix);
+                        self.rig.limbs[l_idx].tethered_word_id = None;
+                    }
+                } else {
                     self.rig.limbs[l_idx].tethered_word_id = None;
                 }
-            } else {
-                self.rig.limbs[l_idx].tethered_word_id = None;
             }
-        }
 
-        // Execute modular composable capabilities
-        self.update_capabilities(dt_c, pan_head, web, lexicon, audio, now_unix);
+            // Execute modular composable capabilities
+            self.update_capabilities(dt_c, pan_head, web, lexicon, audio, now_unix);
+        }
 
         // Tactile pointer brushing
         let mouse_speed = mouse_vel.length();

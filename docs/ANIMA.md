@@ -51,3 +51,9 @@ Run `cargo run --locked --release -p noema-core --example measure_rig`. This exe
 | 128 | 98.227 | 102.166 | 76275.95312 |
 
 128-rig p95 varied widely (102.185–170.893 ms baseline; 105.850–153.280 ms branch). No speedup claim. No physical Legion or RTX result. Add production-scene timing and allocation measurements before an optimization claim.
+
+## Observation workstream · Pelagic Glass
+
+F10 enters a camera-ready animal view with the knowledge panel and interaction scans suspended, while tactile response, currents and sound remain. F10 again restores the same knowledge habitat. Inherited membrane codes now drive surface breathing; layered fill and moving color bands make anatomy easier to distinguish from its wireframe. The density code's actual 0–3 range is used in the inertia calculation, so valid inherited differences affect movement as intended.
+
+The first Linux runner built and launched the extracted package under Xvfb software OpenGL; all four captured panels and the isolated DNA export were present. An independent download passed both the GitHub outer archive digest and packaged checksum, and the 1480×940 emergence frame was inspected. The first Windows job compiled and tested but its runtime lacked `WGL_ARB_pixel_format`; use pinned, digest-verified per-app Mesa 25.2.7 for CI only, not in the distributed archive. The first Chromium fixture failed because a source-less image had no usable geometry; the corrected fixture passed locally in Chrome for Testing 159.0.8154.59 with no external requests from the fixture. Recheck both gates on the new commit.

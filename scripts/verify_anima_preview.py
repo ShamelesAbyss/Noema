@@ -34,7 +34,15 @@ else:
 capture = review / "capture"
 cmd = [str(app), "--capture-demo", str(capture)]
 env = dict(os.environ)
-if not win:
+if win:
+    driver = Path(env["NOEMA_CI_OPENGL"])
+    for name in ("opengl32.dll", "libgallium_wgl.dll", "libglapi.dll"):
+        if name == "libglapi.dll" and not (driver / name).is_file():
+            continue
+        shutil.copyfile(driver / name, staged / name)
+    env["GALLIUM_DRIVER"] = "llvmpipe"
+    print("ANIMA_TEST_OPENGL=pin-verified Mesa llvmpipe, smoke-test directory only")
+else:
     cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *cmd]
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
 subprocess.run(cmd, check=True, timeout=75, env=env)
