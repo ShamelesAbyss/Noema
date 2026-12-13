@@ -53,10 +53,11 @@ else:
     cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *cmd]
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
 subprocess.run(cmd, check=True, timeout=75, env=env)
-for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage"):
+for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
 isolated = capture / "isolated-noema-data"
+assert not (isolated / "wikipedia-trail.json").exists(), "synthetic capture was persisted"
 exports = list((isolated / "exports").glob("*.noema.json"))
 assert len(exports) == 1
 assert json.loads(exports[0].read_bytes())["genome"]["generation"] == 1

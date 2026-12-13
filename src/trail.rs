@@ -24,6 +24,20 @@ pub struct Trail {
     entries: Vec<Discovery>,
 }
 
+/// Evidence types stay distinct even when both connect the same two discoveries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionKind {
+    SourceLink,
+    Journey,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Connection {
+    pub from: usize,
+    pub to: usize,
+    pub kind: ConnectionKind,
+}
+
 impl Default for Trail {
     fn default() -> Self {
         Self {
@@ -37,6 +51,75 @@ impl Default for Trail {
 impl Trail {
     pub fn entries(&self) -> &[Discovery] {
         &self.entries
+    }
+
+    pub fn connections(&self) -> Vec<Connection> {
+        let key = |title: &str| title.replace('_', " ");
+        let titles: Vec<_> = self.entries.iter().map(|page| key(&page.title)).collect();
+        let find = |title: &str| {
+            // Legacy caches clipped at this boundary. Do not assert identity when
+            // either title might be only a prefix of the source article title.
+            if title.chars().count() >= MAX_TITLE_CHARS {
+                return None;
+            }
+            let lookup = key(title);
+            titles.iter().position(|title| *title == lookup)
+        };
+        let mut result = Vec::new();
+        for (id, page) in self.entries.iter().enumerate() {
+            if page.title.chars().count() >= MAX_TITLE_CHARS {
+                continue;
+            }
+            if let Some(from) = page
+                .arrived_from
+                .as_deref()
+                .and_then(find)
+                .filter(|&i| i != id)
+            {
+                result.push(Connection {
+                    from,
+                    to: id,
+                    kind: ConnectionKind::Journey,
+                });
+            }
+            let mut linked = [false; MAX_DISCOVERIES];
+            for to in page.linked_titles.iter().filter_map(|title| find(title)) {
+                if to != id && !linked[to] {
+                    linked[to] = true;
+                    result.push(Connection {
+                        from: id,
+                        to,
+                        kind: ConnectionKind::SourceLink,
+                    });
+                }
+            }
+        }
+        result
+    }
+
+    /// In-memory capture fixture, never saved or registered as a retrieved article.
+    pub fn demo() -> Self {
+        let mut trail = Self::default();
+        for (title, parent, links) in [
+            ("Vesper Gyre", None, vec!["Glass Coves", "Tidal Garden"]),
+            ("Glass Coves", Some("Vesper Gyre"), vec!["Luminous Drift"]),
+            ("Luminous Drift", Some("Glass Coves"), vec!["Quiet Orbit"]),
+            (
+                "Quiet Orbit",
+                Some("Luminous Drift"),
+                vec!["Vesper Gyre", "Tidal Garden"],
+            ),
+            ("Tidal Garden", Some("Quiet Orbit"), vec!["Vesper Gyre"]),
+        ] {
+            trail.record(Discovery {
+                title: title.into(),
+                extract: "Synthetic capture fixture. No article was retrieved.".into(),
+                linked_titles: links.into_iter().map(str::to_owned).collect(),
+                retrieved_unix: 0,
+                arrived_from: parent.map(str::to_owned),
+            });
+        }
+        trail
     }
 
     pub fn record(&mut self, mut page: Discovery) {
@@ -129,6 +212,40 @@ mod tests {
             reopen.entries()[0].extract.chars().count(),
             MAX_EXTRACT_CHARS
         );
+    }
+
+    #[test]
+    fn a_source_link_and_visit_are_distinct_and_unfetched_nodes_are_omitted() {
+        let mut trail = Trail::default();
+        let mut first = page(1);
+        first.linked_titles = vec![
+            "Article_2".into(),
+            "Article 2".into(),
+            "Unfetched".into(),
+            "Article 1".into(),
+        ];
+        let mut second = page(2);
+        second.arrived_from = Some(first.title.clone());
+        trail.record(first);
+        trail.record(second);
+        let edges = trail.connections();
+        assert_eq!(
+            edges,
+            [
+                Connection {
+                    from: 1,
+                    to: 0,
+                    kind: ConnectionKind::Journey
+                },
+                Connection {
+                    from: 1,
+                    to: 0,
+                    kind: ConnectionKind::SourceLink
+                },
+            ]
+        );
+        let reopened = Trail::decode(&serde_json::to_vec(&trail).unwrap()).unwrap();
+        assert_eq!(reopened.connections(), edges);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 mod audio;
+mod chart;
 mod creature;
 mod lexicon;
 mod persistence;
@@ -73,6 +74,10 @@ async fn main() {
         }
     };
     let mut trail_cursor = 0;
+    let mut chart_focus = 0;
+    let mut show_chart = false;
+    let demo_chart = capture_demo_dir.as_ref().map(|_| trail::Trail::demo());
+    let mut chart_edges = demo_chart.as_ref().unwrap_or(&trail).connections();
     let mut lexicon = LexiconEngine::new();
     let mut web = KnowledgeWeb::new(&mut lexicon);
     let mut audio = SoundEngine::new(settings.master_volume, settings.muted);
@@ -141,6 +146,8 @@ async fn main() {
 
         if web.poll_bridge(&mut lexicon, &mut trail) {
             trail_cursor = 0;
+            chart_focus = 0;
+            chart_edges = trail.connections();
             trail_warning = store.save_trail(&trail).err();
             let now = unix_timestamp_now();
             for c in &mut crawlers {
@@ -238,6 +245,40 @@ async fn main() {
             if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Tab) {
                 modal_buffer.clear();
                 modal = ModalInput::None;
+            }
+        } else if show_chart {
+            if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::F12) {
+                show_chart = false;
+            } else if !trail.entries().is_empty() {
+                let count = trail.entries().len();
+                if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::Up) {
+                    chart_focus = (chart_focus + count - 1) % count;
+                }
+                if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::Down) {
+                    chart_focus = (chart_focus + 1) % count;
+                }
+                if is_mouse_button_pressed(MouseButton::Left) {
+                    let scale = settings.ui_scale;
+                    if let Some(index) = chart::hit(
+                        &trail,
+                        Vec2::from(mouse_position()) / scale,
+                        sw / scale,
+                        sh / scale,
+                    ) {
+                        chart_focus = index;
+                    }
+                }
+                if is_key_pressed(KeyCode::Enter) {
+                    for crawler in &mut crawlers {
+                        crawler.release_all_tethers(&mut web);
+                    }
+                    if let Some(page) = trail.entries().get(chart_focus).cloned() {
+                        web.open_cached(page, &mut lexicon);
+                        cam_target = Vec2::new(0.0, -100.0);
+                        pelagic_view = false;
+                        show_chart = false;
+                    }
+                }
             }
         } else {
             // Normal interactive shortcuts
@@ -626,6 +667,14 @@ async fn main() {
                 }
                 web.cycle_preset_article(&mut lexicon);
             }
+            if is_key_pressed(KeyCode::F12) {
+                chart_focus = trail
+                    .entries()
+                    .iter()
+                    .position(|page| page.title == web.current_title)
+                    .unwrap_or(0);
+                show_chart = true;
+            }
             if is_key_pressed(KeyCode::F11) {
                 show_lineage = !show_lineage;
             }
@@ -681,13 +730,16 @@ async fn main() {
         }
 
         let (_, wheel_y) = mouse_wheel();
-        if wheel_y != 0.0 {
+        if wheel_y != 0.0 && !show_chart {
             cam_target.y -= wheel_y * 70.0;
         }
         cam_target.y = cam_target.y.clamp(-600.0, web.scroll_limit_y);
 
         let mouse_screen = Vec2::from(mouse_position());
-        if is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle) {
+        if !show_chart
+            && (is_mouse_button_down(MouseButton::Right)
+                || is_mouse_button_down(MouseButton::Middle))
+        {
             let delta = mouse_screen - last_mouse_screen;
             cam_target.x -= delta.x / (cam_zoom * sw * 0.5);
             cam_target.y -= delta.y / (cam_zoom * sw * 0.5);
@@ -711,6 +763,7 @@ async fn main() {
 
         if is_mouse_button_pressed(MouseButton::Left)
             && modal == ModalInput::None
+            && !show_chart
             && (settings.minimal_hud || pelagic_view || mouse_screen.y > 106.0 * settings.ui_scale)
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
@@ -914,7 +967,7 @@ async fn main() {
             for (row, text) in [
                 "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [B] Favorite | [F5] Save DNA",
                 "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line offspring",
-                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail | [F10] Pelagic",
+                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail | [F10] Pelagic | [F12] Chart",
             ].iter().enumerate() {
                 draw_text(text, 16.0, 42.0 + row as f32 * 18.0, 14.0, Color::new(0.76, 0.81, 0.95, 0.94));
             }
@@ -964,6 +1017,17 @@ async fn main() {
         }
         if show_settings {
             draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
+        }
+
+        if show_chart {
+            chart::draw(
+                demo_chart.as_ref().unwrap_or(&trail),
+                &chart_edges,
+                chart_focus,
+                sw,
+                sh,
+                demo_chart.is_some(),
+            );
         }
 
         if modal != ModalInput::None {
@@ -1054,6 +1118,12 @@ async fn main() {
                 }
                 4 if demo_elapsed >= 12.5 => {
                     get_screen_data().export_png(&format!("{out_dir}/anima-lineage.png"));
+                    demo_frame = 5;
+                    show_lineage = false;
+                    show_chart = true;
+                }
+                5 if demo_elapsed >= 14.0 => {
+                    get_screen_data().export_png(&format!("{out_dir}/anima-constellation.png"));
                     let bundle = crawlers[focal_idx].to_bundle();
                     if let Err(error) = store.export_bundle(&bundle) {
                         panic!("Capture DNA export failed: {error}");
