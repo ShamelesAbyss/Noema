@@ -1,16 +1,20 @@
 """CI-only package verification; NOEMA has no Python runtime dependency."""
 
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import time
 import struct
+import tarfile
+import time
+import tomllib
 import wave
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 platform = sys.argv[1]
 assert platform in {"windows-x64", "linux-x64"}
@@ -18,29 +22,88 @@ win = platform == "windows-x64"
 executable = "noema.exe" if win else "noema"
 review = Path("review").resolve()
 review.mkdir()
-archive = review / f"NOEMA-Anima-{platform}.zip"
+version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8-sig"))["package"]["version"]
+extension_version = json.loads(Path("extension/manifest.json").read_bytes())["version"]
+assert extension_version == version
+stem = f"NOEMA-Anima-{version}-{platform}"
+archive = review / (stem + (".zip" if win else ".tar.gz"))
 readme = subprocess.check_output(["git", "show", "HEAD:README.md"])
 marker = b"## In Loving Memory of Ashlan Haley Rapponotti"
 assert readme.count(marker) == 1
-assert hashlib.sha256(readme[readme.index(marker):]).hexdigest() == "8b08fab48d624cf645e50f0b0608131b971b5297913e2a86d2bc3fb3aaf83869"
-with ZipFile(archive, "w") as package:
-    for path in [Path("target/release") / executable, Path("LICENSE"), Path("docs/ANIMA.md")]:
-        package.write(path, path.name)
-    package.writestr("README.md", readme)
+dedication = hashlib.sha256(readme[readme.index(marker):]).hexdigest()
+assert dedication == "8b08fab48d624cf645e50f0b0608131b971b5297913e2a86d2bc3fb3aaf83869"
+payload = {
+    "README.md": readme,
+    executable: (Path("target/release") / executable).read_bytes(),
+    "LICENSE": Path("LICENSE").read_bytes(),
+    "docs/ANIMA.md": Path("docs/ANIMA.md").read_bytes(),
+    "CHANGELOG.md": Path("CHANGELOG.md").read_bytes(),
+    "RELEASE-NOTES.md": (Path(".github/releases") / f"v{version}.md").read_bytes(),
+}
+for path in [
+    "ROADMAP.md", "CONTRIBUTING.md", "docs/ARCHITECTURE.md", "extension/README.md",
+    "assets/noema-metamorphosis.svg", "assets/screenshots/v0.5.0-emergence.png",
+    "assets/screenshots/v0.5.0-inspector.png", "assets/screenshots/v0.5.0-gallery.png",
+    "assets/screenshots/v0.4.0-web-habitat.png",
+]:
+    payload[path] = Path(path).read_bytes()
 staged = review / "extracted"
-with ZipFile(archive) as package:
-    assert package.testzip() is None
-    assert package.read("README.md") == readme
-    package.extractall(staged)
+if win:
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as package:
+        for name, data in sorted(payload.items()):
+            package.writestr(name, data)
+    with ZipFile(archive) as package:
+        assert package.testzip() is None
+        assert all(package.read(name) == data for name, data in payload.items())
+        package.extractall(staged)
+else:
+    with archive.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w") as package:
+            for name, data in sorted(payload.items()):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                info.mode = 0o755 if name == executable else 0o644
+                package.addfile(info, io.BytesIO(data))
+    with tarfile.open(archive) as package:
+        assert package.getmember(executable).mode == 0o755
+        assert all(package.extractfile(name).read() == data for name, data in payload.items())
+        package.extractall(staged, filter="data")
+    browser = review / f"NOEMA-Anima-{version}-chromium-extension.zip"
+    with ZipFile(browser, "w", compression=ZIP_DEFLATED) as package:
+        for path in sorted(Path("extension").rglob("*")):
+            if path.is_file():
+                package.write(path, path.relative_to("extension").as_posix())
+        package.writestr("LICENSE", payload["LICENSE"])
+        package.writestr("RELEASE-NOTES.md", payload["RELEASE-NOTES.md"])
+    with ZipFile(browser) as package:
+        assert package.testzip() is None
+        manifest = json.loads(package.read("manifest.json"))
+        assert manifest["manifest_version"] == 3 and manifest["version"] == version
+        assert set(manifest["permissions"]) == {"activeTab", "scripting", "storage"}
+        assert not manifest.get("host_permissions")
+        assert all(not name.startswith("/") and ".." not in name.split("/") for name in package.namelist())
+        browser_root = review / "browser-check"
+        package.extractall(browser_root / "extension")
+    fixture_dir = browser_root / "scripts"
+    fixture_dir.mkdir(parents=True)
+    fixture = fixture_dir / "test_habitat_visibility.html"
+    shutil.copyfile(Path("scripts") / fixture.name, fixture)
+    result = subprocess.run(
+        ["google-chrome", "--headless", "--no-sandbox", "--disable-gpu", "--allow-file-access-from-files",
+         "--window-size=1440,1000", "--dump-dom", fixture.as_uri()],
+        timeout=35, check=True, capture_output=True, text=True,
+    )
+    assert '<output id="result">NOEMA_VISIBILITY_OK</output>' in result.stdout
+
 app = staged / executable
 b = app.read_bytes()
 if win:
     offset = int.from_bytes(b[60:64], "little")
     assert b[:2] == b"MZ" and b[offset:offset + 6] == b"PE\0\0\x64\x86"
-    shutil.copyfile(app, review / "NOEMA-Anima-windows-x64.exe")
+    shutil.copyfile(app, review / (stem + ".exe"))
 else:
     assert b[:5] == b"\x7fELF\x02" and b[18:20] == b"\x3e\0"
-    app.chmod(0o755)
+    assert app.stat().st_mode & 0o111
 capture = review / "capture"
 cmd = [str(app), "--capture-demo", str(capture)]
 env = dict(os.environ)
@@ -99,6 +162,7 @@ if win:
     print("ANIMA_NATIVE_WIN32_WHEEL_OK", move)
 else:
     subprocess.run(cmd, check=True, timeout=75, env=env)
+assert (capture / "build-version.txt").read_text(encoding="utf-8") == version
 for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation", "anatomy", "microfauna"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
@@ -119,9 +183,24 @@ assert json.loads(exports[0].read_bytes())["genome"]["generation"] == 1
 archives = list((isolated / "sanctuary-archives").glob("sanctuary-*/START-HERE.txt"))
 assert len(archives) == 1
 assert (archives[0].parent / "collection.json").read_bytes() == (isolated / "collection.json").read_bytes()
-checksums = "".join(
-    f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(review).as_posix()}\n"
-    for f in sorted([*review.glob("NOEMA-Anima-*"), capture / "anima-encounter-duets.wav"])
-)
+files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"), capture / "anima-encounter-duets.wav"])
+asset_rows = [
+    {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
+     "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    for path in files
+]
+checksums = "".join(f"{row['sha256']}  {row['path']}\n" for row in asset_rows)
 (review / "preview-sha256.txt").write_text(checksums, encoding="ascii")
-print(f"ANIMA_PACKAGE_NATIVE_CAPTURE_OK={platform}")
+(rev_manifest := review / f"review-manifest-{platform}.json").write_text(
+    json.dumps({
+        "version": version,
+        "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "platform": platform,
+        "channel": "review (not published)",
+        "native_executable_smoke": "software OpenGL, no audio-device or physical-device validation",
+        "dedication_sha256": dedication,
+        "assets": asset_rows,
+    }, indent=2) + "\n", encoding="utf-8"
+)
+assert json.loads(rev_manifest.read_text(encoding="utf-8"))["assets"] == asset_rows
+print(f"ANIMA_PACKAGE_NATIVE_CAPTURE_OK={platform}, version={version}")

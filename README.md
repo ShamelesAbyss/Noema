@@ -6,7 +6,7 @@
 
 Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanctuary with a Chromium browser habitat: geometric companions explore words, respond to touch, and turn movement into generative FM sound.
 
-**Anima development branch.** Creatures swim, glide, step, and reach differently. Their inherited proportions shape movement, their limbs sound individual motifs, and Sanctuary currents move both the organisms and the visible flow tracers. [Development ledger](docs/ANIMA.md) · [Earlier builds](https://github.com/ShamelesAbyss/Noema/releases)
+**Anima 0.6.0 review branch.** Creatures swim, glide, step, and reach differently. Their inherited proportions shape movement, their limbs sound individual motifs, and Sanctuary currents move both the organisms and the visible flow tracers. [Development ledger](docs/ANIMA.md) · [Earlier builds](https://github.com/ShamelesAbyss/Noema/releases)
 
 ## A living genome
 
@@ -22,7 +22,7 @@ Morphology is bounded to 18 segments, 16 appendage genes, and 22 expanded physic
 
 ## Desktop: enter the Sanctuary
 
-Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Each archive has a SHA-256 sidecar. Branch review builds are available separately through GitHub Actions once their checks finish. They are not official releases.
+Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Each archive has a SHA-256 sidecar. Branch review builds are available separately on the [Anima workflow](https://github.com/ShamelesAbyss/Noema/actions/workflows/anima-preview.yml) once their checks finish. They are not official releases.
 
 Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA runtime support (`libasound2`, or the distribution's replacement package), a graphical session, and working OpenGL drivers. Source builds also need the development packages listed below.
 
@@ -86,7 +86,7 @@ The popup provides seed tools, mutation, crossbreeding, naming, a local collecti
 | --- | --- |
 | ![v0.5.0 anatomy inspector](assets/screenshots/v0.5.0-inspector.png) | ![v0.5.0 companion gallery](assets/screenshots/v0.5.0-gallery.png) |
 
-These are captures from the compiled Windows v0.5.0 app. The [browser habitat preview from v0.4.0](assets/screenshots/v0.4.0-web-habitat.png) and [earlier audio demonstration](assets/demo.mp4) remain available as historical references.
+These are captures from the compiled Windows v0.5.0 app. The [browser habitat preview from v0.4.0](assets/screenshots/v0.4.0-web-habitat.png) and [earlier audio demonstration](https://github.com/ShamelesAbyss/Noema/blob/main/assets/demo.mp4) remain available as historical references.
 
 ## Build and validate
 

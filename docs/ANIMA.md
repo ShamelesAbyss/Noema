@@ -113,3 +113,7 @@ The regression suite samples 1,000 creatures, verifies the physical leg counts, 
 ## Anatomy workstream · Chitin Prism
 
 Grounded silhouettes now use cut shell faces, tapered joint plates, diamond eyes and folded wings. Individual chamber markers and hinge highlights still sit on the same interactive nodes, and no tactile audio code was replaced. Facets are drawn by the actual native renderer. Native mutation and same-family breeding preserve the recognizable body plan while recombining length, width, curl, flex, joint reach, wing shape and other compatible traits. Breeding across families still uses NOEMA's existing unconstrained hybrid rules. The original browser generator stays intact; full child DNA remains portable.
+
+## Anima 0.6.0 · Review package gate
+
+The workspace, browser manifest and native binary identify the same version. The review workflow builds Windows x64 standalone and portable forms, a Linux x64 executable TAR.GZ with executable mode intact, and a Manifest V3 Chromium package. The packaged browser source is rechecked in Chromium. Each platform's manifest pins the commit, packaged assets, PNG and WAV evidence, SHA-256 values and the dedication digest. Windows runtime verification uses a known software OpenGL driver confined to the runner's extracted staging directory. No tag, merge or GitHub release is part of this gate.

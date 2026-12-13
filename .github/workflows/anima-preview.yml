@@ -72,6 +72,7 @@ jobs:
           path: |
             review/NOEMA-Anima-*
             review/preview-sha256.txt
+            review/review-manifest-*.json
             review/capture/*.png
             review/capture/*.wav
           if-no-files-found: error

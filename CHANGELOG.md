@@ -2,6 +2,16 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.6.0] — Anima (review candidate)
+
+- Five opt-in faceted arthropod families: ant, beetle, centipede, spider and gnat. In-family genetic variation and desktop inheritance keep the body plan recognizable. Existing companions are not converted.
+- More expressive body sections, moving membranes, inherited socket placement, terminal branches, flexible antennae, wings and fins. Actual rig positions drive tactile chimes and habitat interaction.
+- Fixed Windows wheel scaling and added eased navigation, cursor-centered zoom, camera follow and Home reset.
+- Added offline cached discoveries and a provenance-labelled constellation, non-destructive Sanctuary snapshots, and ancestry inspection.
+- Restored legacy browser DNA with tests from a published exporter. Reject unknown future generators without silently overwriting the saved specimen.
+- Expanded inherited FM gait, spatial call-and-answer, and packaged software audio evidence while retaining the original playable body parts.
+- Added standalone Windows, portable Windows and Linux distribution previews and a checked Chromium extension archive. Review resources are not an official release.
+
 ## [0.5.0] — Metamorphosis — 2026-12-08
 
 ### Added

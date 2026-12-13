@@ -43,7 +43,7 @@ enum ModalInput {
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: "NOEMA // Anima".to_owned(),
+        window_title: format!("NOEMA // Anima {}", env!("CARGO_PKG_VERSION")),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,
@@ -64,6 +64,14 @@ async fn main() {
         return;
     }
     let capture_demo_dir = parse_capture_demo_arg();
+    if let Some(dir) = &capture_demo_dir {
+        std::fs::create_dir_all(dir).expect("Set up native capture");
+        std::fs::write(
+            std::path::Path::new(dir).join("build-version.txt"),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .expect("Record packaged executable version");
+    }
     let store = capture_demo_dir
         .as_ref()
         .map_or_else(PersistenceStore::new, |dir| {
