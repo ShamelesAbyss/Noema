@@ -193,7 +193,7 @@ async fn main() {
                 scope = None;
                 last_mouse_screen = Vec2::from(mouse_position());
             } else {
-                view.input(&crawlers[focal_idx], viewport, dt);
+                view.input(&crawlers[focal_idx], viewport, dt, &audio, &store);
                 view.draw(&crawlers[focal_idx], &web, &settings, viewport);
             }
             next_frame().await;

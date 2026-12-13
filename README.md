@@ -6,9 +6,15 @@
 
 Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanctuary with a Chromium browser habitat: geometric companions explore words, respond to touch, and turn movement into generative FM sound.
 
-**Anima 0.6.0 review branch.** Creatures swim, glide, step, and reach differently. Their inherited proportions shape movement, their limbs sound individual motifs, and Sanctuary currents move both the organisms and the visible flow tracers. [Development ledger](docs/ANIMA.md) · [Earlier builds](https://github.com/ShamelesAbyss/Noema/releases)
+**Luminous Atlas 0.7.0.** Creatures swim, glide, step, and reach differently. Their inherited proportions shape movement, their limbs sound individual motifs, and Sanctuary currents move both the organisms and the visible flow tracers. [Development ledger](docs/ANIMA.md) · [Earlier builds](https://github.com/ShamelesAbyss/Noema/releases)
 
 **Artistic inspiration:** [Crawlers by Slava Rybin](https://opensea.io/collection/crawlers-by-slava-rybin/overview), presented by [The Daily Program](https://x.com/dailydotxyz) and OpenSea. NOEMA is an independent work.
+
+## Circuit Scope
+
+Focus a companion and press **K**. Zoom with the wheel or **+ / -**, drag to pan, and click or use the arrows to select a chamber. **I** isolates its traces, **0** fits the full specimen, and **Esc** returns to the Sanctuary. **Shift-click** plays a circuit junction; **Enter** plays the focused chamber from the keyboard. **B** enables or disables signal bridges along actual body links. **E** writes a new, non-overwriting circuit atlas JSON export; it is separate from saved DNA.
+
+The lattice, honeycomb, ring, and branching circuits are generated from each chamber's existing DNA. Pulses traverse connected traces in discrete hops, not simulated electronics or biology. Circuit Scope and its synth controls are native desktop features; Chromium still supports full v2 DNA transfer.
 
 ## A living genome
 
@@ -24,7 +30,7 @@ Morphology is bounded to 18 segments, 16 appendage genes, and 22 expanded physic
 
 ## Desktop: enter the Sanctuary
 
-Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Each archive has a SHA-256 sidecar. Branch review builds are available separately on the [Anima workflow](https://github.com/ShamelesAbyss/Noema/actions/workflows/anima-preview.yml) once their checks finish. They are not official releases.
+Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Compare the downloaded asset with `SHA256SUMS.txt` (older releases use checksum sidecars). Branch review builds are available separately on the [Anima workflow](https://github.com/ShamelesAbyss/Noema/actions/workflows/anima-preview.yml) once their checks finish. They are not official releases.
 
 Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA runtime support (`libasound2`, or the distribution's replacement package), a graphical session, and working OpenGL drivers. Source builds also need the development packages listed below.
 

@@ -75,5 +75,6 @@ jobs:
             review/review-manifest-*.json
             review/capture/*.png
             review/capture/*.wav
+            review/capture/anima-circuit-atlas.json
             review/capture/open-circuits/*
           if-no-files-found: error

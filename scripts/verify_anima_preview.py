@@ -169,6 +169,17 @@ for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "cons
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
 scope_shots = [capture / f"anima-scope-{name}.png" for name in ("whole", "moth", "beetle")]
 assert len({hashlib.sha256(p.read_bytes()).digest() for p in scope_shots}) == 3
+atlas = json.loads((capture / "anima-circuit-atlas.json").read_bytes())
+assert atlas["schema"] == "noema.circuit-atlas.v1"
+assert len(atlas["chambers"]) == 4 and len(atlas["network"]["contacts"]) > 15
+assert any(route["bridge"] for route in atlas["network"]["routes"])
+for route in atlas["network"]["routes"]:
+    assert len(route["ports"]) == 2 and all(0 <= p < len(atlas["network"]["contacts"]) for p in route["ports"])
+with wave.open(str(capture / "anima-contact-choir.wav"), "rb") as choir:
+    assert (choir.getnchannels(), choir.getsampwidth(), choir.getframerate(), choir.getnframes()) == (2,2,44100,220500)
+    pcm = struct.unpack("<441000h", choir.readframes(220500))
+    assert 400 < max(map(abs,pcm)) < 24000
+    assert sum(abs(l-r)>120 for l,r in zip(pcm[::2],pcm[1::2])) > 1500
 with wave.open(str(capture / "anima-encounter-duets.wav"), "rb") as audio:
     assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) == (2, 2, 44_100)
     assert audio.getnframes() == 7 * 44_100
@@ -203,7 +214,8 @@ with wave.open(str(brush), "rb") as sample:
     assert 850 < max(map(abs, pcm)) < 24_000
     assert sum(abs(l-r) > 170 for l,r in zip(pcm[::2],pcm[1::2])) > 2000
 files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
-                capture / "anima-encounter-duets.wav", *portraits, *genomes, brush])
+                capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav",
+                capture / "anima-circuit-atlas.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

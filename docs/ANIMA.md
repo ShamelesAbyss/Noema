@@ -131,3 +131,14 @@ The antenna's inherited terminal scaffold is a playable extension of the same ki
 Focus a companion and press **K** for an isolated inspection view. Use the wheel or **+ / −** to zoom, drag to pan, **Left / Right** to jump to neighboring chambers, **0** or **Home** to fit the full specimen, and **K** or **Esc** to return. The specimen's pose is held still while the circuit lights continue to move, and the Sanctuary camera is left where it was.
 
 The native scope derives ground traces, branch traces and the finest interconnections from existing segment DNA. A chamber can expose an orthogonal lattice, honeycomb, concentric buses, or branching traces. Trace coordinates are local to the articulated chamber, and deeper layers reveal themselves at higher magnification. These paths and pulses are visual only, not simulations of electronics, signaling behavior, or sound. The normal view, saves and DNA exchange are unchanged. Package smoke tests capture a full specimen and two close-ups from the real renderer.
+
+## Luminous Atlas 0.7.0 · Six post-scope milestones
+
+1. **Chamber Atlas.** Select actual posed chambers by click or keyboard. Distinguish pan from a click and isolate just the selected chamber's traces.
+2. **Trace Topology.** Weld matching chamber-local endpoints, preserve visible positions, validate route endpoints, and expose real counts in the Scope.
+3. **Routed Light.** Inject pulses at a graph port. Breadth-first arrival respects disconnected components, deduplicates visited nodes, and stops at 64 hops.
+4. **Contact Choir.** Shift-click or Enter drives the native FM mixer using a deterministic signature derived from the contact's coordinates. One note per gesture, with mute and volume preserved.
+5. **Living Bridges.** Optional inter-chamber route ports correspond to actual rig links. The bridge toggle changes both visible routes and pulse connectivity.
+6. **Specimen Register.** Export a versioned and reconstructible local atlas without modifying DNA or replacing existing snapshots. Capture and package native proof and software-mixed sound.
+
+These build on Circuit Scope and Sensory Loom, not substitutes for the six milestones.

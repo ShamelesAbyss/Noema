@@ -2,7 +2,18 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
-## [0.6.0] — Anima (review candidate)
+## [0.7.0] — Luminous Atlas
+
+- Circuit Scope with close-up, cursor-centered zoom and three detail levels.
+- Chamber Atlas: click-based chamber picking, keyboard movement, and isolated circuit tracing.
+- Trace Topology: real welded trace junctions and per-chamber topology readouts.
+- Routed Light: a bounded wave follows the contact graph; unconnected circuits stay dark.
+- Contact Choir: mouse and keyboard play synthetic notes mapped from actual contacts.
+- Living Bridges: optional signal and visual links follow the real creature rig.
+- Specimen Register: additive JSON exports record geometry, contacts and bridges without changing saved DNA.
+- Includes the Threaded Touch brush and Sensory Loom playable antenna terminals after Open Circuits.
+
+## [0.6.0] — Open Circuits
 
 - Eight opt-in wireframe arthropod grammars. Transparent nested organs and fold-out wing frameworks are animated and playable; in-family genetic variation keeps the body plan recognizable without converting existing companions.
 - More expressive body sections, moving membranes, inherited socket placement, terminal branches, flexible antennae, wings and fins. Actual rig positions drive tactile chimes and habitat interaction.
@@ -10,7 +21,7 @@ All notable NOEMA changes are recorded here. Versions follow Semantic Versioning
 - Added offline cached discoveries and a provenance-labelled constellation, non-destructive Sanctuary snapshots, and ancestry inspection.
 - Restored legacy browser DNA with tests from a published exporter. Reject unknown future generators without silently overwriting the saved specimen.
 - Expanded inherited FM gait, spatial call-and-answer, and packaged software audio evidence while retaining the original playable body parts.
-- Added standalone Windows, portable Windows and Linux distribution previews and a checked Chromium extension archive. Review resources are not an official release.
+- Added standalone Windows, portable Windows and Linux distribution previews and a checked Chromium extension archive. Open Circuits was published as a stable release.
 
 ## [0.5.0] — Metamorphosis — 2026-12-08
 

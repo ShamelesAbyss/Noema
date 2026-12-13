@@ -357,6 +357,24 @@ impl PersistenceStore {
         ))
     }
 
+    pub(crate) fn export_circuit(
+        &self,
+        seed: u64,
+        data: &serde_json::Value,
+    ) -> Result<PathBuf, String> {
+        let dir = self.exports_dir();
+        fs::create_dir_all(&dir).map_err(|e| format!("Could not create exports dir: {e}"))?;
+        let stem = format_hex_seed(seed);
+        let bytes = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
+        for serial in 0..=9999 {
+            let path = dir.join(format!("{stem}-{serial:04}.circuit.json"));
+            if !path.exists() {
+                return write_staged(&path, &bytes, true).map(|()| path);
+            }
+        }
+        Err("Circuit atlas limit reached; existing files remain unchanged.".into())
+    }
+
     pub fn import_latest_export(&self) -> Result<SpecimenBundle, String> {
         let dir = self.exports_dir();
         let entries =
