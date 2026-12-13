@@ -17,6 +17,166 @@ fn stroke(a: Vec2, b: Vec2, width: f32, c: Color) {
     draw_line(a.x, a.y, b.x, b.y, width, c);
 }
 
+fn crystal(center: Vec2, axis: Vec2, radius: f32, color: Color) {
+    let across = Vec2::new(-axis.y, axis.x) * radius * 0.78;
+    let fore = axis * radius;
+    draw_triangle(center + fore, center + across, center - fore, color);
+    draw_triangle(center + fore, center - fore, center - across, color);
+}
+
+fn strut(a: Vec2, b: Vec2, width: f32, root_color: Color, light: Color) {
+    let axis = (b - a).normalize_or_zero();
+    let normal = Vec2::new(-axis.y, axis.x);
+    let root_left = a + normal * width * 0.58;
+    let root_right = a - normal * width * 0.58;
+    let edge_left = b + normal * width * 0.30;
+    let edge_right = b - normal * width * 0.30;
+    draw_triangle(root_left, root_right, edge_right, root_color);
+    draw_triangle(root_left, edge_right, edge_left, root_color);
+    stroke(root_left, edge_left, 0.88, light);
+}
+
+struct Plate {
+    center: Vec2,
+    axis: Vec2,
+    length: f32,
+    width: f32,
+    light: Color,
+    shadow: Color,
+    rim: Color,
+}
+
+impl Plate {
+    fn point(&self, x: f32, y: f32) -> Vec2 {
+        let cross = Vec2::new(-self.axis.y, self.axis.x);
+        self.center + self.axis * self.length * x + cross * self.width * y
+    }
+
+    fn render(&self, form: Form, index: usize, cut: f32, dark: Color) {
+        const HEAD: &[(f32, f32)] = &[
+            (0.98, -0.51),
+            (0.37, -0.94),
+            (-0.48, -0.87),
+            (-1.0, -0.39),
+            (-1.0, 0.39),
+            (-0.48, 0.87),
+            (0.37, 0.94),
+            (0.98, 0.51),
+        ];
+        const ANT: &[(f32, f32)] = &[
+            (1.0, -0.42),
+            (0.33, -0.97),
+            (-0.49, -0.91),
+            (-1.05, -0.28),
+            (-1.05, 0.28),
+            (-0.49, 0.91),
+            (0.33, 0.97),
+            (1.0, 0.42),
+        ];
+        const WAIST: &[(f32, f32)] = &[
+            (1.0, 0.0),
+            (0.53, -0.83),
+            (-0.63, -0.65),
+            (-1.03, 0.0),
+            (-0.63, 0.65),
+            (0.53, 0.83),
+        ];
+        const SHIELD: &[(f32, f32)] = &[
+            (1.0, -0.49),
+            (0.46, -0.97),
+            (-0.42, -1.0),
+            (-1.0, -0.43),
+            (-1.05, 0.0),
+            (-1.0, 0.43),
+            (-0.42, 1.0),
+            (0.46, 0.97),
+            (1.0, 0.49),
+        ];
+        const SHINGLE: &[(f32, f32)] = &[
+            (0.95, -0.68),
+            (0.28, -0.95),
+            (-0.72, -0.82),
+            (-1.04, 0.0),
+            (-0.72, 0.82),
+            (0.28, 0.95),
+            (0.95, 0.68),
+            (0.60, 0.0),
+        ];
+        const SPIDER: &[(f32, f32)] = &[
+            (1.0, 0.0),
+            (0.53, -0.83),
+            (-0.16, -1.0),
+            (-0.88, -0.53),
+            (-1.08, 0.0),
+            (-0.88, 0.53),
+            (-0.16, 1.0),
+            (0.53, 0.83),
+        ];
+        const FLY: &[(f32, f32)] = &[
+            (1.02, -0.59),
+            (0.31, -0.99),
+            (-0.98, -0.34),
+            (-1.12, 0.0),
+            (-0.98, 0.34),
+            (0.31, 0.99),
+            (1.02, 0.59),
+        ];
+        let border = match (form, index) {
+            (_, 0) => HEAD,
+            (Form::Ant, 2) => WAIST,
+            (Form::Ant, 3) => ANT,
+            (Form::Beetle, 2) => SHIELD,
+            (Form::Centipede, _) => SHINGLE,
+            (Form::Spider, _) => SPIDER,
+            (Form::Gnat, 2) => FLY,
+            _ => HEAD,
+        };
+        let pin = self.point(0.14 + 0.17 * cut, -0.09);
+        let project =
+            |(x, y): (f32, f32)| self.point(x + 0.11 * cut * y.abs(), y * (1.0 + cut * x * 0.12));
+        for i in 0..border.len() {
+            let a = project(border[i]);
+            let b = project(border[(i + 1) % border.len()]);
+            let illumination = if border[i].1 + border[(i + 1) % border.len()].1 < 0.0 {
+                0.78
+            } else {
+                0.24
+            };
+            let paint = mixed(
+                self.shadow,
+                self.light,
+                illumination + 0.12 * (i as f32 * 1.7).sin(),
+            );
+            draw_triangle(pin, a, b, paint);
+            stroke(a, b, 1.10, self.rim);
+            if i % 2 == 0 {
+                stroke(pin, a, 0.85, mixed(paint, self.rim, 0.32));
+            }
+        }
+        if form == Form::Beetle && index == 2 {
+            stroke(self.point(-1.0, 0.0), self.point(0.98, 0.0), 2.35, dark);
+            for side in [-1.0, 1.0] {
+                stroke(
+                    self.point(0.79, 0.25 * side),
+                    self.point(0.18, 0.63 * side),
+                    1.20,
+                    self.rim,
+                );
+                stroke(
+                    self.point(0.18, 0.63 * side),
+                    self.point(-0.65, 0.46 * side),
+                    1.1,
+                    self.rim,
+                );
+            }
+        }
+        if form == Form::Spider && index == 1 {
+            let at = self.point(-0.28, 0.0);
+            crystal(at, self.axis, self.width * 0.34, self.rim);
+        }
+    }
+}
+
 pub fn draw(crawler: &Crawler, form: Form) {
     let (r, g, b) = crawler.primary_rgb();
     let (sr, sg, sb) = crawler.secondary_rgb();
@@ -88,21 +248,20 @@ pub fn draw(crawler: &Crawler, form: Form) {
         } else {
             3.5
         };
-        stroke(hip, knee, thick + 2.0, dark);
-        stroke(knee, ankle, thick + 1.0, dark);
-        stroke(hip, knee, thick, amber);
-        stroke(knee, ankle, thick * 0.70, primary);
-        stroke(ankle, tip, thick * 0.42, outline);
-        draw_circle(
-            knee.x,
-            knee.y,
-            thick * 0.64,
+        strut(hip, knee, thick * 1.7, amber, outline);
+        strut(knee, ankle, thick * 1.20, primary, outline);
+        stroke(ankle, tip, thick * 0.45, outline);
+        let axis = (ankle - knee).normalize_or_zero();
+        crystal(
+            knee,
+            axis,
+            thick * 0.80,
             mixed(amber, WHITE, limb.excite_knee),
         );
-        draw_circle(
-            tip.x,
-            tip.y,
-            thick * 0.49,
+        crystal(
+            tip,
+            axis,
+            thick * 0.47,
             mixed(outline, WHITE, limb.excite_foot),
         );
     }
@@ -112,12 +271,22 @@ pub fn draw(crawler: &Crawler, form: Form) {
             let b = to_mq(pair[1].pos);
             stroke(a, b, 1.7, outline);
             if pair[1].excite > 0.08 {
-                draw_circle(b.x, b.y, 2.2, mixed(outline, WHITE, pair[1].excite));
+                crystal(
+                    b,
+                    (b - a).normalize_or_zero(),
+                    2.4,
+                    mixed(outline, WHITE, pair[1].excite),
+                );
             }
         }
         if let Some(last) = antenna.nodes.last() {
             let p = to_mq(last.pos);
-            draw_circle(p.x, p.y, if form == Form::Ant { 1.6 } else { 2.8 }, bright);
+            crystal(
+                p,
+                Vec2::X,
+                if form == Form::Ant { 2.0 } else { 3.1 },
+                bright,
+            );
         }
     }
     for pair in crawler.rig.nodes.windows(2) {
@@ -130,41 +299,28 @@ pub fn draw(crawler: &Crawler, form: Form) {
 
     for (i, node) in crawler.rig.nodes.iter().enumerate().rev() {
         let p = to_mq(node.pos);
-        let angle = node.angle.to_degrees();
         let axis = Vec2::from_angle(node.angle);
         let cross = Vec2::new(-axis.y, axis.x);
         let len = node.length * 0.54;
         let wide = node.width * 0.53;
-        let shell = mixed(dark, if i == 0 { amber } else { primary }, 0.71);
-        let sheen = mixed(shell, bright, 0.32 + node.excite * 0.48);
-        draw_ellipse(p.x, p.y, len + 1.4, wide + 1.4, angle, dark);
-        draw_ellipse(p.x, p.y, len, wide, angle, shell);
-        draw_ellipse_lines(p.x, p.y, len, wide, angle, 1.25, outline);
-        let hi = p - cross * wide * 0.29 + axis * len * 0.14;
-        draw_ellipse(hi.x, hi.y, len * 0.72, wide * 0.42, angle, sheen);
-        if form == Form::Beetle && i == 2 {
-            stroke(p - axis * len * 0.91, p + axis * len * 0.91, 2.4, dark);
-            for side in [-1.0, 1.0] {
-                let stripe = cross * side * wide * 0.34;
-                stroke(
-                    p - axis * len * 0.69 + stripe,
-                    p + axis * len * 0.71 + stripe,
-                    1.25,
-                    sheen,
-                );
-            }
-        } else if (form == Form::Centipede || form == Form::Spider) && i > 0 {
-            stroke(p - cross * wide * 0.74, p + cross * wide * 0.74, 1.7, dark);
-            if form == Form::Spider {
-                let mark = p - axis * len * 0.28;
-                draw_triangle(
-                    mark + axis * len * 0.48,
-                    mark + cross * wide * 0.35,
-                    mark - cross * wide * 0.35,
-                    bright,
-                );
-            }
+        let shell = mixed(dark, if i == 0 { amber } else { primary }, 0.67);
+        let sheen = mixed(shell, bright, 0.61 + node.excite * 0.32);
+        let cut = crawler
+            .genome
+            .morph
+            .segments
+            .get(i)
+            .map_or(0.0, |gene| (f32::from(gene.flex) - 127.5) / 127.5);
+        Plate {
+            center: p,
+            axis,
+            length: len,
+            width: wide,
+            light: sheen,
+            shadow: shell,
+            rim: outline,
         }
+        .render(form, i, cut, dark);
         if i == 0 {
             let count = if form == Form::Spider { 4 } else { 2 };
             for eye in 0..count {
@@ -172,8 +328,8 @@ pub fn draw(crawler: &Crawler, form: Form) {
                 let side = if eye % 2 == 0 { -1.0 } else { 1.0 };
                 let pupil = p + axis * len * (0.54 + row) + cross * (side * wide * (0.53 - row));
                 let size = if form == Form::Gnat { 3.9 } else { 2.4 };
-                draw_circle(pupil.x, pupil.y, size + 1.0, dark);
-                draw_circle(pupil.x, pupil.y, size, bright);
+                crystal(pupil, axis, size + 1.1, dark);
+                crystal(pupil, axis, size, bright);
             }
             if matches!(form, Form::Ant | Form::Centipede) {
                 for side in [-1.0, 1.0] {
@@ -280,7 +436,7 @@ pub fn capture_families(path: &str) {
     };
     label("NOEMA / MICROFAUNA", 30.0, 52.0, 42.0, paper);
     label(
-        "Five body plans. Endless room for variation.",
+        "Five body plans. Faceted shells and hinged limbs.",
         32.0,
         82.0,
         22.0,

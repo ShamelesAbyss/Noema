@@ -715,6 +715,10 @@ impl Genome {
                 child.morph.appendages.pop();
             }
         }
+        if let Some(form) = crate::microfauna::Form::identify(self) {
+            let donor = form.generate(child_seed);
+            crate::microfauna::inherit_shape(&mut child, self, &donor, rate);
+        }
         child.validate_bounds();
         child
     }
@@ -888,6 +892,16 @@ impl Genome {
             let donor = if pick_a(&mut rng) { &a.morph } else { &b.morph };
             if !donor.appendages.is_empty() {
                 *appendage = donor.appendages[i % donor.appendages.len()];
+            }
+        }
+        if let Some(form) = crate::microfauna::Form::identify(a) {
+            if crate::microfauna::Form::identify(b) == Some(form) {
+                let (backbone, donor) = if child_seed.is_multiple_of(2) {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                crate::microfauna::inherit_shape(&mut child, backbone, donor, 0.76);
             }
         }
         child.validate_bounds();

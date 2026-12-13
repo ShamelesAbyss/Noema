@@ -57,7 +57,7 @@ Breeding adds a child and preserves its parents. If the Sanctuary is full, raise
 
 Collections, settings, and DNA exports stay in `%APPDATA%\NOEMA` on Windows or `~/.local/share/noema` on Linux. Exports are in the `exports` subdirectory. Use `--data-dir <directory>` to carry settings and companions in a chosen portable directory. F5 also adds the saved DNA to your collection; entering a known saved seed restores its inherited genome. **A copied seed is not a substitute for an inherited companion's DNA file.**
 
-**Microfauna (J).** Add a waist-segmented ant, plated beetle, many-legged centipede, eight-legged spider, or a tiny winged gnat. Shift+J rerolls proportions and pigments inside the chosen family. These creatures join without replacing existing companions. Save full DNA with F5; a bare seed alone does not encode the chosen family. Limb, chamber, foot and antenna sounds remain interactive.
+**Microfauna (J).** Add a faceted ant, split-plate beetle, many-legged centipede, eight-legged spider, or a tiny angular gnat. Native same-family breeding blends parental traits while preserving the body plan. Shift+J rerolls proportions and pigments inside the chosen family. These creatures join without replacing existing companions. Save full DNA with F5; a bare seed alone does not encode the chosen family. Limb, chamber, foot and antenna sounds remain interactive.
 
 **Grown anatomy.** A companion can have feathery antennae, jointed claw tips, curled tentacles, swept wings or ribbed fins. The same inherited genes shape the silhouette, flex and thrust. Existing DNA is not rewritten.
 

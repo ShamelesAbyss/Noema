@@ -236,6 +236,64 @@ impl Form {
     }
 }
 
+/// Recombine a scaffold without changing its homologous appendage sockets or
+/// roles. Relative indexing aligns short and long centipede trunks.
+pub(crate) fn inherit_shape(child: &mut Genome, backbone: &Genome, donor: &Genome, strength: f32) {
+    let Some(form) = Form::identify(backbone) else {
+        return;
+    };
+    let mut rng = SplitMix64::new(child.seed ^ 0xA700_D57E_BD61_2E4B);
+    child.topology = backbone.topology;
+    child.locomotion = backbone.locomotion;
+    child.symmetry = backbone.symmetry;
+    child.head_morphology = backbone.head_morphology;
+    child.dorsal_structure = backbone.dorsal_structure;
+    child.material = backbone.material;
+    child.anatomy.segment_count = backbone.anatomy.segment_count;
+    child.anatomy.limb_pairs = backbone.anatomy.limb_pairs;
+    child.anatomy.branch_depth = backbone.anatomy.branch_depth;
+    child.anatomy.tendril_count = backbone.anatomy.tendril_count;
+    child.anatomy.tendril_nodes = backbone.anatomy.tendril_nodes;
+    child.glyph_tag = form.marker().into();
+    child.species_name = format!("{} {}", form.label(), child.species_name);
+    child.morph = backbone.morph.clone();
+
+    let interpolate = |a: u8, b: u8, blend: f32| {
+        (f32::from(a) + (f32::from(b) - f32::from(a)) * blend).round() as u8
+    };
+    let map = |i: usize, src: usize, dst: usize| {
+        if i == 0 || dst <= 1 {
+            0
+        } else {
+            1 + (i - 1) * (dst - 2) / src.saturating_sub(2).max(1)
+        }
+    };
+    let count = child.morph.segments.len();
+    for (i, gene) in child.morph.segments.iter_mut().enumerate() {
+        let other = donor.morph.segments[map(i, count, donor.morph.segments.len())];
+        let blend = strength * (0.25 + rng.range_u32(0, 76) as f32 / 100.0);
+        gene.length = interpolate(gene.length, other.length, blend);
+        gene.width = interpolate(gene.width, other.width, blend);
+        gene.flex = interpolate(gene.flex, other.flex, blend);
+        gene.osc_amp = interpolate(gene.osc_amp, other.osc_amp, blend);
+        if rng.chance(blend) {
+            gene.hue = other.hue;
+            gene.density = other.density;
+        }
+    }
+    let count = child.morph.appendages.len();
+    for (i, gene) in child.morph.appendages.iter_mut().enumerate() {
+        let other = donor.morph.appendages[map(i, count, donor.morph.appendages.len())];
+        if gene.class() == other.class() {
+            let blend = strength * (0.28 + rng.range_u32(0, 73) as f32 / 100.0);
+            gene.length = interpolate(gene.length, other.length, blend);
+            gene.speed = interpolate(gene.speed, other.speed, blend);
+            gene.taper = interpolate(gene.taper, other.taper, blend);
+            gene.curl = interpolate(gene.curl, other.curl, blend);
+        }
+    }
+}
+
 fn varied(center: i32, amount: i32, rng: &mut SplitMix64) -> u8 {
     (center + rng.range_u32(0, (amount * 2 + 1) as u32) as i32 - amount).clamp(0, 255) as u8
 }
@@ -244,6 +302,33 @@ fn varied(center: i32, amount: i32, rng: &mut SplitMix64) -> u8 {
 mod tests {
     use super::*;
     use crate::{BodyRig, OrganismProfile, SpecimenBundle, Vec2};
+
+    #[test]
+    fn same_family_offspring_inherit_shape_without_regenerating_or_changing_parents() {
+        for (i, form) in Form::ALL.into_iter().enumerate() {
+            let a = form.generate(467 + i as u64);
+            let b = form.generate(41_392 + i as u64);
+            let unmodified = [a.clone(), b.clone()];
+            for seed in 900..932 {
+                let mutant = a.mutate(0.67, seed);
+                let child = Genome::crossbreed(&a, &b, seed);
+                assert_eq!(Form::identify(&mutant), Some(form));
+                assert_eq!(Form::identify(&child), Some(form));
+                assert_eq!(child.generation, 1);
+                assert!(
+                    matches!(child.origin, crate::GenomeOrigin::Crossbred{parent_a,parent_b}
+                    if parent_a==a.seed && parent_b==b.seed)
+                );
+                assert_eq!(Genome::crossbreed(&a, &b, seed), child);
+            }
+            assert_eq!([a.clone(), b.clone()], unmodified);
+            let child = Genome::crossbreed(&a, &b, 904);
+            assert_ne!(child.morph, a.morph);
+            assert_ne!(child.morph, b.morph);
+            let other = Form::ALL[(i + 1) % Form::ALL.len()].generate(444);
+            assert_eq!(Form::identify(&Genome::crossbreed(&a, &other, 999)), None);
+        }
+    }
 
     #[test]
     fn one_thousand_seeded_specimens_keep_distinct_body_plans() {
