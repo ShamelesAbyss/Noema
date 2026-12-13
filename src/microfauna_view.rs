@@ -245,15 +245,13 @@ pub fn draw(c: &Crawler, form: Form) {
         }
     }
 
-    let mut sensory_genes = c
-        .genome
-        .morph
-        .appendages
+    for (i, (chain, gene)) in c
+        .rig
+        .tendrils
         .iter()
-        .filter(|g| g.class() == AppendageClass::Chain)
-        .flat_map(|g| std::iter::repeat_n(g, g.physical_count()));
-    for (i, chain) in c.rig.tendrils.iter().enumerate() {
-        let gene = sensory_genes.next();
+        .zip(resonance::chain_genes(&c.genome))
+        .enumerate()
+    {
         let ink = palette[(i + 2) % 4];
         for (j, pair) in chain.nodes.windows(2).enumerate() {
             let [a, b] = [to_mq(pair[0].pos), to_mq(pair[1].pos)];
@@ -267,13 +265,36 @@ pub fn draw(c: &Crawler, form: Form) {
                 mixed(ink, pale, ex),
             );
         }
-        if let (Some(gene), [.., prev, last]) = (gene, chain.nodes.as_slice()) {
-            let scaffold =
-                Expression::from_gene(gene).terminal(last.pos, last.pos - prev.pos, 0.86, c.phase);
-            for edge in scaffold.edges() {
-                wire(to_mq(edge.a), to_mq(edge.b), 1.0, outline_c, 0.90, false);
-                if edge.terminal {
-                    jewel(to_mq(edge.b), 2.55, 4, c.phase * 0.74, ink);
+        if let Some(scaffold) = resonance::sensory_crown(chain, gene, c.phase) {
+            for (j, edge) in scaffold.edges().iter().enumerate() {
+                let tip = resonance::sensory_tip(edge, gene, i, j, c.phase);
+                let ex = c.sensory_light[i * noema_core::expression::TERMINAL_EDGE_CAPACITY + j];
+                let pigment = mixed(
+                    palette[(usize::from(gene.hue) + j + i) % 4],
+                    pale,
+                    ex * 0.87,
+                );
+                wire(
+                    to_mq(edge.a),
+                    to_mq(edge.b),
+                    0.75 + ex * 0.65,
+                    outline_c,
+                    0.80,
+                    ex > 0.25,
+                );
+                if let Some(tip) = tip {
+                    let at = to_mq(tip.at);
+                    let r = tip.radius * (0.83 + 0.17 * tip.beat + ex * 0.32);
+                    polygon(
+                        at,
+                        vec2(r * 1.38, 0.),
+                        vec2(0., r * 1.38),
+                        usize::from(tip.sides),
+                        -tip.angle * 0.61,
+                        0.67,
+                        glow(pigment, 0.48 + ex * 0.27),
+                    );
+                    jewel(at, r, usize::from(tip.sides), tip.angle, pigment);
                 }
             }
         }
@@ -663,10 +684,48 @@ pub async fn capture_prism(directory: &std::path::Path) {
                     return;
                 }
                 let note = (frame - rate / 3) / beat;
-                if note > 8 {
+                if note > 9 {
                     return;
                 }
                 c.phase += 0.32;
+                if note >= 8 {
+                    let mut tips = Vec::new();
+                    for (i, (chain, gene)) in c
+                        .rig
+                        .tendrils
+                        .iter()
+                        .zip(resonance::chain_genes(&c.genome))
+                        .enumerate()
+                    {
+                        if let Some(crown) = resonance::sensory_crown(chain, gene, c.phase) {
+                            tips.extend(crown.edges().iter().enumerate().filter_map(
+                                |(j, edge)| {
+                                    resonance::sensory_tip(edge, gene, i, j, c.phase)
+                                        .map(|tip| tip.at)
+                                },
+                            ));
+                        }
+                    }
+                    c.sensory_light.fill(0.0);
+                    let pan = if note == 8 { -0.65 } else { 0.65 };
+                    if note == 9 {
+                        tips.reverse();
+                    }
+                    for point in tips {
+                        c.play_resonators(
+                            form,
+                            resonance::BrushStroke::new(point, point),
+                            0.42,
+                            pan,
+                            0.95,
+                            audio,
+                        );
+                        if c.sensory_light.contains(&1.0) {
+                            return;
+                        }
+                    }
+                    panic!("No reachable terminal in the native antenna sound fixture");
+                }
                 let point = if note < 6 {
                     let idx = (note as usize / 2).min(c.rig.nodes.len() - 1);
                     let (organs, n) = resonance::chambers(
@@ -702,6 +761,7 @@ pub async fn capture_prism(directory: &std::path::Path) {
             c.phase = portrait_phase;
             c.organ_light.fill(0.0);
             c.wing_light.fill(0.0);
+            c.sensory_light.fill(0.0);
         }
         let mut min = Vec2::splat(f32::MAX);
         let mut max = Vec2::splat(f32::MIN);

@@ -5,7 +5,7 @@ use crate::{
     Vec2,
 };
 
-const CAPACITY: usize = 15;
+pub const TERMINAL_EDGE_CAPACITY: usize = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndForm {
@@ -44,7 +44,7 @@ pub struct Edge {
 
 #[derive(Debug, PartialEq)]
 pub struct Scaffolding {
-    edges: [Edge; CAPACITY],
+    edges: [Edge; TERMINAL_EDGE_CAPACITY],
     count: usize,
 }
 
@@ -124,7 +124,7 @@ impl Expression {
     /// Descendant digits articulate relative to the moving primary bones.
     pub fn terminal(self, root: Vec2, tangent: Vec2, scale: f32, phase: f32) -> Scaffolding {
         let mut out = Scaffolding {
-            edges: [Edge::default(); CAPACITY],
+            edges: [Edge::default(); TERMINAL_EDGE_CAPACITY],
             count: 0,
         };
         if !root.is_finite() || !tangent.is_finite() || !scale.is_finite() || !phase.is_finite() {
@@ -286,7 +286,7 @@ mod tests {
                     frame,
                     expression.terminal(root, Vec2::new(1.0, 0.0), 1.1, 1.2)
                 );
-                assert!(frame.edges().len() <= CAPACITY);
+                assert!(frame.edges().len() <= TERMINAL_EDGE_CAPACITY);
                 for edge in frame.edges() {
                     assert!(edge.a.is_finite() && edge.b.is_finite());
                     assert!(edge.width > 0.0 && root.distance(edge.b) < 70.0);

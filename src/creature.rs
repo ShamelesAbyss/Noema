@@ -51,7 +51,11 @@ pub struct SymbioticLink {
     pub max_life: f32,
 }
 
+const SENSORY_SLOTS: usize =
+    noema_core::morph::MAX_PHYSICAL_APPENDAGES * noema_core::expression::TERMINAL_EDGE_CAPACITY;
+
 pub struct Crawler {
+    pub(crate) sensory_light: [f32; SENSORY_SLOTS],
     pub(crate) organ_light:
         [f32; noema_core::morph::MAX_SEGMENTS * noema_core::resonance::MAX_ORGANS],
     pub(crate) wing_light: [f32; 24],
@@ -110,6 +114,7 @@ impl Crawler {
         Self {
             organ_light: [0.0; noema_core::morph::MAX_SEGMENTS * noema_core::resonance::MAX_ORGANS],
             wing_light: [0.0; 24],
+            sensory_light: [0.0; SENSORY_SLOTS],
             instance_id,
             genome,
             profile,
@@ -524,7 +529,12 @@ impl Crawler {
         audio: &SoundEngine,
     ) -> Option<usize> {
         use noema_core::{morph::AppendageClass, resonance};
-        for level in self.organ_light.iter_mut().chain(&mut self.wing_light) {
+        for level in self
+            .organ_light
+            .iter_mut()
+            .chain(&mut self.wing_light)
+            .chain(&mut self.sensory_light)
+        {
             *level = (*level - dt * 3.1).max(0.0);
         }
         let mut closest = None;
@@ -608,9 +618,61 @@ impl Crawler {
                         pressure * 0.62,
                     );
                 }
+            } else {
+                self.play_sensory_tips(stroke, pan, pressure, audio);
             }
         }
         closest.map(|(node, _, _, _)| node)
+    }
+
+    fn play_sensory_tips(
+        &mut self,
+        stroke: noema_core::resonance::BrushStroke,
+        pan: f32,
+        pressure: f32,
+        audio: &SoundEngine,
+    ) {
+        use noema_core::{expression::TERMINAL_EDGE_CAPACITY, resonance};
+        let mut selected = None;
+        for (i, (chain, gene)) in self
+            .rig
+            .tendrils
+            .iter()
+            .zip(resonance::chain_genes(&self.genome))
+            .enumerate()
+        {
+            let Some(crown) = resonance::sensory_crown(chain, gene, self.phase) else {
+                continue;
+            };
+            for (j, edge) in crown.edges().iter().enumerate() {
+                let Some(tip) = resonance::sensory_tip(edge, gene, i, j, self.phase) else {
+                    continue;
+                };
+                if let Some(score) = stroke.score(tip.at, tip.radius) {
+                    if selected
+                        .as_ref()
+                        .is_none_or(|(_, _, other)| resonance::better_contact(score, *other))
+                    {
+                        selected = Some((i * TERMINAL_EDGE_CAPACITY + j, tip, score));
+                    }
+                }
+            }
+        }
+        if let Some((slot, tip, _)) = selected {
+            if let Some(level) = self
+                .sensory_light
+                .get_mut(slot)
+                .filter(|level| **level < 0.40)
+            {
+                *level = 1.0;
+                let voice = [
+                    NodeSoundKind::DigitalTick,
+                    NodeSoundKind::ResonantKey,
+                    NodeSoundKind::MembraneTone,
+                ][tip.voice];
+                audio.play_genome_sound(voice, &self.genome.sonic, tip.pitch, pan, pressure * 0.54);
+            }
+        }
     }
 
     fn update_capabilities(

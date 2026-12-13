@@ -121,3 +121,7 @@ The workspace, browser manifest and native binary identify the same version. The
 ## Anatomy workstream · Threaded Touch
 
 Fast pointer strokes can now play small chamber and membrane contacts they pass between frames, not only the point where the pointer stops. Hit testing follows the animated, shared organ coordinates. The current endpoint has priority within each anatomy class, and chamber contacts retain priority over wing contacts. Long pointer jumps are treated as hover, not a swipe, and the stroke never adds more than one new chamber or wing event per creature per frame. Existing FM voices, legacy brush interactions and the Open Circuits renderer are preserved. The native capture uses cross-organ strokes; DNA and save formats are unchanged.
+
+## Anatomy workstream · Sensory Loom
+
+The antenna's inherited terminal scaffold is a playable extension of the same kinematic chain. Each terminal gets its own nested outline, independent rotation, complementary color, and genome-derived scale degree and FM voice. Rendering and brush hit testing share the exact branch endpoint; chamber and wing contacts keep priority, and tips have a per-node cooldown. Existing shaft sounds are preserved. No new genes or save-format fields are written. The native portrait capture's FM sample includes two live antenna contacts, with an assertion that an actual terminal fired.

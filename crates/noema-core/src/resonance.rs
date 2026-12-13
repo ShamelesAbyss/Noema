@@ -138,6 +138,62 @@ pub fn better_contact(left: (bool, f32, f32), right: (bool, f32, f32)) -> bool {
         .is_lt()
 }
 
+/// Physical chain order matches BodyRig. Mirrored appendages get independent
+/// pitches and excitation by occupying two adjacent slots.
+pub fn chain_genes(genome: &crate::Genome) -> impl Iterator<Item = &AppendageGene> {
+    genome
+        .morph
+        .appendages
+        .iter()
+        .filter(|g| g.class() == crate::morph::AppendageClass::Chain)
+        .flat_map(|g| std::iter::repeat_n(g, g.physical_count()))
+}
+
+pub fn sensory_crown(
+    chain: &crate::anatomy::TendrilChain,
+    gene: &AppendageGene,
+    phase: f32,
+) -> Option<crate::expression::Scaffolding> {
+    let [.., prev, last] = chain.nodes.as_slice() else {
+        return None;
+    };
+    Some(crate::expression::Expression::from_gene(gene).terminal(
+        last.pos,
+        last.pos - prev.pos,
+        0.86,
+        phase,
+    ))
+}
+
+pub fn sensory_tip(
+    edge: &crate::expression::Edge,
+    gene: &AppendageGene,
+    chain: usize,
+    branch: usize,
+    phase: f32,
+) -> Option<Resonator> {
+    if !edge.terminal {
+        return None;
+    }
+    let angle =
+        phase * (0.52 + (branch % 5) as f32 * 0.12) + f32::from(gene.phase) / 32.0 + branch as f32;
+    Some(Resonator {
+        at: edge.b,
+        radius: (2.3 + edge.width * 0.45).clamp(2.5, 4.3),
+        angle,
+        sides: 3 + ((usize::from(gene.node_shape) + branch) % 5) as u8,
+        pitch: (usize::from(gene.phase)
+            + usize::from(gene.length) / 10
+            + usize::from(gene.speed) / 16
+            + usize::from(gene.curl) / 18
+            + chain * 7
+            + branch * 5)
+            % 24,
+        voice: (usize::from(gene.kind) + branch + chain) % 3,
+        beat: angle.sin() * 0.5 + 0.5,
+    })
+}
+
 pub fn foil_aspect(form: crate::microfauna::Form) -> f32 {
     use crate::microfauna::Form;
     match form {
@@ -199,5 +255,41 @@ mod tests {
         assert!(BrushStroke::new(Vec2::ZERO, Vec2::new(f32::INFINITY, 0.0))
             .score(Vec2::ZERO, 2.6)
             .is_none());
+    }
+
+    #[test]
+    fn crown_tips_follow_the_solved_geometry_and_keep_inherited_tones_in_motion() {
+        let mut terminals = 0;
+        for form in Form::PRISM {
+            for seed in 1..32 {
+                let genome = form.generate(seed);
+                let rig = BodyRig::from_genome(&genome, Vec2::ZERO, 1.0);
+                assert_eq!(rig.tendrils.len(), chain_genes(&genome).count());
+                for (i, (chain, gene)) in rig.tendrils.iter().zip(chain_genes(&genome)).enumerate()
+                {
+                    let crown = sensory_crown(chain, gene, 1.0).unwrap();
+                    let moved = sensory_crown(chain, gene, 2.0).unwrap();
+                    let mut pitches = [false; 24];
+                    for (j, (edge, next)) in crown.edges().iter().zip(moved.edges()).enumerate() {
+                        if let Some(tip) = sensory_tip(edge, gene, i, j, 1.0) {
+                            let later = sensory_tip(next, gene, i, j, 2.0).unwrap();
+                            assert_eq!(tip.at, edge.b);
+                            assert!(tip.at.is_finite() && later.at.is_finite());
+                            assert_eq!(tip.pitch, later.pitch);
+                            assert_ne!(tip.angle, later.angle);
+                            assert!(!pitches[tip.pitch]);
+                            pitches[tip.pitch] = true;
+                            assert!(BrushStroke::new(tip.at, tip.at)
+                                .score(tip.at, tip.radius)
+                                .is_some());
+                            terminals += 1;
+                        } else {
+                            assert!(!edge.terminal);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(terminals > 500);
     }
 }
