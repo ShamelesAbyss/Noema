@@ -73,4 +73,5 @@ jobs:
             review/NOEMA-Anima-*
             review/preview-sha256.txt
             review/capture/*.png
+            review/capture/*.wav
           if-no-files-found: error

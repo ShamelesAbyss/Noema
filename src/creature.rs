@@ -856,7 +856,9 @@ pub fn interact_with_peers(
                     .is_some();
 
                 if a_comm || b_comm || dist < 140.0 {
-                    let col = crawlers[i].glow_rgb();
+                    let (ar, ag, ab) = crawlers[i].glow_rgb();
+                    let (br, bg, bb) = crawlers[j].glow_rgb();
+                    let col = ((ar + br) * 0.5, (ag + bg) * 0.5, (ab + bb) * 0.5);
                     crawlers[i].symbiotic_links.push(SymbioticLink {
                         from: pos_a,
                         to: pos_b,
@@ -872,13 +874,11 @@ pub fn interact_with_peers(
                     crawlers[i].profile.record_encounter(&name_b, now_unix);
                     crawlers[j].profile.record_encounter(&name_a, now_unix);
 
-                    let pan = ((pos_a.x - cam_center.x) / cam_half_w.max(200.0)).clamp(-0.9, 0.9);
-                    audio.play_genome_sound(
-                        NodeSoundKind::SymbioticChime,
-                        &crawlers[i].genome.sonic,
-                        3,
-                        pan,
-                        0.68,
+                    let pan = |x: f32| (x - cam_center.x) / cam_half_w.max(200.0);
+                    audio.encounter(
+                        (&crawlers[i].genome, pan(pos_a.x)),
+                        (&crawlers[j].genome, pan(pos_b.x)),
+                        1.0 - dist / 240.0,
                     );
                 }
             }

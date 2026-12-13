@@ -1,5 +1,7 @@
-use noema_core::{SonicGenome, TimbreFamily};
+use noema_core::{Genome, SonicGenome, TimbreFamily};
 use rodio::{OutputStream, OutputStreamHandle, Source};
+use std::io::{self, Write};
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 
@@ -13,7 +15,6 @@ pub enum NodeSoundKind {
     LaserBeam,
     WordShatter,
     ArcZap,
-    SymbioticChime,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +29,7 @@ enum AudioEvent {
         fm_ratio: f32,
         noise_mix: f32,
     },
+    Duet([VoiceSignal; 2]),
     SetDroneMood {
         root_freq: f32,
         fm_ratio: f32,
@@ -36,6 +38,19 @@ enum AudioEvent {
         muted: bool,
         master_volume: f32,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VoiceSignal {
+    freq: f32,
+    freq_end: f32,
+    pan: f32,
+    amplitude: f32,
+    decay_sec: f32,
+    fm_index: f32,
+    fm_ratio: f32,
+    noise_mix: f32,
+    delay_ms: u16,
 }
 
 const MAX_QUEUED_VOICES: usize = 64;
@@ -208,9 +223,67 @@ fn gait_voice(sonic: &SonicGenome, joint: usize, pan: f32, intensity: f32) -> Au
     }
 }
 
+/// Each voice keeps its own inherited scale. Choose the pair nearest a
+/// low-complexity interval, trading off against a small preferred-degree bias.
+fn encounter_voices(a: (&Genome, f32), b: (&Genome, f32), closeness: f32) -> [VoiceSignal; 2] {
+    let [leader, answer] = if a.0.seed <= b.0.seed { [a, b] } else { [b, a] };
+    let seed = leader.0.seed.rotate_left(19) ^ answer.0.seed.rotate_right(11);
+    let tune = |g: &Genome| {
+        let sonic = &g.sonic;
+        let root = finite_clamp(sonic.root_freq, 65.0, 440.0, 146.83);
+        SCALES[usize::from(sonic.scale_id) % SCALES.len()].map(|degree| root * degree)
+    };
+    let low = tune(leader.0);
+    let high = tune(answer.0);
+    let target = [5.0_f32 / 4.0, 4.0 / 3.0, 3.0 / 2.0, 5.0 / 3.0][(seed & 3) as usize];
+    let preferred = ((seed >> 2) & 7) as usize;
+    let mut best = (f32::INFINITY, low[0], high[0]);
+    for (i, left) in low.into_iter().enumerate() {
+        for right in high {
+            let mut ratio = right.max(left) / right.min(left);
+            // Compare pitch class without retuning either participant's actual notes.
+            while ratio >= 2.0 {
+                ratio *= 0.5;
+            }
+            let distance = (ratio / target).log2().abs();
+            let cost = distance + preferred.abs_diff(i) as f32 * 0.012;
+            if cost < best.0 {
+                best = (cost, left, right);
+            }
+        }
+    }
+    let near = finite_clamp(closeness, 0.0, 1.0, 0.0);
+    let make = |(g, pan): (&Genome, f32), freq, delay_ms| {
+        let sonic = &g.sonic;
+        let (length, color, noise): (f32, f32, f32) = match sonic.timbre {
+            TimbreFamily::GlassBell => (1.02, 0.72, 0.010),
+            TimbreFamily::ChitinPercussion => (0.37, 1.30, 0.065),
+            TimbreFamily::HarmonicPad => (1.35, 0.45, 0.015),
+            TimbreFamily::CrystallinePluck => (0.62, 0.94, 0.025),
+            TimbreFamily::SubResonator => (1.18, 0.54, 0.013),
+            TimbreFamily::WindFilament => (1.26, 0.61, 0.056),
+        };
+        VoiceSignal {
+            freq,
+            freq_end: freq,
+            pan: finite_clamp(pan, -0.90, 0.90, 0.0),
+            amplitude: 0.042 + 0.028 * near,
+            decay_sec: length,
+            fm_index: color * finite_clamp(sonic.fm_brightness, 0.1, 3.0, 1.0),
+            fm_ratio: finite_clamp(sonic.fm_ratio, 0.5, 4.0, 1.5),
+            noise_mix: noise,
+            delay_ms,
+        }
+    };
+    let density = finite_clamp(answer.0.sonic.rhythm_density, 0.0, 1.0, 0.5);
+    let delay = (205.0 - 85.0 * density - 35.0 * near) as u16;
+    [make(leader, best.1, 0), make(answer, best.2, delay)]
+}
+
 #[derive(Clone, Copy)]
 struct Voice {
     active: bool,
+    delay_frames: u32,
     phase: f32,
     mod_phase: f32,
     freq_start: f32,
@@ -231,6 +304,7 @@ impl Default for Voice {
     fn default() -> Self {
         Self {
             active: false,
+            delay_frames: 0,
             phase: 0.0,
             mod_phase: 0.0,
             freq_start: 220.0,
@@ -246,6 +320,31 @@ impl Default for Voice {
             noise_mix: 0.0,
             rng_state: 0x9E37_79B9,
         }
+    }
+}
+
+impl Voice {
+    fn start(&mut self, rate: u32, signal: VoiceSignal) {
+        let sr = rate as f32;
+        self.active = true;
+        self.delay_frames = rate * u32::from(signal.delay_ms.min(300)) / 1000;
+        self.phase = 0.0;
+        self.mod_phase = 0.0;
+        self.freq_start = finite_clamp(signal.freq, 38.0, 5200.0, 220.0);
+        self.freq_end = finite_clamp(signal.freq_end, 32.0, 5200.0, self.freq_start);
+        self.pan = finite_clamp(signal.pan, -0.95, 0.95, 0.0);
+        self.amp = finite_clamp(signal.amplitude, 0.0, 0.28, 0.0);
+        self.env = 0.001;
+        self.attacking = true;
+        self.attack_inc = 1.0 / (0.0025 * sr);
+        self.decay_mul =
+            0.001_f32.powf(1.0 / (finite_clamp(signal.decay_sec, 0.025, 2.0, 0.2) * sr).max(60.0));
+        self.fm_index = finite_clamp(signal.fm_index, 0.0, 7.0, 0.0);
+        self.fm_ratio = finite_clamp(signal.fm_ratio, 0.25, 11.0, 1.0);
+        self.noise_mix = finite_clamp(signal.noise_mix, 0.0, 0.92, 0.0);
+        self.rng_state = self
+            .rng_state
+            .wrapping_add((signal.freq as u32).wrapping_mul(7919));
     }
 }
 
@@ -321,26 +420,27 @@ impl TactileSynthSource {
                     fm_ratio,
                     noise_mix,
                 } => {
-                    let idx = self.next_voice;
-                    self.next_voice = (idx + 1) % self.voices.len();
-                    let v = &mut self.voices[idx];
-                    let sr = self.sample_rate as f32;
-                    v.active = true;
-                    v.phase = 0.0;
-                    v.mod_phase = 0.0;
-                    v.freq_start = finite_clamp(freq, 38.0, 5200.0, 220.0);
-                    v.freq_end = finite_clamp(freq_end, 32.0, 5200.0, v.freq_start);
-                    v.pan = finite_clamp(pan, -0.95, 0.95, 0.0);
-                    v.amp = finite_clamp(amplitude, 0.0, 0.28, 0.0);
-                    v.env = 0.001;
-                    v.attacking = true;
-                    v.attack_inc = 1.0 / (0.0025 * sr);
-                    v.decay_mul = 0.001_f32
-                        .powf(1.0 / (finite_clamp(decay_sec, 0.025, 2.0, 0.2) * sr).max(60.0));
-                    v.fm_index = finite_clamp(fm_index, 0.0, 7.0, 0.0);
-                    v.fm_ratio = finite_clamp(fm_ratio, 0.25, 11.0, 1.0);
-                    v.noise_mix = finite_clamp(noise_mix, 0.0, 0.92, 0.0);
-                    v.rng_state = v.rng_state.wrapping_add((freq as u32).wrapping_mul(7919));
+                    self.voices[self.next_voice].start(
+                        self.sample_rate,
+                        VoiceSignal {
+                            freq,
+                            freq_end,
+                            pan,
+                            amplitude,
+                            decay_sec,
+                            fm_index,
+                            fm_ratio,
+                            noise_mix,
+                            delay_ms: 0,
+                        },
+                    );
+                    self.next_voice = (self.next_voice + 1) % self.voices.len();
+                }
+                AudioEvent::Duet(voices) => {
+                    for signal in voices {
+                        self.voices[self.next_voice].start(self.sample_rate, signal);
+                        self.next_voice = (self.next_voice + 1) % self.voices.len();
+                    }
                 }
                 AudioEvent::SetDroneMood {
                     root_freq,
@@ -387,6 +487,10 @@ impl TactileSynthSource {
 
         for v in &mut self.voices {
             if !v.active {
+                continue;
+            }
+            if v.delay_frames > 0 {
+                v.delay_frames -= 1;
                 continue;
             }
             if v.attacking {
@@ -607,15 +711,6 @@ impl SoundEngine {
                 fm_ratio * std::f32::consts::PI,
                 0.44,
             ),
-            NodeSoundKind::SymbioticChime => (
-                note_freq * sonic.chord_interval,
-                note_freq * sonic.chord_interval * 1.004,
-                0.09 * vel,
-                0.85,
-                fm_bright * 0.75,
-                sonic.chord_interval,
-                0.01,
-            ),
         };
 
         if let Some(tx) = &self.tx {
@@ -636,6 +731,15 @@ impl SoundEngine {
         }
     }
 
+    pub fn encounter(&self, a: (&Genome, f32), b: (&Genome, f32), closeness: f32) {
+        if !self.muted && self.master_volume > 0.001 {
+            if let Some(tx) = &self.tx {
+                // Both notes share one queue slot: load cannot drop just the answer.
+                let _ = tx.try_send(AudioEvent::Duet(encounter_voices(a, b, closeness)));
+            }
+        }
+    }
+
     pub fn update_drone(&self, sonic: &SonicGenome, curiosity: f32, vitality: f32) {
         if let Some(tx) = &self.mood_tx {
             let _ = tx.try_send(AudioEvent::SetDroneMood {
@@ -648,6 +752,54 @@ impl SoundEngine {
             });
         }
     }
+}
+
+/// Native software synthesis through the same event and mixer path as the
+/// live Sanctuary. It deliberately does not open or require an audio device.
+pub fn capture_duets(path: &Path, genomes: [&Genome; 3]) -> io::Result<()> {
+    write_duets(io::BufWriter::new(std::fs::File::create(path)?), genomes)
+}
+
+fn write_duets(mut wav: impl Write, genomes: [&Genome; 3]) -> io::Result<()> {
+    let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+    let (_mood, moods) = mpsc::sync_channel(1);
+    let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
+    let rate = source.sample_rate();
+    let seconds = 7;
+    let data_len = rate * seconds * 4;
+    wav.write_all(b"RIFF")?;
+    wav.write_all(&(36 + data_len).to_le_bytes())?;
+    wav.write_all(b"WAVEfmt ")?;
+    wav.write_all(&[16, 0, 0, 0, 1, 0, 2, 0])?; // PCM, stereo.
+    wav.write_all(&rate.to_le_bytes())?;
+    wav.write_all(&(rate * 4).to_le_bytes())?;
+    wav.write_all(&[4, 0, 16, 0])?;
+    wav.write_all(b"data")?;
+    wav.write_all(&data_len.to_le_bytes())?;
+    for frame in 0..rate * seconds {
+        let pair = match frame {
+            f if f == rate / 3 => Some((0, 1, 0.65)),
+            f if f == rate * 2 => Some((1, 2, 0.85)),
+            f if f == rate * 4 => Some((2, 0, 0.95)),
+            _ => None,
+        };
+        if let Some((a, b, closeness)) = pair {
+            tx.try_send(AudioEvent::Duet(encounter_voices(
+                (genomes[a], -0.72),
+                (genomes[b], 0.72),
+                closeness,
+            )))
+            .map_err(io::Error::other)?;
+        }
+        let (left, right) = source.synthesize_stereo_frame();
+        // Smooth the boundaries of this finite excerpt, not the live synthesis.
+        let fade = ((rate * seconds - frame) as f32 / (rate as f32 * 0.3)).min(1.0)
+            * (frame as f32 / (rate as f32 * 0.1)).min(1.0);
+        for channel in [left, right] {
+            wav.write_all(&((channel * fade * f32::from(i16::MAX)).round() as i16).to_le_bytes())?;
+        }
+    }
+    wav.flush()
 }
 
 #[cfg(test)]
@@ -671,6 +823,74 @@ mod tests {
             AudioEvent::TriggerVoice { freq, .. } => freq,
             _ => panic!("expected a pitched voice"),
         }
+    }
+
+    #[test]
+    fn duets_keep_each_participants_scale_pan_and_timed_answer() {
+        let mut a = Genome::from_seed(17);
+        let mut b = Genome::from_seed(42);
+        a.sonic.root_freq = 133.0;
+        a.sonic.scale_id = 2;
+        a.sonic.timbre = TimbreFamily::GlassBell;
+        b.sonic.root_freq = 221.0;
+        b.sonic.scale_id = 11;
+        b.sonic.timbre = TimbreFamily::ChitinPercussion;
+        let pair = encounter_voices((&a, -0.65), (&b, 0.55), 0.8);
+        assert_eq!(pair, encounter_voices((&b, 0.55), (&a, -0.65), 0.8));
+        assert!(SCALES[2]
+            .iter()
+            .any(|r| (133.0 * r - pair[0].freq).abs() < 0.001));
+        assert!(SCALES[11]
+            .iter()
+            .any(|r| (221.0 * r - pair[1].freq).abs() < 0.001));
+        assert_eq!([pair[0].pan, pair[1].pan], [-0.65, 0.55]);
+        assert_ne!(pair[0].noise_mix, pair[1].noise_mix);
+        assert!(pair[1].delay_ms >= 80);
+        b.sonic.root_freq = 148.0;
+        assert_ne!(
+            pair[1].freq,
+            encounter_voices((&a, -0.65), (&b, 0.55), 0.8)[1].freq
+        );
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (_, moods) = mpsc::sync_channel(1);
+        let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
+        tx.try_send(AudioEvent::Duet(pair)).unwrap();
+        for _ in 0..(44_100 * u32::from(pair[1].delay_ms) / 1_000) {
+            let (left, right) = source.synthesize_stereo_frame();
+            assert!(left.is_finite() && right.is_finite());
+            assert_eq!(source.voices[1].phase, 0.0);
+        }
+        assert!(source.voices[0].phase > 0.0);
+        let _ = source.synthesize_stereo_frame();
+        assert!(source.voices[1].phase > 0.0);
+    }
+
+    #[test]
+    fn native_capture_has_bounded_stereo_sound_and_smooth_boundaries() {
+        let a = Genome::from_seed(17);
+        let b = Genome::from_seed(42);
+        let c = Genome::crossbreed(&a, &b, 989);
+        let mut wav = Vec::new();
+        write_duets(&mut wav, [&a, &b, &c]).unwrap();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(wav.len(), 44 + 7 * 44_100 * 4);
+        let mut separated = 0;
+        let mut peak = 0;
+        for (i, pcm) in wav[44..].as_chunks::<4>().0.iter().enumerate() {
+            let l = i16::from_le_bytes([pcm[0], pcm[1]]) as i32;
+            let r = i16::from_le_bytes([pcm[2], pcm[3]]) as i32;
+            let frame_peak = l.abs().max(r.abs());
+            peak = peak.max(frame_peak);
+            separated += usize::from((l - r).abs() > 200);
+            if !(750..7 * 44_100 - 750).contains(&i) {
+                assert!(frame_peak < 35);
+            }
+        }
+        assert!((600..24_000).contains(&peak));
+        assert!(separated > 4_410);
     }
 
     #[test]

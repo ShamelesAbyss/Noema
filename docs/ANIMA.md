@@ -81,3 +81,9 @@ Prior Tidal Temperaments run 49050362746 passed both native software-display lau
 ## Compatibility workstream · Amber Vault
 
 The Rust desktop and Chromium popup explicitly recognize the published v2 specimen envelope and supported generators. Unknown future formats are rejected rather than interpreted as older DNA. The desktop checks its existing collection before autosave; the popup disables storage writes for a session if its saved active companion cannot be read. Both leave the original data available to a newer build. A fixture exported with the original v0.4.0 browser code verifies migration of an actual descendant, including its large unsigned parent seed, name, favorite flag and journal. Changes do not introduce a new schema or regenerate known saved descendants from their seed.
+
+## Sonic workstream · The Between Choir
+
+Spatial encounters now cue two inherited FM voices, not one generic chime. The creature with the lower seed calls; its partner answers 85–205 ms later depending on its own rhythm density and proximity. The pitch selector compares candidate notes from each creature's own scale to a small set of just intervals; it picks a close pair without tuning either creature to the other's scale. The same encounter filament combines both glow pigments. The event occupies one bounded queue slot and the fixed-size mixer does the sample-accurate delay. Existing contact notes, drone, mute, level, and clipping bounds stay in place. Browser audio was not changed.
+
+The package capture renders a seven-second stereo WAV through the native mixer using three preset fixture encounters; this is an offline synthesis sample, not recorded physical speaker output. CI validates format, length, headroom, audible stereo separation and fade boundaries, and includes the WAV checksum next to the package checksums.

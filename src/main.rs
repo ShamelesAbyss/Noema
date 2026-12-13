@@ -1124,6 +1124,15 @@ async fn main() {
                 }
                 5 if demo_elapsed >= 14.0 => {
                     get_screen_data().export_png(&format!("{out_dir}/anima-constellation.png"));
+                    audio::capture_duets(
+                        &std::path::Path::new(out_dir).join("anima-encounter-duets.wav"),
+                        [
+                            &crawlers[0].genome,
+                            &crawlers[1].genome,
+                            &crawlers[focal_idx].genome,
+                        ],
+                    )
+                    .expect("Encounter audio capture failed");
                     let bundle = crawlers[focal_idx].to_bundle();
                     if let Err(error) = store.export_bundle(&bundle) {
                         panic!("Capture DNA export failed: {error}");

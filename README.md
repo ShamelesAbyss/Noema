@@ -55,6 +55,8 @@ Breeding adds a child and preserves its parents. If the Sanctuary is full, raise
 
 Collections, settings, and DNA exports stay in `%APPDATA%\NOEMA` on Windows or `~/.local/share/noema` on Linux. Exports are in the `exports` subdirectory. Use `--data-dir <directory>` to carry settings and companions in a chosen portable directory. F5 also adds the saved DNA to your collection; entering a known saved seed restores its inherited genome. **A copied seed is not a substitute for an inherited companion's DNA file.**
 
+When creatures meet, they trade an FM call and answer. Each voice keeps its inherited scale, timbre and stereo position; a new partner changes the interval. The encounter filament takes on both creatures' colors.
+
 The desktop starts offline. Tab searches Wikipedia, P fetches a selected topic, and the source links work when clicked. F9 reopens up to 24 previously retrieved extracts; they are labeled as cached Wikipedia content. F12 charts the saved extracts. Cyan arrows indicate links present in an API response; violet arrows show recorded visit steps, which are not source claims. Word mutations and handmade habitats are not facts or source excerpts.
 
 **Take your Sanctuary with you.** F3 makes a fresh folder under `sanctuary-archives` with your live collection, settings, cached discoveries, and DNA exports. Open the folder as a separate session with `--data-dir <archive-folder>`. A snapshot never restores over your current Sanctuary.

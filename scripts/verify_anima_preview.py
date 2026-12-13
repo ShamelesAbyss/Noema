@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import struct
+import wave
 from zipfile import ZipFile
 
 platform = sys.argv[1]
@@ -56,6 +58,15 @@ subprocess.run(cmd, check=True, timeout=75, env=env)
 for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
+with wave.open(str(capture / "anima-encounter-duets.wav"), "rb") as audio:
+    assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) == (2, 2, 44_100)
+    assert audio.getnframes() == 7 * 44_100
+    samples = struct.unpack(f"<{2 * audio.getnframes()}h", audio.readframes(audio.getnframes()))
+    peak = max(abs(sample) for sample in samples)
+    assert 600 < peak < 24_000, peak
+    assert sum(abs(l - r) > 200 for l, r in zip(samples[::2], samples[1::2])) > 4_410
+    assert max(abs(n) for n in samples[:1500]) < 35
+    assert max(abs(n) for n in samples[-1500:]) < 35
 isolated = capture / "isolated-noema-data"
 assert not (isolated / "wikipedia-trail.json").exists(), "synthetic capture was persisted"
 exports = list((isolated / "exports").glob("*.noema.json"))
@@ -65,8 +76,8 @@ archives = list((isolated / "sanctuary-archives").glob("sanctuary-*/START-HERE.t
 assert len(archives) == 1
 assert (archives[0].parent / "collection.json").read_bytes() == (isolated / "collection.json").read_bytes()
 checksums = "".join(
-    f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}\n"
-    for f in sorted(review.glob("NOEMA-Anima-*"))
+    f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(review).as_posix()}\n"
+    for f in sorted([*review.glob("NOEMA-Anima-*"), capture / "anima-encounter-duets.wav"])
 )
 (review / "preview-sha256.txt").write_text(checksums, encoding="ascii")
 print(f"ANIMA_PACKAGE_NATIVE_CAPTURE_OK={platform}")
