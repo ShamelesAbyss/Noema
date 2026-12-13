@@ -67,6 +67,12 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-accord") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
+        std::fs::create_dir_all(&path).expect("Create output directory");
+        creature::capture_accord(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-local-turns") {
         let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
         std::fs::create_dir_all(&path).expect("Create output directory");
@@ -1102,6 +1108,7 @@ async fn main() {
                 peer,
             );
         }
+        let accord = creature::advance_accord(&mut crawlers, dt);
         turn_floor.advance(dt.min(0.033));
         interact_with_peers(
             &mut crawlers,
@@ -1146,6 +1153,7 @@ async fn main() {
         draw_current(habitat, habitat_time, Some(view));
         if show_sound_scope {
             sound_scope::draw_world(&turn_floor, view);
+            sound_scope::draw_accord(&accord, view);
         }
         if !pelagic_view {
             web.draw(&lexicon, crawlers[focal_idx].primary_rgb(), Some(view));
@@ -1468,6 +1476,7 @@ async fn main() {
                     creature::capture_palimpsest(std::path::Path::new(out_dir));
                     creature::capture_symphony(std::path::Path::new(out_dir));
                     creature::capture_turn_floor(std::path::Path::new(out_dir));
+                    creature::capture_accord(std::path::Path::new(out_dir));
                     audio::capture_voice_pressure(
                         &std::path::Path::new(out_dir).join("symphony-countervoice.json"),
                     );

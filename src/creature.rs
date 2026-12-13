@@ -1485,6 +1485,70 @@ impl Crawler {
     }
 }
 
+/// A short-lived, reciprocal meeting influence. It is distinct from
+/// claim trust and never saved with a genome or copied to descendants.
+#[derive(Clone, Copy)]
+pub(crate) struct AccordLink {
+    pub a: MqVec2,
+    pub b: MqVec2,
+    pub strength: f32,
+}
+
+pub(crate) fn advance_accord(crawlers: &mut [Crawler], dt: f32) -> [Option<AccordLink>; 8] {
+    let mut links = [None; 8];
+    if !dt.is_finite() || dt <= 0. {
+        return links;
+    }
+    let n = crawlers.len().min(links.len());
+    let active = |c: &Crawler| c.intent == Intent::Socialize && c.guided_for <= 0.;
+    let mut picks: [Option<(usize, f32)>; 8] = [None; 8];
+    for a in 0..n {
+        for b in a + 1..n {
+            let (one, two) = (&crawlers[a], &crawlers[b]);
+            let d = one.head_pos().distance(two.head_pos());
+            if !active(one) || !active(two) || !(128. ..=310.).contains(&d) {
+                continue;
+            }
+            let echo = |c: &Crawler, peer| c.ear_memory.recall(peer, c.profile.age_seconds);
+            let (left, right) = (echo(one, two.voice_id), echo(two, one.voice_id));
+            let strength = left.familiarity.min(right.familiarity);
+            if left.meetings.min(right.meetings) < 3 || strength <= 0.22 {
+                continue;
+            }
+            for (from, to) in [(a, b), (b, a)] {
+                if picks[from].is_none_or(|(prev, old)| {
+                    strength > old
+                        || (strength == old && crawlers[to].voice_id < crawlers[prev].voice_id)
+                }) {
+                    picks[from] = Some((to, strength));
+                }
+            }
+        }
+    }
+    let scale = 36. * dt.min(0.033);
+    for a in 0..n {
+        let Some((b, strength)) = picks[a] else {
+            continue;
+        };
+        if b <= a || !picks[b].is_some_and(|(target, _)| target == a) {
+            continue;
+        }
+        let head_a = crawlers[a].head_pos();
+        let head_b = crawlers[b].head_pos();
+        let delta = head_b - head_a;
+        let separation = ((delta.length() - 128.) / 60.).clamp(0., 1.);
+        let correction = delta.normalize_or_zero() * (scale * separation * strength);
+        crawlers[a].vel += correction;
+        crawlers[b].vel -= correction;
+        links[a] = Some(AccordLink {
+            a: head_a,
+            b: head_b,
+            strength,
+        });
+    }
+    links
+}
+
 /// Coordinates peer-to-peer spatial awareness, harmonic encounters, and symbiotic filaments.
 pub fn interact_with_peers(
     crawlers: &mut [Crawler],
@@ -1710,6 +1774,57 @@ pub(crate) fn capture_turn_floor(out: &std::path::Path) {
         serde_json::to_vec_pretty(&report).unwrap(),
     )
     .unwrap();
+}
+
+pub(crate) fn capture_accord(out: &std::path::Path) {
+    use noema_core::microfauna::Form;
+    let new = |form: Form, seed, x, y| {
+        let g = form.generate(seed);
+        let p = OrganismProfile::new_for_genome(&g, 1);
+        let mut c = Crawler::from_genome_and_profile(seed as usize, g, p, MqVec2::new(x, y));
+        c.intent = Intent::Socialize;
+        c
+    };
+    let mut c = [
+        new(Form::Ant, 81, -122., -48.),
+        new(Form::Moth, 61, 134., -48.),
+        new(Form::Moth, 61, 102., 128.),
+    ];
+    let voices = c.each_ref().map(|one| one.voice_id);
+    let calls = c
+        .each_ref()
+        .map(|one| phoneme::compose(&one.genome, Cue::Greet, 0.));
+    let train = |listener: &mut Crawler, id, phrase| {
+        for age in [0., 4., 8.] {
+            listener.profile.age_seconds = age;
+            listener.hear(id, phrase, 90.).unwrap();
+        }
+    };
+    train(&mut c[0], voices[1], calls[1]);
+    let one_way = advance_accord(&mut c, 0.033).iter().flatten().count();
+    train(&mut c[1], voices[0], calls[0]);
+    let old = c.each_ref().map(|one| one.vel);
+    let active = advance_accord(&mut c, 0.033);
+    let first = (c[0].vel - old[0]).length();
+    let second = (c[1].vel - old[1]).length();
+    let third = (c[2].vel - old[2]).length();
+    assert_eq!(one_way, 0);
+    assert_eq!(active.iter().flatten().count(), 1);
+    assert!(first > 0.1 && (first - second).abs() < 0.00001 && third == 0.);
+    c[1].guided_for = 1.;
+    let guided = advance_accord(&mut c, 0.033).iter().flatten().count();
+    assert_eq!(guided, 0);
+    let witness = serde_json::json!({
+        "schema": "noema.accord.v1", "one_way_links": one_way, "mutual_links": 1,
+        "guided_links": guided, "velocity_delta": [first,second,third],
+        "familiarity": active.iter().flatten().next().unwrap().strength
+    });
+    std::fs::write(
+        out.join("symphony-accord.json"),
+        serde_json::to_vec_pretty(&witness).unwrap(),
+    )
+    .unwrap();
+    crate::sound_scope::capture_accord(&c, &active, out);
 }
 
 pub(crate) fn capture_aural_field(out: &std::path::Path) {
@@ -2174,6 +2289,40 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) -> serde_json::Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_reciprocally_familiar_social_specimens_draw_each_other_closer() {
+        let make = |x| Crawler::from_seed(334, MqVec2::new(x, 0.));
+        let mut c = [make(0.), make(180.), make(270.)];
+        for one in &mut c {
+            one.intent = Intent::Socialize;
+        }
+        let trained = |listener: &mut Crawler, id| {
+            let heard = Heard::from_notes(Cue::Greet.encode(240.), 35.).unwrap();
+            for t in [0., 4., 8.] {
+                listener.ear_memory.receive(id, heard, 120, t);
+            }
+            listener.profile.age_seconds = 8.;
+        };
+        let (a, b) = (c[0].voice_id, c[1].voice_id);
+        trained(&mut c[0], b);
+        assert!(advance_accord(&mut c, 0.033).iter().all(Option::is_none));
+        trained(&mut c[1], a);
+        let v = c.each_ref().map(|one| one.vel);
+        let links = advance_accord(&mut c, 0.033);
+        let report = links[0].unwrap();
+        assert_eq!(links.iter().flatten().count(), 1);
+        assert!(report.strength >= 0.43);
+        let kick = c[0].vel - v[0];
+        assert!(kick.length() > 0.3 && kick.length() < 1.2 && kick.x > 0.);
+        assert!((kick + c[1].vel - v[1]).length() < 0.0001);
+        assert_eq!(v[2], c[2].vel);
+        c[1].guided_for = 1.;
+        assert!(advance_accord(&mut c, 0.033).iter().all(Option::is_none));
+        c[1].guided_for = 0.;
+        c[0].profile.age_seconds = 41.;
+        assert!(advance_accord(&mut c, 0.033).iter().all(Option::is_none));
+    }
 
     #[test]
     fn a_delayed_reply_uses_the_current_caller_and_solved_head_distance() {

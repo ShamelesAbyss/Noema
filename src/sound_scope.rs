@@ -40,6 +40,24 @@ pub fn draw_world(floor: &TurnFloor, view: View) {
     }
 }
 
+/// Trace only the reciprocal link that actually changed movement this frame.
+pub fn draw_accord(links: &[Option<crate::creature::AccordLink>], view: View) {
+    for link in links.iter().flatten() {
+        if !view.intersects(link.a.min(link.b), link.a.max(link.b)) {
+            continue;
+        }
+        let ink = Color::new(0.91, 0.66, 1., 0.48 + 0.42 * link.strength);
+        let unit = (1. / view.scale.max(0.001)).min(20.);
+        for i in 0..8 {
+            let from = link.a.lerp(link.b, f32::from(i as u8) / 8.);
+            let to = link.a.lerp(link.b, (f32::from(i as u8) + 0.56) / 8.);
+            draw_line(from.x, from.y, to.x, to.y, unit * 1.4, ink);
+        }
+        let center = link.a.lerp(link.b, 0.5);
+        draw_poly_lines(center.x, center.y, 4, unit * 5., 0., unit, ink);
+    }
+}
+
 pub fn draw_legend(floor: &TurnFloor, xy: Vec2, logical_width: f32) {
     let width = (logical_width - xy.x * 2.).clamp(0., 278.);
     if width < 230. {
@@ -49,7 +67,7 @@ pub fn draw_legend(floor: &TurnFloor, xy: Vec2, logical_width: f32) {
         xy.x,
         xy.y - 18.,
         width,
-        52.,
+        67.,
         Color::new(0.04, 0.027, 0.066, 0.90),
     );
     draw_text(
@@ -65,6 +83,13 @@ pub fn draw_legend(floor: &TurnFloor, xy: Vec2, logical_width: f32) {
         xy.y + 19.,
         12.,
         Color::new(0.76, 0.87, 0.99, 1.),
+    );
+    draw_text(
+        "Violet links show a reciprocal approach",
+        xy.x + 9.,
+        xy.y + 34.,
+        12.,
+        Color::new(0.91, 0.71, 1., 1.),
     );
 }
 
@@ -93,6 +118,45 @@ pub fn capture(floor: &TurnFloor, crawlers: &[Crawler], out: &std::path::Path) {
         16.,
         Color::new(0.52, 0.95, 0.98, 1.),
     );
-    draw_legend(floor, vec2(26., h - 62.), w);
+    draw_legend(floor, vec2(26., h - 72.), w);
     get_screen_data().export_png(&out.join("symphony-sound-scope.png").to_string_lossy());
+}
+
+pub fn capture_accord(
+    crawlers: &[Crawler],
+    links: &[Option<crate::creature::AccordLink>],
+    out: &std::path::Path,
+) {
+    let (w, h) = (screen_width(), screen_height());
+    let mut lexicon = LexiconEngine::new();
+    let web = KnowledgeWeb::new(&mut lexicon);
+    let settings = AppSettings::default();
+    let camera = Camera2D {
+        target: vec2(7., 32.),
+        zoom: vec2(0.00235, 0.00235 * w / h.max(1.)),
+        ..Default::default()
+    };
+    clear_background(Color::new(0.014, 0.013, 0.027, 1.));
+    set_camera(&camera);
+    draw_accord(links, View::camera(&camera, w, h));
+    for crawler in crawlers {
+        render::draw_crawler(crawler, &web, &settings, false);
+    }
+    set_default_camera();
+    draw_text("NOEMA  /  ACCORD", 26., 52., 34., INK);
+    draw_text(
+        "STAGED MUTUAL RECOGNITION   /   VIOLET: ACTIVE APPROACH",
+        28.,
+        79.,
+        16.,
+        Color::new(0.83, 0.73, 0.98, 1.),
+    );
+    draw_text(
+        "A nearby moth with identical DNA has no link: it has not exchanged calls with the ant.",
+        28.,
+        h - 34.,
+        16.,
+        INK,
+    );
+    get_screen_data().export_png(&out.join("symphony-accord.png").to_string_lossy());
 }

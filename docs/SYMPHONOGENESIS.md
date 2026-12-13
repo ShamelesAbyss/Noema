@@ -360,3 +360,19 @@ Sanctuary or moved out of reception distance can leave sound in the
 mixer without leaving a false memory or sensory impulse in the other
 organism. This is spatially updated internal signal delivery, not
 microphone listening or acoustic propagation simulation.
+
+### Accord · when familiarity runs both ways
+
+Three recently heard calls in each direction can now produce a temporary
+reciprocal approach, but only when both specimens are already socializing,
+are within the approach band, and favor each other. The nudge is small and
+equal and opposite; it never overrides manual steering or pulls organisms
+into the personal-space region. A closer unfamiliar creature does not
+inherit a familiar voice's relationship, even with identical DNA.
+
+Sound Scope shows the actual movement influence as a violet dotted link.
+This is learned session-local familiarity, not a claim of emotion,
+heritable memories, long-term pair bonding, or causal trust in a signal.
+The regression exercises asymmetric exposure, matched exposure, a third
+identical genome, manual guidance, and expiry through the actual movement
+entry point.

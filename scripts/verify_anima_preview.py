@@ -362,6 +362,13 @@ with wave.open(str(capture / "symphony-local-turns.wav"), "rb") as mix:
     assert (mix.getnchannels(), mix.getsampwidth(), mix.getframerate(), mix.getnframes()) == (2,2,44100,220500)
     pcm = struct.unpack("<441000h", mix.readframes(220500))
     assert 400 < max(map(abs,pcm)) < 24000 and sum(abs(l-r)>80 for l,r in zip(pcm[::2],pcm[1::2])) > 1000
+accord = json.loads((capture / "symphony-accord.json").read_bytes())
+assert accord["schema"] == "noema.accord.v1"
+assert (accord["one_way_links"], accord["mutual_links"], accord["guided_links"]) == (0, 1, 0)
+da, db, dc = accord["velocity_delta"]
+assert 0.1 < da < 1.2 and abs(da - db) < 1e-5 and dc == 0
+accord_png = (capture / "symphony-accord.png").read_bytes()
+assert accord_png.startswith(bytes.fromhex("89504e470d0a1a0a")) and len(accord_png) > 12000
 pressure = json.loads((capture / "symphony-countervoice.json").read_bytes())
 assert pressure["schema"] == "noema.countervoice.v1" and pressure["transient_events"] > 500
 assert pressure["protected_voice_limit"] == 18 and pressure["pool_size"] == 48
@@ -383,7 +390,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
                 capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
                 capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", capture / "symphony-local-turns.json",
-                capture / "symphony-local-turns.wav", *portraits, *genomes, brush])
+                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
