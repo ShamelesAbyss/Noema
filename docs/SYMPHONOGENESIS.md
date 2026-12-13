@@ -499,3 +499,25 @@ guidance or a verified Wayfinder lead. It is not stored or inherited.
 compares held-out route choices with and without the learned bias. Reversing
 which lane offers novelty reverses its choice; a page change clears the effect.
 This is a controlled choice test, not a population or free-roaming efficiency claim.
+
+### Counterpoint: neighboring explorers divide a shared survey
+
+During autonomous Explore on the visible text page, nearby creatures signal
+which word site they intend to inspect. This is an internal route reservation,
+not an acoustic message. A bounded snapshot (up to eight creatures) keeps
+decisions independent of collection update order. New reservations avoid
+locally occupied sites; if two creatures choose the same site in one frame,
+the lower stable individual ID keeps it and the other can pick a different
+site without rerunning its neural controller. The range is 260 world units.
+A survey releases its reservation on arrival, after eight simulated seconds,
+when the site becomes unavailable, on a page change, or when manual guidance
+or another intent overrides it. No shared word history, learning, DNA or
+save data is written. The policy is local, not collision avoidance, and
+does not promise equal access under sustained contention.
+
+`noema --capture-counterpoint NEW_DIR` compares identical paired routes with
+and without reservations. The no-sharing control inspects one distinct site;
+the sharing trial inspects two, even after reversing update order. Distant
+creatures match the no-sharing control. The fixture exercises real waypoint
+selection and arrival accounting but stages travel; it is not a claim about
+free-roaming efficiency or emergent communication.

@@ -77,6 +77,12 @@ async fn main() {
         voiceprint::capture(&path).expect("Write acoustic study without overwriting");
         return;
     }
+    if subcommand.as_deref() == Some("--capture-counterpoint") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
+        std::fs::create_dir(&path).expect("Create an isolated output directory");
+        marginalia::capture_counterpoint(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-marginalia") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
         std::fs::create_dir(&path).expect("Create an isolated output directory");
@@ -1115,6 +1121,12 @@ async fn main() {
             *slot = (crawler.voice_id(), crawler.head_pos());
         }
         let positions = &positions[..crawlers.len().min(positions.len())];
+        let mut survey_claims = [None; 8];
+        if !pelagic_view {
+            for (slot, crawler) in survey_claims.iter_mut().zip(&crawlers) {
+                *slot = crawler.survey_claim(&web);
+            }
+        }
         for (i, crawler) in crawlers.iter_mut().enumerate() {
             if capture_demo_dir.is_some() && show_lineage {
                 crawler.guide_to(Vec2::new(
@@ -1147,6 +1159,7 @@ async fn main() {
                 Vec2::new(drift.x, drift.y),
                 !pelagic_view,
                 peer,
+                &survey_claims,
             );
         }
         let accord = creature::advance_accord(&mut crawlers, dt);
@@ -1523,6 +1536,7 @@ async fn main() {
                     creature::capture_breathing_room(std::path::Path::new(out_dir));
                     creature::capture_witness(std::path::Path::new(out_dir));
                     marginalia::capture(std::path::Path::new(out_dir));
+                    marginalia::capture_counterpoint(std::path::Path::new(out_dir));
                     voiceprint::capture(
                         &std::path::Path::new(out_dir).join("symphony-voiceprint.json"),
                     )

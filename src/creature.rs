@@ -1,6 +1,7 @@
 use crate::audio::{NodeSoundKind, SoundEngine};
 use crate::individual::IndividualId;
 use crate::lexicon::LexiconEngine;
+use crate::marginalia::{Claim as SurveyClaim, Neighbors};
 use crate::persistence::unix_timestamp_now;
 use crate::refrain::Refrain;
 use crate::wayfinder::Lead;
@@ -176,6 +177,7 @@ pub(crate) fn capture_minds(path: &std::path::Path) {
             8.2,
             &web,
             true,
+            None,
         );
         targets.push(c.target_pos);
         assert!(c.thought.iter().any(|x| x.abs() > 0.001));
@@ -701,6 +703,7 @@ impl Crawler {
         current_speed: f32,
         web: &KnowledgeWeb,
         allowed: bool,
+        claims: Option<Neighbors<'_>>,
     ) {
         self.marginalia.cancel();
         let len = if allowed { web.words.len() } else { 0 };
@@ -775,12 +778,17 @@ impl Crawler {
                     start,
                     self.profile.age_seconds,
                     self.brain_tick.is_multiple_of(4),
+                    claims,
                 ) {
                     self.target_pos = target;
                     return;
                 }
                 (0..len.min(96))
-                    .map(|i| &web.words[(start + i) % len])
+                    .map(|i| (start + i) % len)
+                    .filter(|&i| {
+                        !claims.is_some_and(|near| near.reserved(web.revision, i, head, false))
+                    })
+                    .map(|i| &web.words[i])
                     .filter(|word| word.state == WordState::InPage)
                     .min_by(|a, b| {
                         a.home_pos
@@ -842,6 +850,18 @@ impl Crawler {
         }
     }
 
+    pub(crate) fn survey_claim(&self, page: &KnowledgeWeb) -> Option<SurveyClaim> {
+        if self.guided_for > 0. || self.intent != Intent::Explore {
+            return None;
+        }
+        self.marginalia.claim(
+            page,
+            self.head_pos(),
+            self.profile.age_seconds,
+            self.individual_id,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -857,6 +877,7 @@ impl Crawler {
         ambient_flow: MqVec2,
         knowledge_interaction: bool,
         nearest_peer: Option<PeerPosition>,
+        survey_claims: &[Option<SurveyClaim>],
     ) {
         let dt_c = dt.min(0.033);
         self.tick_signals(dt_c);
@@ -894,7 +915,21 @@ impl Crawler {
         {
             self.guide_to(mouse_world);
         }
+        let near = Neighbors {
+            owner: self.individual_id,
+            claims: survey_claims,
+        };
         if knowledge_interaction && self.guided_for <= 0. && self.intent == Intent::Explore {
+            // Yield only a duplicate survey. Manual and Wayfinder routes have no claim.
+            if let Some(target) = self.marginalia.yield_duplicate(
+                web,
+                h_pos,
+                self.target_pos,
+                self.profile.age_seconds,
+                near,
+            ) {
+                self.target_pos = target;
+            }
             self.marginalia.observe(
                 web,
                 h_pos,
@@ -911,6 +946,7 @@ impl Crawler {
                 ambient_flow.length(),
                 web,
                 knowledge_interaction,
+                Some(near),
             );
         }
 
@@ -2437,7 +2473,14 @@ pub(crate) fn capture_wayfinder(out: &std::path::Path) {
     let page = KnowledgeWeb::new(&mut lexicon);
     let (mut receiver, sender, landmark) = wayfinder_fixture(&page);
     let head = receiver.head_pos();
-    receiver.choose_waypoint(head, Some((sender.voice_id, landmark)), 0., &page, true);
+    receiver.choose_waypoint(
+        head,
+        Some((sender.voice_id, landmark)),
+        0.,
+        &page,
+        true,
+        None,
+    );
     assert_eq!(receiver.intent, Intent::Explore);
     assert_eq!(receiver.target_pos, landmark);
     assert!(receiver.used_lead.is_some());
@@ -3051,7 +3094,14 @@ mod tests {
         let (mut receiver, sender, landmark) = wayfinder_fixture(&page);
         assert!(receiver.lead.is_some());
         let head = receiver.head_pos();
-        receiver.choose_waypoint(head, Some((sender.voice_id, landmark)), 0., &page, true);
+        receiver.choose_waypoint(
+            head,
+            Some((sender.voice_id, landmark)),
+            0.,
+            &page,
+            true,
+            None,
+        );
         assert_eq!(receiver.intent, Intent::Explore);
         assert_eq!(receiver.target_pos, landmark);
         assert!(receiver.lead.is_none());
