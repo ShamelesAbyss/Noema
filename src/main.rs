@@ -4,6 +4,7 @@ mod circuit_scope;
 mod creature;
 mod lexicon;
 mod microfauna_view;
+mod motion_study;
 mod navigation;
 mod persistence;
 mod render;
@@ -64,6 +65,17 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-motion") {
+        let path =
+            std::path::PathBuf::from(args.next().expect("Supply a motion capture directory"));
+        let frames = args
+            .next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(96)
+            .clamp(1, 150);
+        motion_study::capture(&path, frames).await;
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-visual") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a visual PNG path"));
         visual::capture_scene(&path);
@@ -1327,6 +1339,9 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    motion_study::audit(
+                        &std::path::Path::new(out_dir).join("anima-motion-audit.json"),
+                    );
                     visual::capture_scene(
                         &std::path::Path::new(out_dir).join("anima-vesper-light.png"),
                     );

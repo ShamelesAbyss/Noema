@@ -76,5 +76,6 @@ jobs:
             review/capture/*.png
             review/capture/*.wav
             review/capture/anima-circuit-atlas.json
+            review/capture/anima-motion-audit.json
             review/capture/open-circuits/*
           if-no-files-found: error

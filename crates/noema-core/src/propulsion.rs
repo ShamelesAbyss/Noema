@@ -12,6 +12,7 @@ pub struct Propulsion {
     thrust: f32,
     sweep: f32,
     bias: f32,
+    wings: [Option<crate::morph::AppendageGene>; 4],
 }
 
 impl Propulsion {
@@ -52,6 +53,19 @@ impl Propulsion {
             };
         }
         let norm = total.max(1.0);
+        let mut wings = [None; 4];
+        if crate::microfauna::Form::identify(genome).is_some_and(crate::microfauna::Form::airborne)
+        {
+            for (slot, gene) in wings.iter_mut().zip(
+                genome
+                    .morph
+                    .appendages
+                    .iter()
+                    .filter(|a| a.class() == AppendageClass::Flap),
+            ) {
+                *slot = Some(*gene);
+            }
+        }
         Self {
             style: genome.locomotion,
             inertia,
@@ -59,11 +73,36 @@ impl Propulsion {
             thrust: 0.75 + 0.45 * flaps / norm,
             sweep: 0.35 + 0.35 * bend + 0.30 * chains / norm,
             bias: 0.18 * sided / norm,
+            wings,
         }
     }
 
     pub fn inertia(self) -> f32 {
         self.inertia
+    }
+
+    /// Visual flight effort, synchronized to the inherited moving wing foils.
+    pub fn flight_effort(self, phase: f32) -> f32 {
+        if !phase.is_finite() {
+            return 1.0;
+        }
+        let (drive, mass) =
+            self.wings
+                .iter()
+                .flatten()
+                .fold((0.0_f32, 0.0_f32), |(drive, mass), gene| {
+                    let area = gene.length_px() * gene.physical_count() as f32;
+                    let stroke = crate::resonance::wing_stroke(gene, phase);
+                    (
+                        drive + area * (0.74 + 0.47 * (-stroke).max(0.0)),
+                        mass + area,
+                    )
+                });
+        if mass > 0.0 {
+            drive / mass
+        } else {
+            1.0
+        }
     }
 
     /// Advance filtered steering velocity. Different actuators have distinct
@@ -123,7 +162,9 @@ impl Propulsion {
                 _ => 0.85 + 0.3 * self.sweep,
             };
         let lateral = gait.1 * self.sweep + self.bias;
-        let desired = (direction * longitudinal + direction.perp() * lateral) * drive;
+        let desired = (direction * (longitudinal * self.flight_effort(phase))
+            + direction.perp() * lateral)
+            * drive;
         let response = 1.0 - (-dt * gait.2 / (0.7 + self.inertia)).exp();
         current.lerp(desired, response)
     }

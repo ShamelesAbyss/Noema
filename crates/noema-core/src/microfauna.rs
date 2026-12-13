@@ -38,6 +38,10 @@ impl Form {
         Self::Dragonfly,
     ];
 
+    pub fn airborne(self) -> bool {
+        matches!(self, Self::Gnat | Self::Moth | Self::Dragonfly)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Ant => "Ant",

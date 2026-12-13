@@ -58,6 +58,11 @@ pub fn chambers(
     (result, count)
 }
 
+/// Signed wing stroke from the same oscillator used by flight thrust.
+pub fn wing_stroke(gene: &AppendageGene, phase: f32) -> f32 {
+    (phase * (1.45 + f32::from(gene.speed) / 98.0) + f32::from(gene.phase) / 30.0).sin()
+}
+
 /// One physical foil. Front/back wing geometry remains attached to the same
 /// segment the gene uses for propulsive surface area.
 pub fn foil(
@@ -69,14 +74,15 @@ pub fn foil(
 ) -> [Vec2; MAX_WING_PARTS] {
     let axis = Vec2::from_angle(node.angle);
     let across = axis.perp() * if left { -1.0 } else { 1.0 };
-    let tick = phase * (1.45 + f32::from(gene.speed) / 98.0) + f32::from(gene.phase) / 30.0;
-    let dip = tick.sin();
-    let span = gene.length_px() * (0.67 + 0.30 * dip.abs());
+    let dip = wing_stroke(gene, phase);
+    let span = gene.length_px() * (0.78 + 0.20 * dip);
+    let sweep = 0.19 * dip;
+
     let arc = 0.11 + aspect * 0.23;
     let taper = (f32::from(gene.curl) - 128.0) / 255.0;
     let root = node.pos + across * node.width * 0.30;
-    let leading = root + across * span * 0.46 + axis * span * (arc + taper * 0.09);
-    let tip = root + across * span + axis * span * (0.14 + dip * 0.085 - taper * 0.11);
+    let leading = root + across * span * 0.46 + axis * span * (arc + taper * 0.09 + sweep * 0.54);
+    let tip = root + across * span + axis * span * (0.14 + sweep - taper * 0.11);
     let aft = root + across * span * (0.42 + 0.09 * dip) - axis * span * (0.14 + aspect * 0.27);
     [root, leading, tip, aft]
 }

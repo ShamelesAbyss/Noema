@@ -169,6 +169,12 @@ for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "cons
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
 scope_shots = [capture / f"anima-scope-{name}.png" for name in ("whole", "moth", "beetle")]
 assert len({hashlib.sha256(p.read_bytes()).digest() for p in scope_shots}) == 3
+motion = json.loads((capture / "anima-motion-audit.json").read_bytes())
+assert motion["schema"] == "noema.motion-audit.v1" and motion["samples"] == 360
+assert [s["name"] for s in motion["specimens"]] == ["Ant", "Centipede", "Spider", "Dragonfly"]
+assert all(all(hits >= 3 for hits in s["footfalls"]) for s in motion["specimens"][:3])
+assert all(hits == 0 for hits in motion["specimens"][-1]["footfalls"])
+assert motion["specimens"][-1]["wing_span_range"] > 10
 atlas = json.loads((capture / "anima-circuit-atlas.json").read_bytes())
 assert atlas["schema"] == "noema.circuit-atlas.v1"
 assert len(atlas["chambers"]) == 4 and len(atlas["network"]["contacts"]) > 15
@@ -215,7 +221,7 @@ with wave.open(str(brush), "rb") as sample:
     assert sum(abs(l-r) > 170 for l,r in zip(pcm[::2],pcm[1::2])) > 2000
 files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav",
-                capture / "anima-circuit-atlas.json", *portraits, *genomes, brush])
+                capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

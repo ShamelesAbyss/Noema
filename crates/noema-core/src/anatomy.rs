@@ -115,6 +115,8 @@ pub struct BodyRig {
     birth_scale: f32,
     development_enabled: bool,
     coherent_chain: bool,
+    microfauna: Option<crate::microfauna::Form>,
+    gait_phase: f32,
 }
 
 impl BodyRig {
@@ -164,7 +166,8 @@ impl BodyRig {
                 node.angle += segment.local_angle();
             }
         }
-        let coherent_chain = crate::microfauna::Form::identify(genome).is_some();
+        let microfauna = crate::microfauna::Form::identify(genome);
+        let coherent_chain = microfauna.is_some();
         if coherent_chain {
             let grained = Vec2::new(1.0, 0.0);
             for i in 1..nodes.len() {
@@ -192,6 +195,8 @@ impl BodyRig {
             birth_scale: scale,
             development_enabled: false,
             coherent_chain,
+            microfauna,
+            gait_phase: 0.0,
         }
     }
 
@@ -303,6 +308,12 @@ impl BodyRig {
         // Update IK limbs and collect landed footsteps
         let mut active_steps = self.limbs.iter().filter(|l| l.is_stepping).count();
         let max_concurrent_steps = (self.limbs.len() / 2).clamp(2, 6);
+        let speed = vel.length();
+        if speed > 3.0 {
+            self.gait_phase =
+                (self.gait_phase + dt_c * (1.1 + speed / 75.0).clamp(1.1, 4.0)).rem_euclid(1.0);
+        }
+        let mut leg_ordinals = [0_usize; 2];
 
         for l_idx in 0..self.limbs.len() {
             let node_idx = self.limbs[l_idx].node_idx.min(self.nodes.len() - 1);
@@ -335,6 +346,65 @@ impl BodyRig {
             limb.excite_knee = (limb.excite_knee - dt_c * 2.5).max(0.0);
             limb.excite_ankle = (limb.excite_ankle - dt_c * 2.5).max(0.0);
             limb.excite_foot = (limb.excite_foot - dt_c * 2.5).max(0.0);
+
+            if let Some(form) = self.microfauna {
+                let side = usize::from(limb.side > 0.0);
+                let rank = leg_ordinals[side];
+                leg_ordinals[side] += 1;
+                let reach = reach.max(1.0);
+                // Stagger hip sockets along the torso even when more than one
+                // pair shares the exact same inherited segment.
+                let fan = (limb.rest_forward / limb.rest_reach.max(1.0)).clamp(-0.9, 0.9);
+                limb.hip_pos += forward * (seg.length * fan * 0.23);
+                if form.airborne() {
+                    let tremor = (phase * 1.9 + rank as f32 * 0.34).sin() * 0.045;
+                    let tucked = limb.hip_pos + right * (limb.side * reach * (0.43 + tremor))
+                        - forward * (reach * (0.73 + rank as f32 * 0.04));
+                    limb.foot_pos = limb.foot_pos.lerp(tucked, 1.0 - (-dt_c * 17.0).exp());
+                    limb.is_stepping = false;
+                    limb.step_prog = 1.0;
+                } else {
+                    let offset = if form == crate::microfauna::Form::Centipede {
+                        rank as f32 * 0.145 + side as f32 * 0.42
+                    } else {
+                        ((rank + side) % 2) as f32 * 0.5
+                    };
+                    let cadence = (self.gait_phase + offset).rem_euclid(1.0);
+                    let neutral = limb.hip_pos
+                        + right * (limb.side * reach * 0.96)
+                        + forward * (limb.rest_forward * reveal);
+                    let travel = vel.normalize_or_zero() * (speed * 0.105).min(reach * 0.44);
+                    let ideal = neutral + travel;
+                    if limb.is_stepping {
+                        limb.step_prog += dt_c * (6.2 + speed / 23.0).clamp(6.2, 13.0);
+                        let t = limb.step_prog.min(1.0);
+                        let eased = t * t * (3.0 - 2.0 * t);
+                        limb.foot_pos = limb.step_start.lerp(limb.step_target, eased)
+                            + right * (limb.side * reach * 0.21 * (t * std::f32::consts::PI).sin());
+                        if t >= 1.0 {
+                            limb.foot_pos = limb.step_target;
+                            limb.is_stepping = false;
+                            limb.excite_foot = 0.75;
+                            active_steps = active_steps.saturating_sub(1);
+                            landed.push(l_idx);
+                        }
+                    } else {
+                        let error = limb.foot_pos.distance(ideal);
+                        let timely = speed > 4.0 && cadence < 0.32 && error > reach * 0.23;
+                        let recovery = limb.hip_pos.distance(limb.foot_pos) > reach * 1.40
+                            || (speed < 4.0 && error > reach * 0.55);
+                        if (timely || recovery) && active_steps < max_concurrent_steps {
+                            limb.is_stepping = true;
+                            limb.step_prog = 0.0;
+                            limb.step_start = limb.foot_pos;
+                            limb.step_target = ideal;
+                            active_steps += 1;
+                        }
+                    }
+                }
+                solve_arthropod(limb, reach, right);
+                continue;
+            }
 
             let gait_wave = match genome.locomotion {
                 LocomotionStyle::PeristalticTumble => {
@@ -1325,6 +1395,29 @@ fn build_tendrils(
     }
 }
 
+/// Finite-length femur/tibia with a shorter tarsus. Planting holds the
+/// world-space foot until a turn or acceleration exceeds geometric reach.
+fn solve_arthropod(limb: &mut ArticulatedLimb, reach: f32, right: Vec2) {
+    let femur = reach * 0.70;
+    let tibia = reach * 0.61;
+    let tarsus = reach * 0.15;
+    let delta = limb.foot_pos - limb.hip_pos;
+    let span = delta.length();
+    let axis = if span > 0.0001 {
+        delta / span
+    } else {
+        right * limb.side
+    };
+    let d = (span - tarsus).clamp((femur - tibia) + 0.001, femur + tibia - 0.001);
+    let along = ((femur * femur - tibia * tibia + d * d) / (2.0 * d)).clamp(-femur, femur);
+    let rise = (femur * femur - along * along).max(0.0).sqrt();
+    limb.knee_pos = limb.hip_pos + axis * along + axis.perp() * (limb.side * rise);
+    limb.ankle_pos = limb.hip_pos + axis * d;
+    if span < d + tarsus - 0.001 || span > d + tarsus + 0.001 {
+        limb.foot_pos = limb.ankle_pos + axis * tarsus;
+    }
+}
+
 fn update_chain_nodes(
     genome: &Genome,
     nodes: &mut [BodyNode],
@@ -1671,5 +1764,35 @@ mod development_tests {
             dimensions,
             (rig.nodes.len(), rig.limbs.len(), rig.tendrils.len())
         );
+    }
+
+    #[test]
+    fn arthropod_joints_keep_bone_lengths_with_planting_and_no_flight_footsteps() {
+        use crate::microfauna::Form;
+        for form in Form::PRISM {
+            let g = Form::generate(form, 8114);
+            let mut rig = BodyRig::from_genome(&g, Vec2::ZERO, 1.0);
+            let mut landed = Vec::new();
+            let mut count = 0;
+            for f in 0..240 {
+                let angle = f as f32 * 0.005;
+                rig.update_kinematics_into(
+                    &g,
+                    1.0 / 60.0,
+                    angle * 10.0,
+                    Vec2::from_angle(angle) * 62.0,
+                    1.0,
+                    &mut landed,
+                );
+                count += landed.len();
+                for l in &rig.limbs {
+                    let reach = l.rest_reach.max(1.0);
+                    assert!((l.hip_pos.distance(l.knee_pos) - reach * 0.70).abs() < 0.015);
+                    assert!((l.knee_pos.distance(l.ankle_pos) - reach * 0.61).abs() < 0.015);
+                    assert!((l.ankle_pos.distance(l.foot_pos) - reach * 0.15).abs() < 0.015);
+                }
+            }
+            assert_eq!(count == 0, form.airborne(), "{form:?} has {count} contacts");
+        }
     }
 }
