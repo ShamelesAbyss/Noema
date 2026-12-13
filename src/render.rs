@@ -1216,7 +1216,13 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
             crawler.hex_seed(),
             crawler.genome.generator_version
         ),
-        format!("Individual: {}", crawler.individual_id.short()),
+        format!(
+            "Individual: {} | reply partners: {}",
+            crawler.individual_id.short(),
+            crawler
+                .reply_evidence
+                .active_partners(crawler.profile.age_seconds)
+        ),
         origin_str,
         format!("Topology: {}", crawler.genome.topology.label()),
         format!(

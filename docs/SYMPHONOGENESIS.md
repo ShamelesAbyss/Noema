@@ -391,3 +391,21 @@ block automatic replacement rather than silently merging individuals.
 Portable DNA, browser genomes, and the 1,111 founding genomes are
 unchanged. Summoning a bare DNA bundle creates a new instance. Signet
 does not yet persist relationships or learned neural state.
+
+### Refrain · a reply survives the restart
+
+An accepted final reply is now evidence about one specific partner.
+Merely making sound, being nearby, or offering an unanswered invitation
+does not earn it. Refrain stores at most eight partners per specimen
+and eight remembered replies per partner, with a 600-second simulated
+age horizon. Three completed replies in each direction can sustain a
+small reciprocal Accord movement bias after restart, only while both
+specimens independently choose to socialize. Missing answers, expired
+answers, manual guidance, and lookalike genomes cannot activate it.
+
+Refrain keeps separate directed records, not a universal friendship
+score. It never restores audio handles, pending replies, current neural
+state, claim trust, or web targets. This desktop record lives beside
+the local individual identity, not in DNA, browser exports, or offspring.
+No offline wall time is counted. The staged native witness verifies
+unilateral, reciprocal, save-and-restore, expiry, and same-DNA controls.

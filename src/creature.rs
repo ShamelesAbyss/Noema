@@ -2,6 +2,7 @@ use crate::audio::{NodeSoundKind, SoundEngine};
 use crate::individual::IndividualId;
 use crate::lexicon::LexiconEngine;
 use crate::persistence::unix_timestamp_now;
+use crate::refrain::Refrain;
 use crate::wayfinder::Lead;
 use crate::web::{KnowledgeWeb, WordState, WordStyle};
 use ::rand::Rng;
@@ -82,6 +83,7 @@ pub(crate) type PeerPosition = (u64, MqVec2);
 #[derive(Clone, Copy)]
 struct PendingVoice {
     speaker: u64,
+    individual: IndividualId,
     phrase: phoneme::Phrase,
     remaining: f32,
 }
@@ -107,6 +109,7 @@ pub struct Crawler {
     pub(crate) thought: [f32; HIDDEN],
     voice_id: u64,
     pub(crate) individual_id: IndividualId,
+    pub(crate) reply_evidence: Refrain,
     ear_memory: EarMemory,
     last_speaker: Option<u64>,
     trust: VoiceTrust,
@@ -236,12 +239,17 @@ impl Crawler {
         let mut specimen = Self::from_bundle(active.bundle, spawn_pos);
         if let Some(id) = active.individual_id {
             specimen.individual_id = id;
+            specimen.reply_evidence = active.reply_evidence_v1;
         }
         specimen
     }
 
     pub fn to_active(&self) -> crate::persistence::ActiveSpecimen {
-        crate::persistence::ActiveSpecimen::new(self.to_bundle(), self.individual_id)
+        crate::persistence::ActiveSpecimen::new(
+            self.to_bundle(),
+            self.individual_id,
+            self.reply_evidence.clone(),
+        )
     }
 
     pub fn from_genome_and_profile(
@@ -262,6 +270,7 @@ impl Crawler {
             thought: [0.; HIDDEN],
             voice_id: NEXT_VOICE_ID.fetch_add(1, Ordering::Relaxed),
             individual_id: IndividualId::fresh(),
+            reply_evidence: Refrain::default(),
             ear_memory: EarMemory::default(),
             last_speaker: None,
             trust: VoiceTrust::default(),
@@ -518,12 +527,21 @@ impl Crawler {
         let Some(&(_, source)) = peers.iter().find(|(id, _)| *id == call.speaker) else {
             return;
         };
-        self.hear_from(
-            call.speaker,
-            call.phrase,
-            self.head_pos().distance(source),
-            Some(to_core(source)),
-        );
+        if self
+            .hear_from(
+                call.speaker,
+                call.phrase,
+                self.head_pos().distance(source),
+                Some(to_core(source)),
+            )
+            .is_some()
+        {
+            self.reply_evidence.answered(
+                self.individual_id,
+                call.individual,
+                self.profile.age_seconds,
+            );
+        }
     }
 
     fn ready_for_autonomy(&self) -> bool {
@@ -1526,8 +1544,16 @@ pub(crate) fn advance_accord(crawlers: &mut [Crawler], dt: f32) -> [Option<Accor
             }
             let echo = |c: &Crawler, peer| c.ear_memory.recall(peer, c.profile.age_seconds);
             let (left, right) = (echo(one, two.voice_id), echo(two, one.voice_id));
-            let strength = left.familiarity.min(right.familiarity);
-            if left.meetings.min(right.meetings) < 3 || strength <= 0.22 {
+            let live = left.familiarity.min(right.familiarity);
+            let durable = one
+                .reply_evidence
+                .strength(two.individual_id, one.profile.age_seconds)
+                .min(
+                    two.reply_evidence
+                        .strength(one.individual_id, two.profile.age_seconds),
+                );
+            let strength = live.max(durable);
+            if strength <= 0.22 {
                 continue;
             }
             for (from, to) in [(a, b), (b, a)] {
@@ -1680,6 +1706,7 @@ fn exchange_tones(
             b.pulse_phrase(cue, phrase, starts);
             a.pending_hear = Some(PendingVoice {
                 speaker: b.voice_id,
+                individual: b.individual_id,
                 phrase,
                 remaining: starts + f32::from(phrase.offset_ms(2)) * 0.001,
             });
@@ -1787,6 +1814,99 @@ pub(crate) fn capture_turn_floor(out: &std::path::Path) {
     std::fs::write(
         out.join("symphony-local-turns.json"),
         serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
+}
+
+/// Exercise the real receipt, on-disk restore and movement paths in an isolated
+/// fixture. Deliberately schedule known phrases to make the controls comparable.
+pub(crate) fn capture_refrain(out: &std::path::Path) {
+    let mk = |x| Crawler::from_seed(334, MqVec2::new(x, 0.));
+    let mut peers = [mk(0.), mk(180.), mk(285.)];
+    let contacts = [
+        (peers[0].voice_id, peers[0].head_pos()),
+        (peers[1].voice_id, peers[1].head_pos()),
+    ];
+    let ids = peers.each_ref().map(|c| c.individual_id);
+    for one in &mut peers {
+        one.intent = Intent::Socialize;
+    }
+    let stage = |listener: &mut Crawler, source: usize, t: f64, ears: &[PeerPosition]| {
+        listener.profile.age_seconds = t;
+        listener.pending_hear = Some(PendingVoice {
+            speaker: contacts[source].0,
+            individual: ids[source],
+            phrase: phoneme::compose(&listener.genome, Cue::Greet, 0.),
+            remaining: 0.1,
+        });
+        listener.tick_reception(0.11, ears);
+    };
+    // One missing and one out-of-range source do not earn credit.
+    stage(&mut peers[0], 1, 0., &[]);
+    let far = [(contacts[1].0, MqVec2::new(700., 0.))];
+    stage(&mut peers[0], 1, 1., &far);
+    assert!(peers[0].reply_evidence.is_empty());
+    for age in [5., 10., 15.] {
+        stage(&mut peers[0], 1, age, &contacts);
+    }
+    let one_way = advance_accord(&mut peers, 0.033).iter().flatten().count();
+    for age in [5., 10., 15.] {
+        stage(&mut peers[1], 0, age, &contacts);
+    }
+    let before = advance_accord(&mut peers, 0.033).iter().flatten().count();
+    let store =
+        crate::persistence::PersistenceStore::with_root(out.join("refrain-fixture-storage"));
+    let collection = crate::persistence::SavedCollection {
+        active_sanctuary: peers.iter().map(Crawler::to_active).collect(),
+        ..Default::default()
+    };
+    store.save_collection(&collection).unwrap();
+    let restored = store.load_collection().unwrap();
+    let mut restored: Vec<_> = restored
+        .active_sanctuary
+        .into_iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let mut c = Crawler::from_active(a, MqVec2::new([0., 180., 285.][i], 0.));
+            c.intent = Intent::Socialize;
+            c
+        })
+        .collect();
+    for (i, c) in restored.iter().enumerate() {
+        assert_eq!(c.individual_id, ids[i]);
+        assert!(c.remembered_voice().meetings == 0 && c.pending_hear.is_none());
+    }
+    assert_ne!(restored[0].voice_id, contacts[0].0);
+    assert_ne!(restored[1].voice_id, contacts[1].0);
+    let after = advance_accord(&mut restored, 0.033);
+    let restored_strength = after.iter().flatten().next().unwrap().strength;
+    let unrecognized_copy = restored[2].vel.length();
+    for c in &mut restored {
+        c.profile.age_seconds += crate::refrain::RETENTION;
+    }
+    let expired = advance_accord(&mut restored, 0.033)
+        .iter()
+        .flatten()
+        .count();
+    assert_eq!(
+        [one_way, before, after.iter().flatten().count(), expired],
+        [0, 1, 1, 0]
+    );
+    assert_eq!(unrecognized_copy, 0.);
+    let data = serde_json::json!({
+        "schema": "noema.refrain.v1",
+        "one_way_links": one_way,
+        "before_restart_links": before,
+        "after_restart_links": after.iter().flatten().count(),
+        "after_expiry_links": expired,
+        "fresh_routing_handles": true,
+        "transient_hearing_restored": false,
+        "same_dna_control_velocity": unrecognized_copy,
+        "restored_strength": restored_strength
+    });
+    std::fs::write(
+        out.join("symphony-refrain.json"),
+        serde_json::to_vec_pretty(&data).unwrap(),
     )
     .unwrap();
 }
@@ -2360,6 +2480,7 @@ mod tests {
         let phrase = phoneme::compose(&genome, Cue::Greet, 0.);
         let pending = PendingVoice {
             speaker: 391,
+            individual: IndividualId::fresh(),
             phrase,
             remaining: 0.5,
         };

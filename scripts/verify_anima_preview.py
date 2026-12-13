@@ -374,6 +374,11 @@ da, db, dc = accord["velocity_delta"]
 assert 0.1 < da < 1.2 and abs(da - db) < 1e-5 and dc == 0
 accord_png = (capture / "symphony-accord.png").read_bytes()
 assert accord_png.startswith(bytes.fromhex("89504e470d0a1a0a")) and len(accord_png) > 12000
+refrain = json.loads((capture / "symphony-refrain.json").read_bytes())
+assert refrain["schema"] == "noema.refrain.v1"
+assert [refrain[k] for k in ("one_way_links","before_restart_links","after_restart_links","after_expiry_links")] == [0,1,1,0]
+assert refrain["fresh_routing_handles"] and not refrain["transient_hearing_restored"]
+assert refrain["same_dna_control_velocity"] == 0 and 0.22 < refrain["restored_strength"] <= 0.48
 pressure = json.loads((capture / "symphony-countervoice.json").read_bytes())
 assert pressure["schema"] == "noema.countervoice.v1" and pressure["transient_events"] > 500
 assert pressure["protected_voice_limit"] == 18 and pressure["pool_size"] == 48
@@ -395,7 +400,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
                 capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
                 capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", capture / "symphony-local-turns.json",
-                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", *portraits, *genomes, brush])
+                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

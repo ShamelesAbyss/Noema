@@ -8,6 +8,7 @@ mod microfauna_view;
 mod motion_study;
 mod navigation;
 mod persistence;
+mod refrain;
 mod render;
 mod sound_scope;
 mod trail;
@@ -68,6 +69,13 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-refrain") {
+        let path =
+            std::path::PathBuf::from(args.next().expect("Supply an isolated output directory"));
+        std::fs::create_dir_all(&path).expect("Create output directory");
+        creature::capture_refrain(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-accord") {
         let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
         std::fs::create_dir_all(&path).expect("Create output directory");
@@ -1478,6 +1486,7 @@ async fn main() {
                     creature::capture_symphony(std::path::Path::new(out_dir));
                     creature::capture_turn_floor(std::path::Path::new(out_dir));
                     creature::capture_accord(std::path::Path::new(out_dir));
+                    creature::capture_refrain(std::path::Path::new(out_dir));
                     audio::capture_voice_pressure(
                         &std::path::Path::new(out_dir).join("symphony-countervoice.json"),
                     );
