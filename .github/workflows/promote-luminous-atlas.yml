@@ -1,0 +1,143 @@
+name: Promote verified Luminous Atlas v0.7.0
+
+on:
+  push:
+    branches: [release/luminous-atlas-v0.7.0]
+    paths: [.github/workflows/promote-luminous-atlas.yml]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: noema-luminous-atlas-v070-promotion
+
+jobs:
+  promote:
+    if: github.repository == 'ShamelesAbyss/Noema' && github.ref == 'refs/heads/release/luminous-atlas-v0.7.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ShamelesAbyss/Noema
+      SOURCE: 090a71bfb314a1ac90922b8b9263377d1d675b96
+      TAG: v0.7.0
+    steps:
+      - name: Pin the tested source and download the proven build archives
+        shell: bash
+        run: |
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" = "$SOURCE"
+          test "$(gh api "repos/$REPO/actions/runs/49058480697" --jq '[.head_sha,.conclusion]|join(" ")')" = "$SOURCE success"
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite an existing release' >&2; exit 1
+          fi
+          tags="$(gh api "repos/$REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')"
+          test -z "$tags"
+          gh api "repos/$REPO/actions/artifacts/16652573247/zip" > windows.zip
+          gh api "repos/$REPO/actions/artifacts/16651704731/zip" > linux.zip
+          printf '%s\n' '24a26a9ddf3b237fab19b32f100345420e282f46aaee9bfbd850758377fe7c41  windows.zip' '0b2990bd692267bdba667c7b4c6b54ea367658cc2642c55edca8821303f0cf0b  linux.zip' | sha256sum -c
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$REPO/contents/.github/releases/$TAG.md?ref=$SOURCE" > notes.md
+          test -s notes.md
+      - name: Verify payloads, preserve the tested bytes, and build the specimen gallery
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from io import BytesIO
+          import json, os, tarfile
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+
+          sha = os.environ["SOURCE"]
+          dist = Path("dist")
+          dist.mkdir()
+          marker = b"## In Loving Memory of Ashlan Haley Rapponotti"
+          dedication = "8b08fab48d624cf645e50f0b0608131b971b5297913e2a86d2bc3fb3aaf83869"
+          content = {}
+          manifest = {}
+          for platform in ("windows", "linux"):
+              with ZipFile(platform + ".zip") as outer:
+                  assert outer.testzip() is None
+                  meta = json.loads(outer.read(f"review-manifest-{platform}-x64.json"))
+                  assert meta["commit"] == sha and meta["version"] == "0.7.0"
+                  assert meta["dedication_sha256"] == dedication
+                  assert len(meta["assets"]) == 37
+                  hashes = {}
+                  for item in meta["assets"]:
+                      name = item["path"]
+                      data = outer.read(name)
+                      assert len(data) == item["bytes"] and sha256(data).hexdigest() == item["sha256"]
+                      hashes[name] = item["sha256"]
+                      if name.startswith("NOEMA-Anima-0.7.0-"):
+                          assert name.count("/") == 0
+                          content[name] = data
+                  lines = outer.read("preview-sha256.txt").decode().splitlines()
+                  assert len(lines) == len(hashes) and hashes == dict(
+                      (name, checksum) for checksum, name in (line.split(maxsplit=1) for line in lines)
+                  )
+                  if platform == "linux":
+                      prefix = "capture/open-circuits/"
+                      gallery = {name.removeprefix(prefix): outer.read(name) for name in hashes if name.startswith(prefix)}
+                      assert sum(n.endswith(".png") for n in gallery) == sum(n.endswith(".noema.json") for n in gallery) == 10
+                      assert {"Open-Circuits-Brush.wav"} <= gallery.keys() and len(gallery) == 21
+                      for name in ("anima-scope-whole.png", "anima-scope-moth.png", "anima-scope-beetle.png", "anima-circuit-atlas.json", "anima-contact-choir.wav"):
+                          gallery[name] = outer.read("capture/" + name)
+                      atlas = json.loads(gallery["anima-circuit-atlas.json"])
+                      assert atlas["schema"] == "noema.circuit-atlas.v1" and any(route["bridge"] for route in atlas["network"]["routes"])
+                      assert all("/" not in n and n not in ("", ".", "..") for n in gallery)
+                      with ZipFile(dist / "NOEMA-0.7.0-luminous-atlas-field-kit.zip", "w", compression=ZIP_DEFLATED) as z:
+                          for name, data in sorted(gallery.items()):
+                              z.writestr(name, data)
+                          z.writestr("RELEASE-NOTES.md", Path("notes.md").read_bytes())
+          prefix = "NOEMA-Anima-0.7.0-"
+          suffixes = ("windows-x64.zip", "windows-x64.exe", "linux-x64.tar.gz", "chromium-extension.zip")
+          assert set(content) == {prefix + s for s in suffixes}
+          notes = Path("notes.md").read_bytes()
+          with ZipFile(BytesIO(content[prefix + "windows-x64.zip"])) as z:
+              assert z.testzip() is None and z.read("noema.exe") == content[prefix + "windows-x64.exe"]
+              assert z.read("RELEASE-NOTES.md").replace(b"\r\n", b"\n") == notes
+              windows_readme = z.read("README.md")
+          with tarfile.open(fileobj=BytesIO(content[prefix + "linux-x64.tar.gz"])) as tar:
+              assert tar.getmember("noema").mode == 0o755 and tar.extractfile("noema").read(4) == b"\x7fELF"
+              assert tar.extractfile("README.md").read() == windows_readme
+              assert tar.extractfile("RELEASE-NOTES.md").read() == notes
+          assert windows_readme.count(marker) == 1
+          assert sha256(windows_readme[windows_readme.index(marker):]).hexdigest() == dedication
+          with ZipFile(BytesIO(content[prefix + "chromium-extension.zip"])) as z:
+              assert z.testzip() is None
+              assert json.loads(z.read("manifest.json"))["version"] == "0.7.0"
+              assert z.read("RELEASE-NOTES.md") == notes
+          for suffix in suffixes:
+              (dist / ("NOEMA-0.7.0-" + suffix)).write_bytes(content[prefix + suffix])
+          for path in sorted(dist.iterdir()):
+              manifest[path.name] = sha256(path.read_bytes()).hexdigest()
+          (dist / "release-manifest.json").write_text(json.dumps({
+              "version": "0.7.0", "commit": sha, "verification_run": 49058480697,
+              "memorial_sha256": dedication, "asset_sha256": manifest
+          }, indent=2) + "\n")
+          PY
+          (cd dist && sha256sum NOEMA-* release-manifest.json > SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
+      - name: Upload and verify a draft before publishing
+        shell: bash
+        run: |
+          for attempt in {1..40}; do
+            ci="$(gh api "repos/$REPO/actions/runs?head_sha=$SOURCE&event=push" --jq '[.workflow_runs[] | select(.name == "NOEMA CI" and .head_branch == "main")][0].conclusion // empty')"
+            if [[ "$ci" == success ]]; then break; fi
+            if [[ -n "$ci" ]]; then echo "Main CI did not pass: $ci" >&2; exit 1; fi
+            sleep 9
+          done
+          test "$ci" = success
+          gh release create "$TAG" --repo "$REPO" --target "$SOURCE" --title 'NOEMA v0.7.0 | Luminous Atlas' --notes-file notes.md --draft dist/*
+          gh api "repos/$REPO/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\")" > draft.json
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          draft = json.loads(Path("draft.json").read_bytes())
+          assert draft["draft"] and not draft["prerelease"] and draft["target_commitish"] == os.environ["SOURCE"]
+          local = {p.name: (p.stat().st_size, "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()) for p in Path("dist").iterdir()}
+          remote = {asset["name"]: (asset["size"], asset["digest"]) for asset in draft["assets"] if asset["state"] == "uploaded"}
+          assert local == remote
+          PY
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" = "$SOURCE"
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+          test "$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          gh release view "$TAG" --repo "$REPO" --json isDraft,isPrerelease,url
