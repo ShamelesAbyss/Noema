@@ -485,7 +485,11 @@ pub fn draw_crawler_view(
                 _ => &[0.],
             };
             for &side in sides {
-                let phase = crawler.phase * expression.rate + expression.phase;
+                let phase = if wing {
+                    noema_core::resonance::wing_phase(gene, crawler.phase)
+                } else {
+                    crawler.phase * expression.rate + expression.phase
+                };
                 let heading = node.angle
                     + if side == 0.0 {
                         std::f32::consts::PI
@@ -495,7 +499,8 @@ pub fn draw_crawler_view(
                 let axis = Vec2::from_angle(heading);
                 let normal = Vec2::new(-axis.y, axis.x) * if side < 0.0 { -1.0 } else { 1.0 };
                 let root = to_mq(node.pos) + axis * node.width * 0.28;
-                let span = gene.length_px() * (node.width / 42.0).clamp(0.52, 1.45);
+                let projection = if wing { 0.78 + 0.20 * phase.sin() } else { 1.0 };
+                let span = gene.length_px() * (node.width / 42.0).clamp(0.52, 1.45) * projection;
                 let ribs = if wing {
                     6 + usize::from(gene.branch)
                 } else {

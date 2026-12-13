@@ -60,7 +60,11 @@ pub fn chambers(
 
 /// Signed wing stroke from the same oscillator used by flight thrust.
 pub fn wing_stroke(gene: &AppendageGene, phase: f32) -> f32 {
-    (phase * (1.45 + f32::from(gene.speed) / 98.0) + f32::from(gene.phase) / 30.0).sin()
+    wing_phase(gene, phase).sin()
+}
+
+pub fn wing_phase(gene: &AppendageGene, phase: f32) -> f32 {
+    phase * (1.45 + f32::from(gene.speed) / 98.0) + f32::from(gene.phase) / 30.0
 }
 
 /// One physical foil. Front/back wing geometry remains attached to the same
