@@ -319,11 +319,23 @@ async fn main() {
     let mut show_world_map = false;
     let (mut world_memory, mut world_warning) = match store.load_aetherium() {
         Ok(state) => (state, None),
-        Err(error) => (aetherium::Memory::default(), Some(error)),
+        Err(error) => match store.load_aetherium_backup() {
+            Ok(Some(recovered)) => (
+                recovered,
+                Some(format!("Previous checkpoint opened read-only. {error}")),
+            ),
+            Ok(None) => (aetherium::Memory::default(), Some(error)),
+            Err(backup) => (
+                aetherium::Memory::default(),
+                Some(format!("{error}; backup unavailable: {backup}")),
+            ),
+        },
     };
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = None;
+    let atlas = aetherium::Atlas::new(aetherium);
+    let mut atlas_recorder = aetherium::history::Recorder::default();
     let mut cathedral_trace: Option<(noema_core::aetherium::echo::Strike, f32)> = None;
     let mut forest = aetherium::forest::Forest::from_trail(aetherium, &trail);
     let mut stone_route: Option<(u64, Vec2, f32)> = None;
@@ -1018,6 +1030,7 @@ async fn main() {
             if is_key_pressed(KeyCode::F10) && (shift || world_mode) {
                 world_mode = !world_mode;
                 show_world_map = false;
+                atlas_recorder = aetherium::history::Recorder::default();
                 cathedral_trace = None;
                 stone_route = None;
                 forest.selected = None;
@@ -1031,7 +1044,7 @@ async fn main() {
                         |problem| format!("AETHERIUM in-memory only: {problem}"),
                     );
                 } else {
-                    if let Err(error) = store.save_aetherium(world_memory) {
+                    if let Err(error) = store.save_aetherium(&world_memory) {
                         world_warning = Some(error);
                     }
                     navigation.home();
@@ -1055,7 +1068,7 @@ async fn main() {
             }
             if world_mode && is_key_pressed(KeyCode::Y) {
                 world_memory.field_disabled = !world_memory.field_disabled;
-                if let Err(error) = store.save_aetherium(world_memory) {
+                if let Err(error) = store.save_aetherium(&world_memory) {
                     world_warning = Some(error.clone());
                     toast_message = error;
                     toast_timer = 4.;
@@ -1081,7 +1094,7 @@ async fn main() {
                         .filter(|_| world_memory.has_site(stone.id))
                         .cloned()
                     {
-                        if let Err(error) = store.save_aetherium(world_memory) {
+                        if let Err(error) = store.save_aetherium(&world_memory) {
                             world_warning = Some(error);
                         }
                         world_mode = false;
@@ -1367,10 +1380,12 @@ async fn main() {
         }
         if world_mode {
             let mut heads = [Vec2::ZERO; 8];
-            for (slot, specimen) in heads.iter_mut().zip(&crawlers) {
+            let mut tracked = [(0, Vec2::ZERO); 8];
+            for ((slot, tel), specimen) in heads.iter_mut().zip(&mut tracked).zip(&crawlers) {
                 *slot = specimen.head_pos();
-                world_memory.visit(aetherium::region(aetherium, *slot));
+                *tel = (specimen.voice_id(), *slot);
             }
+            atlas_recorder.observe(&mut world_memory, aetherium, &tracked, dt);
             if forest.observe(
                 &heads[..crawlers.len().min(heads.len())],
                 dt,
@@ -1400,7 +1415,7 @@ async fn main() {
         if autosave_timer >= 12.0 {
             autosave_timer = 0.0;
             if world_mode {
-                if let Err(error) = store.save_aetherium(world_memory) {
+                if let Err(error) = store.save_aetherium(&world_memory) {
                     if world_warning.is_none() {
                         toast_message = error.clone();
                         toast_timer = 4.;
@@ -1521,8 +1536,8 @@ async fn main() {
         }
         if world_mode && show_world_map {
             aetherium::map(
-                aetherium,
-                world_memory,
+                &atlas,
+                &world_memory,
                 cam_target,
                 crawlers.iter().map(Crawler::head_pos),
                 Vec2::new(sw * 0.5, sh * 0.5),

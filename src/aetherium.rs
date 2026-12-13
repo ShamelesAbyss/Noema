@@ -1,6 +1,7 @@
 //! Opt-in native world presentation. Live state is separate from companion DNA.
 pub mod echo;
 pub mod forest;
+pub mod history;
 mod shelter;
 
 use crate::{creature::Crawler, persistence::AppSettings, visual::View, web::KnowledgeWeb};
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 pub use noema_core::aetherium::DEFAULT_SEED;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Memory {
     schema: u32,
     pub seed: u64,
@@ -27,6 +28,10 @@ pub struct Memory {
     surveyed: [u64; 24],
     #[serde(default)]
     pub field_disabled: bool,
+    #[serde(default)]
+    cycle: u32,
+    #[serde(default)]
+    history: Vec<history::Visit>,
 }
 impl Default for Memory {
     fn default() -> Self {
@@ -37,14 +42,17 @@ impl Default for Memory {
             visited: 0,
             surveyed: [0; 24],
             field_disabled: false,
+            cycle: 0,
+            history: Vec::new(),
         }
     }
 }
 impl Memory {
-    pub fn valid(self) -> bool {
+    pub fn valid(&self) -> bool {
         self.schema == 1
             && (0. ..240.).contains(&self.clock)
             && self.visited < 32
+            && history::valid(&self.history, self.cycle, self.clock)
             && self
                 .surveyed
                 .iter()
@@ -69,9 +77,19 @@ impl Memory {
     }
 
     pub fn advance(&mut self, dt: f32) {
-        self.clock = (self.clock + dt.clamp(0., 0.04)).rem_euclid(240.);
+        if !dt.is_finite() {
+            return;
+        }
+        let next = self.clock + dt.clamp(0., 0.04);
+        if next >= 240. {
+            if self.cycle == u32::MAX {
+                return;
+            }
+            self.cycle += 1;
+        }
+        self.clock = next.rem_euclid(240.);
     }
-    fn has(self, r: Region) -> bool {
+    fn has(&self, r: Region) -> bool {
         self.visited & (1 << r as u8) != 0
     }
     pub fn visit(&mut self, r: Region) {
@@ -478,9 +496,27 @@ pub fn chart_size(screen: Vec2) -> f32 {
     (screen.x.min(screen.y) * 0.63).max(140.)
 }
 
-pub fn map(
+const ATLAS_GRID: usize = 44;
+pub struct Atlas {
     world: World,
-    memory: Memory,
+    tiles: [Region; ATLAS_GRID * ATLAS_GRID],
+}
+impl Atlas {
+    pub fn new(world: World) -> Self {
+        let cells = ATLAS_GRID as f32;
+        let unit = 2. * RADIUS / cells;
+        let tiles = std::array::from_fn(|i| {
+            let x = (i % ATLAS_GRID) as f32 + 0.5;
+            let y = (i / ATLAS_GRID) as f32 + 0.5;
+            region(world, vec2(x * unit - RADIUS, y * unit - RADIUS))
+        });
+        Self { world, tiles }
+    }
+}
+
+pub fn map(
+    atlas: &Atlas,
+    memory: &Memory,
     location: Vec2,
     creatures: impl Iterator<Item = Vec2>,
     center: Vec2,
@@ -494,52 +530,58 @@ pub fn map(
         left - 18.,
         top - 45.,
         map_size + 36.,
-        map_size + 72.,
+        map_size + 87.,
         Color::new(0.025, 0.031, 0.067, 0.97),
     );
     draw_rectangle_lines(
         left - 18.,
         top - 45.,
         map_size + 36.,
-        map_size + 72.,
+        map_size + 87.,
         1.1,
         Color::new(0.33, 0.34, 0.58, 0.85),
     );
     draw_text(
-        "AETHERIUM  /  WORLD ATLAS",
+        "AETHERIUM  /  ATLAS OF STAYS",
         left,
         top - 18.,
         21.,
         Color::new(0.80, 0.79, 1., 1.),
     );
-    let step = map_size / 44.;
-    for y in 0..44 {
-        for x in 0..44 {
-            let cell = vec2(left + x as f32 * step, top + y as f32 * step);
-            let r = region(world, (cell - center) / scale);
-            draw_rectangle(
-                cell.x,
-                cell.y,
-                step + 0.5,
-                step + 0.5,
-                pigment(r, if memory.has(r) { 0.27 } else { 0.11 }),
-            );
+    let step = map_size / ATLAS_GRID as f32;
+    for (i, &r) in atlas.tiles.iter().enumerate() {
+        let x = (i % ATLAS_GRID) as f32;
+        let y = (i / ATLAS_GRID) as f32;
+        draw_rectangle(
+            left + x * step,
+            top + y * step,
+            step + 0.5,
+            step + 0.5,
+            pigment(r, if memory.has(r) { 0.27 } else { 0.11 }),
+        );
+    }
+    for (index, entry) in memory.history.iter().enumerate() {
+        let p = pos(entry.point());
+        let glow = 0.4 + 0.6 * (index + 1) as f32 / memory.history.len() as f32;
+        draw_poly_lines(p.x, p.y, 4, 7.0, 0., 1.55, pigment(entry.region(), glow));
+        if index + 1 == memory.history.len() {
+            draw_circle_lines(p.x, p.y, 12., 1.15, pigment(entry.region(), 0.53));
         }
     }
     for r in Region::ALL {
-        let p = pos(as_mq(world.landmark(r)));
-        draw_circle(p.x, p.y, 3.4, pigment(r, 1.));
-        let label = if memory.has(r) {
-            r.name()
+        let p = pos(as_mq(atlas.world.landmark(r)));
+        let surveyed = memory.has(r);
+        if surveyed {
+            draw_circle(p.x, p.y, 3.4, pigment(r, 1.));
         } else {
-            "Unsurveyed"
-        };
+            draw_circle_lines(p.x, p.y, 3.4, 1.1, pigment(r, 0.76));
+        }
         draw_text(
-            label,
-            p.x + 5.,
+            r.name(),
+            p.x + 10.,
             p.y - 5.,
-            15.,
-            Color::new(0.87, 0.86, 1., 0.93),
+            (map_size / 39.).clamp(6., 15.),
+            Color::new(0.87, 0.86, 1., if surveyed { 0.96 } else { 0.63 }),
         );
     }
     for p in creatures
@@ -550,11 +592,31 @@ pub fn map(
     }
     let pointer = pos(location.clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS)));
     draw_circle_lines(pointer.x, pointer.y, 6., 1.2, WHITE);
+    let timestamp =
+        |v: history::Visit| format!("Day {} / {:03}s", u64::from(v.cycle()) + 1, v.second());
+    let notes = if let Some(last) = memory.history.last().copied() {
+        format!(
+            "{} remembered | Latest: {}  /  {}",
+            memory.history.len(),
+            last.region().name(),
+            timestamp(last)
+        )
+    } else {
+        "No sustained stays recorded yet. Existing survey flags are preserved.".into()
+    };
+    let footer = (map_size / 43.).clamp(5., 13.);
     draw_text(
-        "End  Close   /   Click to fly the camera   /   Dots: companions",
+        &notes,
         left,
-        top + map_size + 19.,
-        12.,
+        top + map_size + 15.,
+        footer,
+        Color::new(0.90, 0.80, 1., 1.),
+    );
+    draw_text(
+        "End close  /  Click to fly  /  Diamonds: stays  /  Dots: companions",
+        left,
+        top + map_size + 31.,
+        footer,
         Color::new(0.72, 0.75, 0.9, 1.),
     );
 }
@@ -750,10 +812,47 @@ pub async fn capture(out: &std::path::Path) {
         evidence.push(serde_json::json!({"capture":name,"clock":time,"camera":[center.x,center.y],"occupants":specimens.len()}));
         next_frame().await;
     }
+    let fixture = history::fixture(world);
+    let width = screen_width();
+    let height = screen_height();
+    clear_background(Color::new(0.015, 0.020, 0.040, 1.));
+    let camera = Camera2D {
+        target: Vec2::ZERO,
+        zoom: vec2(0.00027, 0.00027 * width / height),
+        ..Default::default()
+    };
+    set_camera(&camera);
+    terrain.draw(
+        world,
+        &shelters,
+        View::camera(&camera, width, height),
+        32.,
+        true,
+    );
+    set_default_camera();
+    map(
+        &Atlas::new(world),
+        &fixture,
+        Vec2::ZERO,
+        std::iter::empty(),
+        vec2(width * 0.5, height * 0.5),
+        chart_size(vec2(width, height)),
+    );
+    draw_text(
+        "NATIVE CAPTURE  /  STAGED DWELL FIXTURE",
+        30.,
+        48.,
+        18.,
+        WHITE,
+    );
+    get_screen_data().export_png(&out.join("atlas-of-stays.png").to_string_lossy());
+    let stays: Vec<_> = fixture.history.iter().map(|e| serde_json::json!({
+        "region":e.region().name(),"day":e.cycle()+1,"second":e.second(),"point":[e.point().x,e.point().y]
+    })).collect();
     let matched = field::measure(world, &shelters);
     let reflections: Vec<_> = strike.taps.into_iter().flatten().map(|tap|
         serde_json::json!({"delay_ms":tap.delay_ms,"gain":tap.gain,"pan":tap.pan,"via":[tap.wall.x,tap.wall.y],"path_units":tap.path_units})).collect();
-    let report = serde_json::json!({"schema":"noema.aetherium.vesper-echo.v1","cathedral_strike":{"sample_rate":44100,"dry_onset_frame":11025,"taps":reflections,"fixture":"matched native mixer with and without Cathedral taps"},"matched_rig":{"units":"x displacement in simulation units over 1 second","columns":["fields_on","fields_off"],"grove":matched[0],"open_ground":matched[1],"river":matched[2]},"seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false,"forest_sites":"illustrative waystones only; no user cache loaded"});
+    let report = serde_json::json!({"schema":"noema.aetherium.atlas-of-stays.v1","atlas":{"capture":"atlas-of-stays","fixture":"staged specimen positions; not autonomous travel","stays":stays},"cathedral_strike":{"sample_rate":44100,"dry_onset_frame":11025,"taps":reflections,"fixture":"matched native mixer with and without Cathedral taps"},"matched_rig":{"units":"x displacement in simulation units over 1 second","columns":["fields_on","fields_off"],"grove":matched[0],"open_ground":matched[1],"river":matched[2]},"seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false,"forest_sites":"illustrative waystones only; no user cache loaded"});
     std::fs::write(
         out.join("aetherium.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

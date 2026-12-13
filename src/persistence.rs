@@ -190,13 +190,16 @@ impl PersistenceStore {
         Self { root_dir }
     }
 
-    pub fn load_aetherium(&self) -> Result<crate::aetherium::Memory, String> {
-        let path = self.root_dir.join("aetherium-v1.json");
-        if fs::symlink_metadata(&path).is_ok_and(|m| m.len() > 4096) {
+    fn aetherium_backup(&self) -> PathBuf {
+        self.root_dir.join("aetherium-v1.previous.json")
+    }
+
+    fn read_aetherium(path: &Path) -> Result<Option<(crate::aetherium::Memory, Vec<u8>)>, String> {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.len() > 4096) {
             return Err("AETHERIUM state exceeds size limit; retained unchanged".into());
         }
-        let Some(raw) = read_optional(&path)? else {
-            return Ok(crate::aetherium::Memory::default());
+        let Some(raw) = read_optional(path)? else {
+            return Ok(None);
         };
         if raw.len() > 4096 {
             return Err("AETHERIUM state exceeds size limit; retained unchanged".into());
@@ -206,20 +209,50 @@ impl PersistenceStore {
         if !state.valid() {
             return Err("Unknown or invalid AETHERIUM state; retained unchanged".into());
         }
-        Ok(state)
+        Ok(Some((state, raw)))
     }
 
-    pub fn save_aetherium(&self, state: crate::aetherium::Memory) -> Result<(), String> {
-        self.load_aetherium()?;
+    pub fn load_aetherium(&self) -> Result<crate::aetherium::Memory, String> {
+        if let Some((state, _)) = Self::read_aetherium(&self.root_dir.join("aetherium-v1.json"))? {
+            Ok(state)
+        } else {
+            match fs::symlink_metadata(self.aetherium_backup()) {
+                Ok(_) => Err("AETHERIUM primary missing; retained previous checkpoint".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    Ok(crate::aetherium::Memory::default())
+                }
+                Err(e) => Err(format!("Could not check AETHERIUM recovery: {e}")),
+            }
+        }
+    }
+
+    pub fn load_aetherium_backup(&self) -> Result<Option<crate::aetherium::Memory>, String> {
+        Ok(Self::read_aetherium(&self.aetherium_backup())?.map(|(state, _)| state))
+    }
+
+    pub fn save_aetherium(&self, state: &crate::aetherium::Memory) -> Result<(), String> {
+        let path = self.root_dir.join("aetherium-v1.json");
+        let prior = Self::read_aetherium(&path)?;
+        if prior.is_none() {
+            self.load_aetherium()?;
+        }
         if !state.valid() {
             return Err("Invalid AETHERIUM state not saved".into());
         }
+        let json = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
+        if json.len() > 4096 {
+            return Err("AETHERIUM state exceeds save budget".into());
+        }
         fs::create_dir_all(&self.root_dir)
             .map_err(|e| format!("Could not create world directory: {e}"))?;
-        let json = serde_json::to_vec_pretty(&state).map_err(|e| e.to_string())?;
-        write_staged(&self.root_dir.join("aetherium-v1.json"), &json, false)
+        if let Some((_, previous)) = prior {
+            if previous == json {
+                return Ok(());
+            }
+            write_staged(&self.aetherium_backup(), &previous, false)?;
+        }
+        write_staged(&path, &json, false)
     }
-
     pub fn load_trail(&self) -> Result<crate::trail::Trail, String> {
         let path = self.root_dir.join("wikipedia-trail.json");
         if let Ok(meta) = fs::metadata(&path) {
@@ -268,7 +301,7 @@ impl PersistenceStore {
         snapshot.save_settings(settings)?;
         snapshot.save_trail(trail)?;
         if fs::symlink_metadata(self.root_dir.join("aetherium-v1.json")).is_ok() {
-            snapshot.save_aetherium(self.load_aetherium()?)?;
+            snapshot.save_aetherium(&self.load_aetherium()?)?;
         }
         let exports = self.exports_dir();
         let mut export_count = 0;
@@ -829,15 +862,41 @@ mod tests {
         let mut expected = store.load_aetherium().unwrap();
         expected.advance(0.03);
         expected.field_disabled = true;
-        store.save_aetherium(expected).unwrap();
+        store.save_aetherium(&expected).unwrap();
         assert!(store.load_aetherium().unwrap().field_disabled);
         assert_eq!(store.load_aetherium().unwrap().clock, expected.clock);
         assert!(!dir.join("collection.json").exists());
         let path = dir.join("aetherium-v1.json");
         let bad = b"{\"schema\":42}";
         fs::write(&path, bad).unwrap();
-        assert!(store.save_aetherium(expected).is_err());
+        assert!(store.save_aetherium(&expected).is_err());
         assert_eq!(fs::read(path).unwrap(), bad);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn aetherium_verified_recovery_keeps_both_previous_and_broken_primary() {
+        let (store, dir) = isolated_store("aetherium-previous");
+        let mut world = store.load_aetherium().unwrap();
+        world.advance(0.03);
+        store.save_aetherium(&world).unwrap();
+        let first = world.clock;
+        world.advance(0.03);
+        store.save_aetherium(&world).unwrap();
+        let backup = store.aetherium_backup();
+        let good = fs::read(&backup).unwrap();
+        store.save_aetherium(&world).unwrap();
+        assert_eq!(store.load_aetherium_backup().unwrap().unwrap().clock, first);
+        assert_eq!(fs::read(&backup).unwrap(), good);
+        let primary = dir.join("aetherium-v1.json");
+        let bad = b"{broken";
+        fs::write(&primary, bad).unwrap();
+        assert!(store.load_aetherium().is_err());
+        assert!(store.save_aetherium(&world).is_err());
+        assert_eq!(fs::read(&backup).unwrap(), good);
+        assert_eq!(fs::read(&primary).unwrap(), bad);
+        fs::remove_file(&primary).unwrap();
+        assert!(store.save_aetherium(&world).is_err() && !primary.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

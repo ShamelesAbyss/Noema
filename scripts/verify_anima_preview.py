@@ -176,7 +176,7 @@ if not win:
     world_cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *world_cmd]
 subprocess.run(world_cmd, check=True, timeout=80, env=env)
 world_report = json.loads((world / "aetherium.json").read_bytes())
-assert world_report["schema"] == "noema.aetherium.vesper-echo.v1"
+assert world_report["schema"] == "noema.aetherium.atlas-of-stays.v1"
 rig = world_report["matched_rig"]
 assert rig["columns"] == ["fields_on", "fields_off"]
 assert rig["grove"][0] < rig["grove"][1] - 8
@@ -203,11 +203,17 @@ scenes = ("atlas-panorama", "mnemonic-forest", "harmonic-river", "genesis-grove"
 assert [row["capture"] for row in world_report["captures"]] == list(scenes)
 assert all(row["occupants"] == 3 for row in world_report["captures"])
 assert len({tuple(row["camera"]) for row in world_report["captures"]}) == len(scenes)
-world_shots = [world / f"{scene}.png" for scene in scenes]
+atlas = world_report["atlas"]
+assert atlas["capture"] == "atlas-of-stays"
+assert atlas["fixture"] == "staged specimen positions; not autonomous travel"
+assert [v["region"] for v in atlas["stays"]] == ["Mnemonic Forest", "Harmonic Rivers", "Genesis Groves", "Resonance Cathedral", "Mnemonic Forest"]
+times = [(v["day"], v["second"]) for v in atlas["stays"]]
+assert all(a < b for a, b in zip(times, times[1:]))
+world_shots = [world / f"{scene}.png" for scene in (*scenes, atlas["capture"])]
 for image in world_shots:
     shot = image.read_bytes()
     assert shot.startswith(bytes.fromhex("89504e470d0a1a0a")) and len(shot) > 30_000, image
-assert len({hashlib.sha256(p.read_bytes()).digest() for p in world_shots}) == len(scenes)
+assert len({hashlib.sha256(p.read_bytes()).digest() for p in world_shots}) == len(scenes) + 1
 assert (capture / "build-version.txt").read_text(encoding="utf-8") == version
 for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation", "anatomy", "microfauna", "scope-whole", "scope-moth", "scope-beetle", "vesper-light", "tiny-brain"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
