@@ -732,18 +732,24 @@ async fn main() {
                 );
                 toast_timer = 2.5;
             } else if pelagic_view || !web.check_hyperlink_click(mouse_world, ctrl_held) {
-                crawlers[focal_idx].target_pos = mouse_world;
+                crawlers[focal_idx].guide_to(mouse_world);
             }
         }
 
         web.update_words(dt, mouse_world, mouse_vel);
 
+        // Snapshot positions first so peer choice does not depend on update order.
+        let mut positions = [Vec2::ZERO; 8];
+        for (slot, crawler) in positions.iter_mut().zip(&crawlers) {
+            *slot = crawler.head_pos();
+        }
+        let positions = &positions[..crawlers.len().min(positions.len())];
         for (i, crawler) in crawlers.iter_mut().enumerate() {
-            if capture_demo_dir.is_some() {
-                crawler.target_pos = Vec2::new(
+            if capture_demo_dir.is_some() && show_lineage {
+                crawler.guide_to(Vec2::new(
                     -340.0 + (i % 2) as f32 * 600.0,
                     -170.0 + (i / 2) as f32 * 330.0,
-                );
+                ));
             }
 
             let habitat_sample = crawler.head_pos();
@@ -751,6 +757,15 @@ async fn main() {
                 noema_core::Vec2::new(habitat_sample.x, habitat_sample.y),
                 habitat_time,
             );
+            let peer = positions
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .min_by(|(_, a), (_, b)| {
+                    a.distance_squared(habitat_sample)
+                        .total_cmp(&b.distance_squared(habitat_sample))
+                })
+                .map(|(_, pos)| *pos);
             crawler.update(
                 dt,
                 mouse_world,
@@ -763,6 +778,7 @@ async fn main() {
                 camera_half_w,
                 Vec2::new(drift.x, drift.y),
                 !pelagic_view,
+                peer,
             );
         }
         interact_with_peers(&mut crawlers, &audio, cam_target, camera_half_w);

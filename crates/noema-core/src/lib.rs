@@ -1,4 +1,5 @@
 pub mod anatomy;
+pub mod behavior;
 pub mod genome;
 pub mod habitat;
 pub mod lineage;

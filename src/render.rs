@@ -1019,6 +1019,7 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
             crawler.propulsion.inertia()
         ),
         format!("Material: {}", crawler.genome.material.label()),
+        format!("Current intent: {}", crawler.intent.label()),
         format!(
             "Nodes: {} | Limbs: {} | Tendrils: {}",
             crawler.rig.nodes.len(),

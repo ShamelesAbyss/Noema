@@ -18,6 +18,8 @@ Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanc
 
 Morphology is bounded to 18 segments, 16 appendage genes, and 22 expanded physical appendages per specimen. Complexity limits keep generated and imported anatomy manageable; they are not a measured frame-rate guarantee.
 
+**Distinct habits.** Companions decide when to explore words, revisit a familiar word, seek a neighbor, rest, or drift. Their saved personality and session age influence those choices. The Inspector shows what the simulation chose, and pointer waypoints take priority.
+
 ## Desktop: enter the Sanctuary
 
 Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Each archive has a SHA-256 sidecar. Branch review builds are available separately through GitHub Actions once their checks finish. They are not official releases.

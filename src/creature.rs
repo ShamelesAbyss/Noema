@@ -4,6 +4,7 @@ use crate::persistence::unix_timestamp_now;
 use crate::web::{KnowledgeWeb, WordState, WordStyle};
 use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
+use noema_core::behavior::{approach_edge, choose, Intent, Opportunity};
 use noema_core::propulsion::Propulsion;
 use noema_core::{
     BodyRig, CapabilityKind, Genome, OrganismProfile, SpecimenBundle, Vec2 as CoreVec2,
@@ -58,7 +59,9 @@ pub struct Crawler {
     pub propulsion: Propulsion,
     landed: Vec<usize>,
     pub vel: MqVec2,
-    pub target_pos: MqVec2,
+    target_pos: MqVec2,
+    pub intent: Intent,
+    guided_for: f32,
     pub phase: f32,
     pub action_cooldown: f32,
     pub active_beams: Vec<ActiveBeam>,
@@ -110,6 +113,8 @@ impl Crawler {
             landed: Vec::with_capacity(32),
             vel: MqVec2::ZERO,
             target_pos: spawn_pos + MqVec2::new(-80.0, 20.0),
+            intent: Intent::Drift,
+            guided_for: 0.0,
             phase: 0.0,
             action_cooldown: 0.35,
             active_beams: Vec::with_capacity(12),
@@ -190,6 +195,63 @@ impl Crawler {
         self.orbital_word_ids.clear();
     }
 
+    pub fn guide_to(&mut self, destination: MqVec2) {
+        if destination.is_finite() {
+            self.target_pos = destination;
+            self.intent = Intent::Guided;
+            self.guided_for = Intent::Guided.dwell_seconds();
+            self.wander_timer = 0.0;
+        }
+    }
+
+    fn choose_waypoint(
+        &mut self,
+        head: MqVec2,
+        peer: Option<MqVec2>,
+        current_speed: f32,
+        web: &KnowledgeWeb,
+        allowed: bool,
+    ) {
+        let len = if allowed { web.words.len() } else { 0 };
+        let mut rng = ::rand::thread_rng();
+        let start = if len > 0 { rng.gen_range(0..len) } else { 0 };
+        let familiar = (0..len.min(384))
+            .map(|index| &web.words[(start + index) % len])
+            .find(|word| {
+                word.state == WordState::InPage
+                    && !word.clean_word.is_empty()
+                    && self
+                        .profile
+                        .favorite_words
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(&word.clean_word))
+            });
+        self.intent = choose(
+            self.genome.seed,
+            self.profile.age_seconds,
+            self.profile.personality,
+            Opportunity {
+                words: len > 0,
+                familiar: familiar.is_some(),
+                neighbor_distance: peer.map(|pos| head.distance(pos)),
+                current_speed,
+            },
+        );
+        self.wander_timer = self.intent.dwell_seconds() * rng.gen_range(0.92..1.09);
+        self.target_pos = match self.intent {
+            Intent::Revisit => familiar.map_or(head, |word| word.home_pos),
+            Intent::Explore if len > 0 => {
+                web.words[start].home_pos
+                    + MqVec2::new(rng.gen_range(-70.0..70.0), rng.gen_range(-55.0..55.0))
+            }
+            Intent::Socialize => peer.map_or(head, |pos| {
+                to_mq(approach_edge(to_core(head), to_core(pos), self.genome.seed))
+            }),
+            Intent::Rest => head,
+            _ => head + MqVec2::new(rng.gen_range(-335.0..335.0), rng.gen_range(-200.0..200.0)),
+        };
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -204,6 +266,7 @@ impl Crawler {
         camera_half_width: f32,
         ambient_flow: MqVec2,
         knowledge_interaction: bool,
+        nearest_peer: Option<MqVec2>,
     ) {
         let dt_c = dt.min(0.033);
         let now_unix = unix_timestamp_now();
@@ -218,6 +281,7 @@ impl Crawler {
             self.carried_emblem_title = None;
         }
         self.wander_timer -= dt_c;
+        self.guided_for = (self.guided_for - dt_c).max(0.0);
 
         for b in &mut self.active_beams {
             b.life += dt_c;
@@ -235,22 +299,18 @@ impl Crawler {
         self.symbiotic_links.retain(|l| l.life < l.max_life);
 
         let h_pos = self.head_pos();
-        if self.wander_timer <= 0.0 || h_pos.distance(self.target_pos) < 58.0 {
-            let mut rng = ::rand::thread_rng();
-            self.wander_timer = rng.gen_range(4.2..10.5);
-            if knowledge_interaction && !web.words.is_empty() && rng.gen_bool(0.65) {
-                let sample = &web.words[rng.gen_range(0..web.words.len())];
-                self.target_pos = MqVec2::new(sample.home_pos.x, sample.home_pos.y)
-                    + MqVec2::new(rng.gen_range(-90.0..90.0), rng.gen_range(-70.0..70.0));
-            } else {
-                self.target_pos =
-                    h_pos + MqVec2::new(rng.gen_range(-380.0..380.0), rng.gen_range(-240.0..240.0));
-            }
-        }
-
         if is_focal && mouse_world.length_squared() > 1.0 && is_mouse_button_down(MouseButton::Left)
         {
-            self.target_pos = mouse_world;
+            self.guide_to(mouse_world);
+        }
+        if self.guided_for == 0.0 && self.wander_timer <= 0.0 {
+            self.choose_waypoint(
+                h_pos,
+                nearest_peer,
+                ambient_flow.length(),
+                web,
+                knowledge_interaction,
+            );
         }
 
         self.vel = to_mq(self.propulsion.steer(

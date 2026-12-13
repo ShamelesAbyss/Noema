@@ -65,3 +65,9 @@ F3 saves a fresh portable data folder: current collection and active organisms, 
 ## Lineage workstream · Descent Atlas
 
 F11 opens a bounded ancestry view of the selected companion. Edges come from the stored mutation or crossbreeding origin; resolve them against active and saved DNA, not regenerated lookalikes. Missing parents are labeled. Same-line breeding collapses duplicate parent edges, while shared ancestors and cycles cannot grow the traversal indefinitely. The native capture scenario now breeds a real fixture descendant and checks its exported generation and snapshot; desktop users can inspect the captured lineage panel.
+
+## Behavior workstream · Tidal Temperaments
+
+Saved curiosity, sociability, contemplation, playfulness and boldness now steer bounded decisions rather than relying on the same random wander for every animal. Creatures seek reachable neighbors from a position snapshot, revisit learned words when available, rest as their own cycles turn, or explore elsewhere. The Inspector exposes the current decision. A directed pointer waypoint temporarily outranks autonomous choices. This is simulation state, not a claim of awareness; save and browser formats are unchanged.
+
+Both Descent Atlas runner jobs launched their exact Windows and Linux packages, rendered all five panels, and verified a first-generation creature export and Sanctuary archive. Independent download confirmed the executable hashes, but the Windows ZIP's README used checkout-generated CRLF line endings, so it did not pass the byte-for-byte dedication guard. The new verification packages the raw committed README and checks the bytes inside the archive. The source dedication itself never changed.

@@ -16,12 +16,18 @@ executable = "noema.exe" if win else "noema"
 review = Path("review").resolve()
 review.mkdir()
 archive = review / f"NOEMA-Anima-{platform}.zip"
+readme = subprocess.check_output(["git", "show", "HEAD:README.md"])
+marker = b"## In Loving Memory of Ashlan Haley Rapponotti"
+assert readme.count(marker) == 1
+assert hashlib.sha256(readme[readme.index(marker):]).hexdigest() == "8b08fab48d624cf645e50f0b0608131b971b5297913e2a86d2bc3fb3aaf83869"
 with ZipFile(archive, "w") as package:
-    for path in [Path("target/release") / executable, Path("README.md"), Path("LICENSE"), Path("docs/ANIMA.md")]:
+    for path in [Path("target/release") / executable, Path("LICENSE"), Path("docs/ANIMA.md")]:
         package.write(path, path.name)
+    package.writestr("README.md", readme)
 staged = review / "extracted"
 with ZipFile(archive) as package:
     assert package.testzip() is None
+    assert package.read("README.md") == readme
     package.extractall(staged)
 app = staged / executable
 b = app.read_bytes()
