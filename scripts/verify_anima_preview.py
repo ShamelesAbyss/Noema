@@ -333,6 +333,16 @@ assert all(abs(found-intended) <= 3 for found,intended in zip(decoded["onset_ms"
 prefix_path.write_bytes(bytes(17000))
 assert json.loads(subprocess.check_output(listen, timeout=15))["cue"] is None
 (capture / "symphony-onset-study.json").write_text(json.dumps(decoded, indent=2), encoding="utf-8")
+body_bench_bytes = subprocess.check_output([str(staged / lab_executable), "--bench-body"], timeout=40)
+body_bench = json.loads(body_bench_bytes)
+assert [r["creatures"] for r in body_bench["results"]] == [1,8,32]
+for row in body_bench["results"]:
+    assert [k["kernel"] for k in row["kernels"]] == ["solved_anatomy","chamber_nerve_and_motor","coupled_body"]
+    for k in row["kernels"]:
+        assert 0 < k["median_trial_ns"] <= k["p95_trial_ns"]
+        assert k["witness"]["unchanged_scratch_capacity"]
+    assert row["kernels"][2]["witness"]["injected_contact_impulses"] > 0
+(capture / "symphony-body-benchmark.json").write_bytes(body_bench_bytes)
 files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
@@ -341,7 +351,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-palimpsest.wav", capture / "symphony-rhythm.json", capture / "symphony-rhythm.wav",
                 capture / "symphony-multiverse.json", capture / "symphony-onset-study.json",
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
-                capture / "symphony-aural-field.json", *portraits, *genomes, brush])
+                capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

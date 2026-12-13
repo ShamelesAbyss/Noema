@@ -260,3 +260,31 @@ moth and plots the actual response. A separate rotation test changes only
 tip geometry and reverses which source is stronger. This is a simulated
 directional sensor term, not microphone processing, real acoustic
 propagation or an inferred precise bearing for unobserved sources.
+
+### Mixer timing correction
+
+The original generic voice delay ceiling, 300 ms, truncated the last
+note of the slowest calls and collapsed parts of some delayed answers
+onto the same frame. The mixer now allows up to 1,000 ms of delay, which
+covers a complete 368 ms + 225 ms + 368 ms exchange. Audio and simulation
+share one reply-start calculation. The mixer still has 48 voices and a
+bounded command queue. A sample-level regression renders all six notes
+and verifies the slow answer's individually scheduled onsets (first reply
+593 ms, final reply 961 ms) on the native source.
+
+### Kernel Observatory · measure the loop before tuning
+
+`noema-lab --bench-body [configuration.json]` separates the solved rig,
+the standalone nerve/motor update, and the coupled contact-to-nerve-to-motion
+kernel. Matched seeded fixtures at populations 1, 8 and 32 use 90 warmup
+steps and 300 timed steps over nine trials by default. Fixed workload caps,
+topology and footfall witnesses, and repeat checks prevent a timing score
+from silently omitting the work. The packaged binary writes a real report
+on both hosted operating systems. The verifier checks invariants, not
+a speed threshold tied to particular hardware.
+
+One optimized Linux cloud baseline at 32 creatures: solved rig 45.4 µs
+median, isolated nerve+motor 0.61 µs, coupled body 46.7 µs per whole-world
+step (coupled p95 74.8 µs). With nine trials a nearest-rank p95 is the maximum;
+this is a small shared-host kernel baseline, not whole-app frame time,
+GPU performance, or a result from the owner's desktop.

@@ -1,5 +1,6 @@
 pub mod anatomy;
 pub mod behavior;
+pub mod body_bench;
 pub mod circuit;
 pub mod conduction;
 pub mod dialogue;

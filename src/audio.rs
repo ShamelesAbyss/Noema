@@ -331,7 +331,9 @@ impl Voice {
     fn start(&mut self, rate: u32, signal: VoiceSignal) {
         let sr = rate as f32;
         self.active = true;
-        self.delay_frames = rate * u32::from(signal.delay_ms.min(300)) / 1000;
+        // Longest legitimate turn = 368 ms call + 225 ms pause + 368 ms reply.
+        // Bound scheduling without collapsing separate notes in a slow answer.
+        self.delay_frames = rate.saturating_mul(u32::from(signal.delay_ms.min(1000))) / 1000;
         self.phase = 0.0;
         self.mod_phase = 0.0;
         self.freq_start = finite_clamp(signal.freq, 38.0, 5200.0, 220.0);
@@ -804,7 +806,7 @@ impl SoundEngine {
             })
         };
         if let Some(tx) = &self.tx {
-            let sleep = call.2.offset_ms(2).saturating_add(225);
+            let sleep = call.2.response_start_ms();
             let _ = tx.try_send(AudioEvent::ToneExchange(
                 voice(call, 0),
                 answer.map(|a| voice(a, sleep)),
@@ -1021,6 +1023,52 @@ mod tests {
         assert!(source.voices[0].phase > 0.0);
         let _ = source.synthesize_stereo_frame();
         assert!(source.voices[1].phase > 0.0);
+    }
+
+    #[test]
+    fn a_slow_answer_reaches_the_real_mixer_on_three_distinct_sample_frames() {
+        const RATE: u32 = 44_100;
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (mood_tx, moods) = mpsc::sync_channel(1);
+        let engine = SoundEngine {
+            _stream: None,
+            _handle: None,
+            tx: Some(tx),
+            mood_tx: Some(mood_tx),
+            muted: false,
+            master_volume: 0.77,
+        };
+        let g = Genome::from_seed(771);
+        let mut call = noema_core::phoneme::compose(&g, noema_core::phoneme::Cue::Invite, 0.);
+        let mut reply = noema_core::phoneme::compose(&g, noema_core::phoneme::Cue::Greet, 0.);
+        call.spacing_ms = 184;
+        reply.spacing_ms = 184;
+        reply = reply.with_cadence(noema_core::rhythm::Cadence::LateStart);
+        engine.tone_exchange((&g.sonic, -0.8, call), Some((&g.sonic, 0.8, reply)));
+        let mut synth = TactileSynthSource::new(rx, moods, false, 0.77);
+        let mut onsets = [None; 6];
+        for frame in 0..RATE {
+            let (left, right) = synth.synthesize_stereo_frame();
+            assert!(left.is_finite() && right.is_finite());
+            for (i, t) in onsets.iter_mut().enumerate() {
+                if t.is_none() && synth.voices[i].phase > 0. {
+                    *t = Some(frame);
+                }
+            }
+        }
+        assert_eq!(
+            onsets,
+            std::array::from_fn(|i| {
+                let ms = if i < 3 {
+                    call.offset_ms(i)
+                } else {
+                    call.response_start_ms() + reply.offset_ms(i - 3)
+                };
+                Some(RATE * u32::from(ms) / 1000)
+            })
+        );
+        assert_eq!(onsets[3], Some(26_151)); // 593 ms.
+        assert_eq!(onsets[5], Some(42_380)); // 961 ms.
     }
 
     #[test]

@@ -245,6 +245,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next_if(|arg| arg == "--listen").is_some() {
         return listen(args);
     }
+    if args.next_if(|arg| arg == "--bench-body").is_some() {
+        let config = if let Some(path) = args.next() {
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)?
+                .take(MAX_CONFIG_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_CONFIG_BYTES {
+                return Err("configuration exceeds 4096 bytes".into());
+            }
+            serde_json::from_slice(&bytes)?
+        } else {
+            noema_core::body_bench::BodyBenchConfig::default()
+        };
+        if args.next().is_some() {
+            return Err("usage: noema-lab --bench-body [configuration.json]".into());
+        }
+        let results = noema_core::body_bench::run(config)?;
+        println!("{}", serde_json::to_string_pretty(&results)?);
+        return Ok(());
+    }
     let inspect_design = args.next_if(|arg| arg == "--inspect-design").is_some();
     if inspect_design || args.next_if(|arg| arg == "--inspect-study").is_some() {
         let archive_path = args.next().ok_or("supply one study archive path")?;

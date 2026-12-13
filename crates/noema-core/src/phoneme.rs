@@ -79,6 +79,11 @@ impl Phrase {
         }
     }
 
+    /// Leave space for the outgoing call to finish before the answer begins.
+    pub fn response_start_ms(self) -> u16 {
+        self.offset_ms(2).saturating_add(225)
+    }
+
     pub fn gaps(self) -> [u16; 2] {
         let first = self.offset_ms(1);
         [first, self.offset_ms(2) - first]

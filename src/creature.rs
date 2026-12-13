@@ -1582,7 +1582,7 @@ fn exchange_tones(
                 .sync_pulse(phoneme::compose(&b.genome, cue, b.thought[4]))
                 .with_cadence(b.voice_cadence());
             // The answer is sampled by the first creature's listener, too.
-            let starts = (call.offset_ms(2) + 225) as f32 / 1000.;
+            let starts = f32::from(call.response_start_ms()) / 1000.;
             b.pulse_phrase(cue, phrase, starts);
             a.pending_hear = Some(PendingVoice {
                 speaker: b.voice_id,
