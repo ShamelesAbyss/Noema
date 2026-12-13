@@ -1,4 +1,5 @@
 //! Deterministic geography shared by the desktop renderer and locomotion.
+pub mod shelter;
 use crate::{SplitMix64, Vec2};
 
 pub const DEFAULT_SEED: u64 = 0xA37E_231B_4650_CEDA;
@@ -93,7 +94,9 @@ impl World {
         let derivative = 0.483 * (x * 0.00115 + self.phase).cos() + 0.4185 * (x * 0.0031).cos();
         let center = (p.y - self.river(p.x)).abs() / self.river_width(p.x);
         let wet = (1. - center).clamp(0., 1.);
-        let strength = (21. + 6. * (seconds * 0.15).sin()) * wet * wet;
+        let strength = (21. + 6. * (seconds.rem_euclid(60.) * (std::f32::consts::TAU / 60.)).sin())
+            * wet
+            * wet;
         Vec2::new(strength, strength * derivative)
     }
     pub fn illumination(self, seconds: f32) -> f32 {
@@ -127,5 +130,8 @@ mod tests {
         assert_eq!(w.flow(Vec2::new(f32::NAN, 0.), 4.), Vec2::ZERO);
         assert_eq!(w.illumination(0.), w.illumination(DAY_SECONDS));
         assert!(w.illumination(120.) < 0.001);
+        let at = w.landmark(Region::River);
+        assert_eq!(w.flow(at, 0.), w.flow(at, DAY_SECONDS));
+        assert!((w.flow(at, DAY_SECONDS - 0.001) - w.flow(at, 0.)).length() < 0.005);
     }
 }

@@ -322,6 +322,7 @@ async fn main() {
         Err(error) => (aetherium::Memory::default(), Some(error)),
     };
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
+    let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = None;
     let mut forest = aetherium::forest::Forest::from_trail(aetherium, &trail);
     let mut stone_route: Option<(u64, Vec2, f32)> = None;
@@ -1044,6 +1045,14 @@ async fn main() {
                 };
                 toast_timer = 4.0;
             }
+            if world_mode && is_key_pressed(KeyCode::Y) {
+                world_memory.field_disabled = !world_memory.field_disabled;
+                if let Err(error) = store.save_aetherium(world_memory) {
+                    world_warning = Some(error.clone());
+                    toast_message = error;
+                    toast_timer = 4.;
+                }
+            }
             if world_mode && is_key_pressed(KeyCode::End) {
                 show_world_map = !show_world_map;
             }
@@ -1280,6 +1289,23 @@ async fn main() {
                 text_habitat.then_some(web.revision),
             );
             let peer = crawler.preferred_peer(positions);
+            let mut sample = if world_mode {
+                aetherium::environment(
+                    aetherium,
+                    &shelters,
+                    habitat_sample,
+                    world_memory.clock,
+                    !world_memory.field_disabled,
+                )
+            } else {
+                noema_core::aetherium::shelter::MotionField::open(drift)
+            };
+            if world_mode {
+                // Keep the existing soft map edge even with local fields disabled.
+                let back = (-habitat_sample).normalize_or_zero()
+                    * ((habitat_sample.abs().max_element() - 3300.0) * 0.26).clamp(0., 78.);
+                sample.flow += creature::to_core(back);
+            }
             crawler.update(
                 dt,
                 mouse_world,
@@ -1290,14 +1316,7 @@ async fn main() {
                 &audio,
                 cam_target,
                 camera_half_w,
-                if world_mode {
-                    // Soft return at the observatory edge; no walls or damage.
-                    let back = (-habitat_sample).normalize_or_zero()
-                        * ((habitat_sample.abs().max_element() - 3300.0) * 0.26).clamp(0., 78.);
-                    aetherium::flow(aetherium, habitat_sample, world_memory.clock) + back
-                } else {
-                    Vec2::new(drift.x, drift.y)
-                },
+                sample,
                 text_habitat,
                 peer,
                 &survey_claims,
@@ -1374,6 +1393,7 @@ async fn main() {
             if let Some(t) = &terrain {
                 t.draw(
                     aetherium,
+                    &shelters,
                     view,
                     world_memory.clock,
                     settings.quality != persistence::QualityPreset::Low,
@@ -1431,6 +1451,17 @@ async fn main() {
 
         if world_mode && !settings.minimal_hud {
             aetherium::hud(aetherium, cam_target, world_memory.clock, sw);
+            aetherium::field_panel(
+                aetherium::environment(
+                    aetherium,
+                    &shelters,
+                    focal.head_pos(),
+                    world_memory.clock,
+                    !world_memory.field_disabled,
+                ),
+                !world_memory.field_disabled,
+                sw,
+            );
             if !show_world_map
                 && !show_chart
                 && !show_settings

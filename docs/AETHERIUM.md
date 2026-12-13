@@ -30,8 +30,7 @@ free-roaming behavior. CI uses software OpenGL; physical GPU timings are
 not claimed. Terrain uses one shader pass and a bounded grid of rooted
 features; the coarse view draws a subset of the same placements.
 
-**Next:** deepen the river, shade and shelter feedback and the Cathedral’s
-acoustic response. Resource history, breeding shelters, atmospheric
+**Next:** make the Cathedral’s acoustic response measurable. Resource history, breeding shelters, atmospheric
 particles, territory and construction are not yet simulated.
 
 ## Glass Index: Mnemonic Forest waystones
@@ -56,3 +55,26 @@ history and remain independent of DNA and the Wikipedia cache.
 
 The capture command now adds a seventh native view, **Glass Index**, using
 explicitly illustrative waystones. It never reads a personal article cache.
+
+## Understory: Genesis Groves and measured terrain
+
+Six seeded canopies surround a larger central shelter, with open paths between them. Their folded crystal
+sails and open paths use the same tilted ellipses as the ground simulation.
+Cover falls smoothly to zero at each rim. With fields on, shade reduces the
+companion's voluntary travel speed by up to 26% locally, without blocking
+routes, changing DNA, or imposing damage. Harmonic River ribbons point
+along the actual sampled flow, and the simulated tide wraps seamlessly at
+the world-clock boundary. Ribbons illustrate local direction and relative
+strength, not trajectories of persistent water particles.
+
+**Y** toggles river drift and canopy drag together while in AETHERIUM.
+The independent world file remembers this setting; the old Sanctuary is
+unchanged. The HUD meters shade and flow where the focused companion's
+head actually is, not where the camera is pointed. With fields off, the
+terrain remains visible and the ordinary soft map-edge return still applies.
+
+The eighth native capture, **Understory**, frames a canopy and three
+specimens. Its report includes a matched one-second anatomical rig trial
+at the Grove, open ground, and river (same motor input with the field on
+and off). This measures travel, not preference or ecological adaptation.
+No reproduction, territory, or energy model is implied.

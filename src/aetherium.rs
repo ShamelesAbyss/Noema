@@ -1,10 +1,14 @@
 //! Opt-in native world presentation. Live state is separate from companion DNA.
 pub mod forest;
+mod shelter;
 
 use crate::{creature::Crawler, persistence::AppSettings, visual::View, web::KnowledgeWeb};
 use macroquad::prelude::*;
 use noema_core::{
-    aetherium::{Region, World, RADIUS},
+    aetherium::{
+        shelter::{self as field, MotionField, Shelters},
+        Region, World, RADIUS,
+    },
     microfauna::Form,
     SplitMix64,
 };
@@ -20,6 +24,8 @@ pub struct Memory {
     visited: u8,
     #[serde(default)]
     surveyed: [u64; 24],
+    #[serde(default)]
+    pub field_disabled: bool,
 }
 impl Default for Memory {
     fn default() -> Self {
@@ -29,6 +35,7 @@ impl Default for Memory {
             clock: 0.,
             visited: 0,
             surveyed: [0; 24],
+            field_disabled: false,
         }
     }
 }
@@ -102,7 +109,7 @@ impl Terrain {
         .ok();
         Self(mat)
     }
-    pub fn draw(&self, world: World, view: View, time: f32, detailed: bool) {
+    pub fn draw(&self, world: World, shelters: &Shelters, view: View, time: f32, detailed: bool) {
         if let Some(mat) = &self.0 {
             mat.set_uniform(
                 "Geography",
@@ -133,7 +140,8 @@ impl Terrain {
             );
         }
         flow_lights(world, view, time);
-        flora(world, view, time, detailed);
+        flora(world, shelters, view, time, detailed);
+        shelter::draw(shelters, view, time, detailed);
         let cathedral = as_mq(world.landmark(Region::Cathedral));
         if view.around(cathedral, 570.) {
             cathedral_form(cathedral, view.scale, time);
@@ -147,8 +155,14 @@ fn core(p: Vec2) -> noema_core::Vec2 {
 fn as_mq(p: noema_core::Vec2) -> Vec2 {
     vec2(p.x, p.y)
 }
-pub fn flow(world: World, p: Vec2, t: f32) -> Vec2 {
-    as_mq(world.flow(core(p), t))
+pub fn environment(
+    world: World,
+    shelters: &Shelters,
+    p: Vec2,
+    t: f32,
+    enabled: bool,
+) -> MotionField {
+    MotionField::sample(world, shelters, core(p), t, enabled)
 }
 pub fn region(world: World, p: Vec2) -> Region {
     world.region(core(p))
@@ -240,7 +254,7 @@ fn branch(root: Vec2, heading: f32, size: f32, level: u8, time: f32, hue: Color)
         );
     }
 }
-fn flora(world: World, view: View, time: f32, detail: bool) {
+fn flora(world: World, shelters: &Shelters, view: View, time: f32, detail: bool) {
     let stride = 102.;
     let coarse = view.scale < 0.34;
     let low = (view.min - vec2(130., 130.)) / stride;
@@ -302,6 +316,10 @@ fn flora(world: World, view: View, time: f32, detail: bool) {
                     }
                 }
                 Region::Grove => {
+                    // Open sightlines below each permanent canopy.
+                    if shelters.cover(core(p)) > 0.19 {
+                        continue;
+                    }
                     halo(p, sz * 0.54, tint, 0.2);
                     for k in 0..(if chance > 0.58 { 6 } else { 3 }) {
                         let h = phase + k as f32 * 1.047;
@@ -377,20 +395,27 @@ fn flow_lights(world: World, view: View, t: f32) {
     let from = ((view.min.x - shift) / 160.).floor() as i32 - 1;
     let to = ((view.max.x - shift) / 160.).ceil() as i32 + 1;
     for i in from.max(-75)..=to.min(30) {
-        let mut rand = SplitMix64::new(world.seed ^ (i as u64).wrapping_mul(7407));
+        let mut rand = SplitMix64::new(world.seed ^ (i.rem_euclid(30) as u64).wrapping_mul(7407));
         for lane in 0..(if view.scale > 0.44 { 7 } else { 3 }) {
             let x = i as f32 * 160. + shift + rand.range_f32(0., 160.);
             let delta = rand.range_f32(-0.84, 0.84);
             let y = world.river(x) + world.river_width(x) * delta;
-            let end = x + rand.range_f32(3., 29.);
-            let tip = vec2(end, world.river(end) + world.river_width(end) * delta);
+            let pos = vec2(x, y);
+            let current = as_mq(world.flow(core(pos), t));
+            let reach = rand.range_f32(0.86, 2.1);
+            let tip = pos + current * reach;
             let col = if lane % 3 == 0 {
                 Color::new(0.69, 0.59, 1., 0.52)
             } else {
                 pigment(Region::River, 0.44)
             };
             if view.around(vec2(x, y), 24.) {
-                line(vec2(x, y), tip, 1.4, col);
+                line(
+                    pos,
+                    tip,
+                    1.4,
+                    alpha(col, (current.length() / 20.).clamp(0.08, 0.64)),
+                );
                 draw_circle(tip.x, tip.y, 1.65, alpha(WHITE, 0.49));
             }
         }
@@ -561,9 +586,29 @@ pub fn hud(world: World, location: Vec2, clock: f32, width: f32) {
     );
 }
 
+pub fn field_panel(sample: MotionField, enabled: bool, width: f32) {
+    let x = 15.;
+    let w = width.min(430.) - 20.;
+    let panel = if enabled { "ON" } else { "OFF" };
+    let label = format!(
+        "Y Fields {panel}   |   Head: shade {:02.0}%   flow {:04.1} u/s",
+        sample.shade * 100.,
+        sample.flow.length()
+    );
+    draw_rectangle(x, 76., w, 31., Color::new(0.013, 0.018, 0.049, 0.85));
+    draw_text(
+        &label,
+        x + 12.,
+        96.,
+        (w / 25.).clamp(7., 15.),
+        Color::new(0.74, 0.78, 0.98, 1.),
+    );
+}
+
 pub async fn capture(out: &std::path::Path) {
     std::fs::create_dir(out).expect("Create an isolated native atlas directory");
     let world = World::new(DEFAULT_SEED);
+    let shelters = Shelters::new(world);
     let terrain = Terrain::new();
     assert!(
         terrain.0.is_some(),
@@ -615,12 +660,20 @@ pub async fn capture(out: &std::path::Path) {
             207.,
         ),
         ("glass-index", stone + vec2(30., -18.), 0.00245, 90.),
+        (
+            "understory",
+            as_mq(shelters.canopies[0].center) + vec2(20., 24.),
+            0.00223,
+            50.,
+        ),
     ];
     let mut memory = Memory::default();
     let mut evidence = Vec::new();
     for (i, (name, center, zoom, time)) in scenes.into_iter().enumerate() {
         let offsets = if name == "glass-index" {
             [vec2(-240., 108.), vec2(150., -92.), vec2(-50., 148.)]
+        } else if name == "understory" {
+            [vec2(-87., -32.), vec2(154., -98.), vec2(-163., 158.)]
         } else {
             [vec2(-234., 142.), vec2(218., 87.), vec2(-21., -136.)]
         };
@@ -643,7 +696,7 @@ pub async fn capture(out: &std::path::Path) {
         clear_background(BLACK);
         set_camera(&camera);
         let view = View::camera(&camera, width, height);
-        terrain.draw(world, view, time, true);
+        terrain.draw(world, &shelters, view, time, true);
         grove.draw(view, time, &memory);
         for (j, c) in specimens.iter().enumerate() {
             crate::render::draw_crawler_view(c, &web, &settings, j == 0, Some(view));
@@ -672,7 +725,8 @@ pub async fn capture(out: &std::path::Path) {
         evidence.push(serde_json::json!({"capture":name,"clock":time,"camera":[center.x,center.y],"occupants":specimens.len()}));
         next_frame().await;
     }
-    let report = serde_json::json!({"schema":"noema.aetherium.waystones.v1","seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false,"forest_sites":"illustrative waystones only; no user cache loaded"});
+    let matched = field::measure(world, &shelters);
+    let report = serde_json::json!({"schema":"noema.aetherium.understory.v1","matched_rig":{"units":"x displacement in simulation units over 1 second","columns":["fields_on","fields_off"],"grove":matched[0],"open_ground":matched[1],"river":matched[2]},"seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false,"forest_sites":"illustrative waystones only; no user cache loaded"});
     std::fs::write(
         out.join("aetherium.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

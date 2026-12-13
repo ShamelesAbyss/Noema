@@ -828,7 +828,9 @@ mod tests {
         let (store, dir) = isolated_store("aetherium");
         let mut expected = store.load_aetherium().unwrap();
         expected.advance(0.03);
+        expected.field_disabled = true;
         store.save_aetherium(expected).unwrap();
+        assert!(store.load_aetherium().unwrap().field_disabled);
         assert_eq!(store.load_aetherium().unwrap().clock, expected.clock);
         assert!(!dir.join("collection.json").exists());
         let path = dir.join("aetherium-v1.json");

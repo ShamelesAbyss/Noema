@@ -895,7 +895,7 @@ impl Crawler {
         audio: &SoundEngine,
         camera_center: MqVec2,
         camera_half_width: f32,
-        ambient_flow: MqVec2,
+        environment: noema_core::aetherium::shelter::MotionField,
         knowledge_interaction: bool,
         nearest_peer: Option<PeerPosition>,
         survey_claims: &[Option<SurveyClaim>],
@@ -964,7 +964,7 @@ impl Crawler {
             self.choose_waypoint(
                 h_pos,
                 nearest_peer,
-                ambient_flow.length(),
+                environment.flow.length(),
                 web,
                 knowledge_interaction,
                 Some(near),
@@ -983,7 +983,7 @@ impl Crawler {
             &self.genome,
             dt_c,
             self.phase,
-            to_core(self.vel + ambient_flow),
+            environment.transport(to_core(self.vel)),
             self.profile.growth_stage,
             &mut self.landed,
         );

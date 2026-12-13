@@ -176,9 +176,14 @@ if not win:
     world_cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *world_cmd]
 subprocess.run(world_cmd, check=True, timeout=80, env=env)
 world_report = json.loads((world / "aetherium.json").read_bytes())
-assert world_report["schema"] == "noema.aetherium.waystones.v1"
+assert world_report["schema"] == "noema.aetherium.understory.v1"
+rig = world_report["matched_rig"]
+assert rig["columns"] == ["fields_on", "fields_off"]
+assert rig["grove"][0] < rig["grove"][1] - 8
+assert rig["open_ground"][0] == rig["open_ground"][1]
+assert rig["river"][0] > rig["river"][1] + 14
 assert world_report["forest_sites"] == "illustrative waystones only; no user cache loaded"
-scenes = ("atlas-panorama", "mnemonic-forest", "harmonic-river", "genesis-grove", "obsidian-expanse", "resonance-cathedral", "glass-index")
+scenes = ("atlas-panorama", "mnemonic-forest", "harmonic-river", "genesis-grove", "obsidian-expanse", "resonance-cathedral", "glass-index", "understory")
 assert [row["capture"] for row in world_report["captures"]] == list(scenes)
 assert all(row["occupants"] == 3 for row in world_report["captures"])
 assert len({tuple(row["camera"]) for row in world_report["captures"]}) == len(scenes)
