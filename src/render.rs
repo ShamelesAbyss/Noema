@@ -15,6 +15,28 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
     draw_crawler_view(crawler, web, settings, is_focal, None);
 }
 
+fn draw_nerve_currents(crawler: &Crawler) {
+    for link in &crawler.rig.links {
+        let current = crawler.nerve.route(link.a, link.b);
+        let weight = current.abs();
+        if weight < 0.026 || !link.stiffness.is_finite() || link.a == link.b {
+            continue;
+        }
+        if let (Some(a), Some(b)) = (crawler.rig.nodes.get(link.a), crawler.rig.nodes.get(link.b)) {
+            let (source, sink) = if current >= 0. {
+                (a.pos, b.pos)
+            } else {
+                (b.pos, a.pos)
+            };
+            let start = to_mq(source.lerp(sink, 0.20));
+            let end = to_mq(source.lerp(sink, 0.73));
+            let ink = Color::new(0.34, 0.99, 0.86, (weight * 1.9).min(0.95));
+            draw_line(start.x, start.y, end.x, end.y, 0.6 + weight * 1.8, ink);
+            draw_circle(end.x, end.y, 1.3 + weight * 3.7, ink);
+        }
+    }
+}
+
 pub fn draw_crawler_view(
     crawler: &Crawler,
     web: &KnowledgeWeb,
@@ -179,6 +201,7 @@ pub fn draw_crawler_view(
         });
         crate::microfauna_view::draw(crawler, form, detail);
         if is_focal {
+            draw_nerve_currents(crawler);
             let head = crawler.head_pos();
             draw_circle_lines(head.x, head.y, 28.0, 1.0, Color::new(ar, ag, ab, 0.38));
         }
@@ -217,6 +240,10 @@ pub fn draw_crawler_view(
                 draw_line(na.x, na.y, nb.x, nb.y, 1.4, Color::new(gr, gg, gb, 0.78));
             }
         }
+    }
+
+    if is_focal {
+        draw_nerve_currents(crawler);
     }
 
     // 6. Verlet tendrils
@@ -1257,6 +1284,20 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
             Color::new(0.62, 0.92, 0.93, 1.0),
         );
         cy += 15.0;
+    }
+    if cy + 14.0 < y + panel_h {
+        draw_text(
+            format!(
+                "NERVE / head {:.0}% / motor ×{:.2}",
+                crawler.nerve.level(0) * 100.,
+                crawler.nerve.motor_gain()
+            ),
+            x + 14.,
+            cy + 2.,
+            12.,
+            Color::new(0.52, 0.95, 0.83, 1.),
+        );
+        cy += 15.;
     }
     let echo = crawler.remembered_voice();
     if cy + 14.0 < y + panel_h && echo.meetings > 0 {

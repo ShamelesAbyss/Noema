@@ -6,6 +6,7 @@ use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
 use noema_core::behavior::{approach_edge, Intent, Opportunity};
 use noema_core::dialogue::{EarMemory, Echo};
+use noema_core::nerve::ChamberNerve;
 use noema_core::phoneme::{self, Cue, Heard};
 use noema_core::propulsion::Propulsion;
 use noema_core::temperament::{AuditoryContext, TinyBrain, HIDDEN};
@@ -85,6 +86,7 @@ pub struct Crawler {
     target_pos: MqVec2,
     pub intent: Intent,
     brain: TinyBrain,
+    pub(crate) nerve: ChamberNerve,
     brain_tick: u64,
     pub(crate) thought: [f32; HIDDEN],
     voice_id: u64,
@@ -216,6 +218,7 @@ impl Crawler {
         let brain = TinyBrain::from_genome(&genome);
         Self {
             brain,
+            nerve: ChamberNerve::default(),
             brain_tick: 0,
             thought: [0.; HIDDEN],
             voice_id: NEXT_VOICE_ID.fetch_add(1, Ordering::Relaxed),
@@ -364,6 +367,14 @@ impl Crawler {
                 .receive(speaker, heard, phrase.spacing_ms, self.profile.age_seconds);
         self.last_speaker = Some(speaker);
         self.thought = self.brain.listen(self.thought, heard, echo);
+        // A solved sensory chain supplies the first attachment, or fall
+        // back to the head for historical bodies without a chain.
+        let sensory = self
+            .rig
+            .tendrils
+            .first()
+            .map_or(0, |chain| chain.attach_node);
+        self.nerve.impulse(sensory, heard.strength * 0.78);
         self.heard = Some((heard, 2.6));
         self.last_heard = Some((heard.cue, 3.0));
         if self.guided_for <= 0.0 {
@@ -473,7 +484,7 @@ impl Crawler {
             || self.remembered_voice(),
             |(id, _)| self.ear_memory.recall(id, self.profile.age_seconds),
         );
-        let choice = self.brain.choose_listening(
+        let choice = self.brain.choose_embodied(
             self.profile.age_seconds,
             self.profile.personality,
             Opportunity {
@@ -484,13 +495,16 @@ impl Crawler {
             },
             self.intent,
             self.brain_tick,
-            AuditoryContext {
-                heard: self.heard.map(|(mut cue, left)| {
-                    cue.strength *= (left / 2.6).clamp(0.0, 1.0);
-                    cue
-                }),
-                echo,
-            },
+            (
+                AuditoryContext {
+                    heard: self.heard.map(|(mut cue, left)| {
+                        cue.strength *= (left / 2.6).clamp(0.0, 1.0);
+                        cue
+                    }),
+                    echo,
+                },
+                self.nerve.level(0),
+            ),
         );
         self.brain_tick = self.brain_tick.wrapping_add(1);
         self.thought = choice.hidden;
@@ -519,6 +533,42 @@ impl Crawler {
         };
     }
 
+    fn advance_nerve(&mut self, dt: f32) {
+        self.nerve
+            .advance(dt, self.rig.nodes.len(), &self.rig.links, self.thought[3]);
+        self.rig.set_motor_gain(self.nerve.motor_gain());
+        self.phase += dt * 3.3 * self.genome.speed_mul * self.nerve.motor_gain();
+    }
+
+    fn voice_contacts(&mut self, audio: &SoundEngine, center_x: f32, half_w: f32) {
+        for &i in &self.landed {
+            let limb = &self.rig.limbs[i];
+            let chamber = limb.node_idx;
+            let residual = self.nerve.level(chamber);
+            let reach = (limb.rest_reach / 130.).clamp(0., 1.);
+            self.nerve.impulse(chamber, 0.42 + reach * 0.27);
+            let pan = ((limb.foot_pos.x - center_x) / half_w.max(200.)).clamp(-0.9, 0.9);
+            audio.play_genome_sound(
+                NodeSoundKind::Footstep,
+                &self.genome.sonic,
+                limb.pitch_idx,
+                pan,
+                (0.27 + self.vel.length() * 0.002 + residual * 0.23).clamp(0.27, 0.72),
+            );
+            if i.is_multiple_of(2) && residual > 0.32 {
+                if let Some(node) = self.rig.nodes.get(chamber) {
+                    audio.play_genome_sound(
+                        NodeSoundKind::SpineChamber,
+                        &self.genome.sonic,
+                        node.pitch_idx,
+                        pan,
+                        0.15 + residual * 0.18,
+                    );
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -541,7 +591,7 @@ impl Crawler {
         self.profile.age_seconds += dt_c as f64;
         self.profile.last_seen_unix = now_unix;
 
-        self.phase += dt_c * 3.3 * self.genome.speed_mul;
+        self.advance_nerve(dt_c);
         self.action_cooldown = (self.action_cooldown - dt_c).max(0.0);
         self.encounter_cooldown = (self.encounter_cooldown - dt_c).max(0.0);
         self.carrying_emblem_timer = (self.carrying_emblem_timer - dt_c).max(0.0);
@@ -600,17 +650,9 @@ impl Crawler {
 
         let pan_head =
             ((h_pos.x - camera_center.x) / camera_half_width.max(200.0)).clamp(-0.9, 0.9);
+        self.voice_contacts(audio, camera_center.x, camera_half_width);
         for &l_idx in &self.landed {
             let limb = &self.rig.limbs[l_idx];
-            let pan = ((limb.foot_pos.x - camera_center.x) / camera_half_width.max(200.0))
-                .clamp(-0.9, 0.9);
-            audio.play_genome_sound(
-                NodeSoundKind::Footstep,
-                &self.genome.sonic,
-                limb.pitch_idx,
-                pan,
-                (0.27 + self.vel.length() * 0.002).clamp(0.27, 0.72),
-            );
             if self
                 .genome
                 .has_capability(CapabilityKind::CymaticSculptor)
@@ -1381,6 +1423,151 @@ fn exchange_tones(
         (&a.genome.sonic, pan_a, call),
         reply.map(|p| (&b.genome.sonic, pan_b, p)),
     );
+}
+
+pub(crate) fn capture_symphony(out: &std::path::Path) {
+    use macroquad::prelude::*;
+    use noema_core::microfauna::Form;
+    let mut lexicon = LexiconEngine::new();
+    let web = KnowledgeWeb::new(&mut lexicon);
+    let settings = crate::persistence::AppSettings::default();
+    let mut specimens: Vec<_> = [
+        (Form::Ant, 81, -270., 38.),
+        (Form::Centipede, 102, 154., 108.),
+        (Form::Dragonfly, 143, 125., -190.),
+    ]
+    .into_iter()
+    .map(|(form, seed, x, y)| {
+        let genome = form.generate(seed);
+        let profile = OrganismProfile::new_for_genome(&genome, 1);
+        Crawler::from_genome_and_profile(seed as usize, genome, profile, MqVec2::new(x, y))
+    })
+    .collect();
+    let mut footsteps = [0; 3];
+    let mut peak_motor = [1.0_f32; 3];
+    let mut routed_ticks = [0; 3];
+    let mut strongest = 0_f32;
+    let mut snapshotted = false;
+    crate::audio::capture_brush(&out.join("symphony-nervures.wav"), |audio, frame, rate| {
+        if !frame.is_multiple_of(rate / 60) {
+            return;
+        }
+        let dt = 1. / 60.;
+        for (i, c) in specimens.iter_mut().enumerate() {
+            c.advance_nerve(dt);
+            c.tick_signals(dt);
+            c.vel = MqVec2::new(86., if i == 1 { -16. } else { 12. });
+            c.rig.update_kinematics_into(
+                &c.genome,
+                dt,
+                c.phase,
+                to_core(c.vel),
+                c.profile.growth_stage,
+                &mut c.landed,
+            );
+            footsteps[i] += c.landed.len();
+            peak_motor[i] = peak_motor[i].max(c.nerve.motor_gain());
+            if c.rig
+                .links
+                .iter()
+                .any(|l| c.nerve.route(l.a, l.b).abs() > 0.026)
+            {
+                routed_ticks[i] += 1;
+            }
+            c.voice_contacts(audio, 0., 420.);
+        }
+        if frame == rate {
+            let (left, right) = specimens.split_at_mut(1);
+            exchange_tones(&mut left[0], &mut right[1], 129., -0.6, 0.6, audio);
+        }
+        let energy = specimens
+            .iter()
+            .flat_map(|c| c.rig.links.iter().map(|l| c.nerve.route(l.a, l.b).abs()))
+            .fold(0.0_f32, f32::max);
+        if frame > rate && energy > strongest + 0.015 {
+            strongest = energy;
+            let (w, h) = (screen_width(), screen_height());
+            clear_background(Color::new(0.012, 0.011, 0.022, 1.));
+            set_camera(&Camera2D {
+                target: MqVec2::new(-20., -54.),
+                zoom: MqVec2::new(0.0017, 0.0017 * w / h.max(1.)),
+                ..Default::default()
+            });
+            for c in &specimens {
+                crate::render::draw_crawler(c, &web, &settings, true);
+            }
+            set_default_camera();
+            draw_text(
+                "NOEMA  /  NERVURES",
+                29.,
+                49.,
+                30.,
+                Color::new(0.75, 0.71, 1., 1.),
+            );
+            draw_text(
+                "AQUA  /  MEASURED ACTIVITY ON ANATOMICAL LINKS",
+                30.,
+                76.,
+                16.,
+                Color::new(0.42, 0.94, 0.80, 1.),
+            );
+            for (row, (name, c)) in ["ANT", "CENTIPEDE", "DRAGONFLY"]
+                .into_iter()
+                .zip(&specimens)
+                .enumerate()
+            {
+                let y = 160. + row as f32 * 104.;
+                draw_line(
+                    30.,
+                    y + 9.,
+                    246.,
+                    y + 9.,
+                    1.,
+                    Color::new(0.28, 0.22, 0.44, 1.),
+                );
+                draw_text(name, 30., y, 18., Color::new(0.83, 0.78, 0.96, 1.));
+                for j in 0..c.rig.nodes.len() {
+                    let level = c.nerve.level(j);
+                    let x = 31. + j as f32 * 10.;
+                    draw_rectangle(
+                        x,
+                        y + 45. - level * 29.,
+                        6.,
+                        2. + level * 29.,
+                        Color::new(0.30, 0.97, 0.81, 0.38 + level * 0.62),
+                    );
+                }
+                draw_text(
+                    format!("CHAMBERS  /  DRIVE {:.3}", c.nerve.motor_gain()),
+                    30.,
+                    y + 66.,
+                    14.,
+                    Color::new(0.68, 0.81, 0.90, 1.),
+                );
+            }
+            get_screen_data().export_png(&out.join("symphony-nervures.png").to_string_lossy());
+            snapshotted = true;
+        }
+    })
+    .expect("Render the actual chamber and contact mix");
+    assert!(
+        snapshotted && footsteps[0] > 1 && footsteps[1] > 1 && footsteps[2] == 0,
+        "contacts: {footsteps:?}"
+    );
+    assert!(peak_motor[0] > 1.0 && peak_motor[1] > 1.0);
+    let audit = serde_json::json!({"schema":"noema.nervures.v1","fixture_hz":60,"nerve_hz":30,
+        "footfalls":footsteps,"peak_motor":peak_motor,"routed_ticks":routed_ticks});
+    std::fs::write(
+        out.join("symphony-nervures.json"),
+        serde_json::to_vec_pretty(&audit).unwrap(),
+    )
+    .unwrap();
+    let report = noema_core::signal_lab::run(Default::default()).expect("Run default paired assay");
+    std::fs::write(
+        out.join("symphony-signal-lab.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
 }
 
 pub(crate) fn capture_tone_exchange(path: &std::path::Path) {

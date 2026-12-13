@@ -37,6 +37,7 @@ payload = {
     executable: (Path("target/release") / executable).read_bytes(),
     "LICENSE": Path("LICENSE").read_bytes(),
     "docs/ANIMA.md": Path("docs/ANIMA.md").read_bytes(),
+    "docs/SYMPHONOGENESIS.md": Path("docs/SYMPHONOGENESIS.md").read_bytes(),
     "docs/OPEN-CIRCUITS-STUDY.md": Path("docs/OPEN-CIRCUITS-STUDY.md").read_bytes(),
     "CHANGELOG.md": Path("CHANGELOG.md").read_bytes(),
     "RELEASE-NOTES.md": (Path(".github/releases") / f"v{version}.md").read_bytes(),
@@ -186,6 +187,21 @@ with wave.open(str(capture / "anima-contact-choir.wav"), "rb") as choir:
     pcm = struct.unpack("<441000h", choir.readframes(220500))
     assert 400 < max(map(abs,pcm)) < 24000
     assert sum(abs(l-r)>120 for l,r in zip(pcm[::2],pcm[1::2])) > 1500
+nerve = json.loads((capture / "symphony-nervures.json").read_bytes())
+assert nerve["schema"] == "noema.nervures.v1" and nerve["nerve_hz"] == 30
+assert all(hits > 1 for hits in nerve["footfalls"][:2]) and nerve["footfalls"][2] == 0
+assert all(1 < gain <= 1.12 for gain in nerve["peak_motor"][:2])
+assert all(ticks > 0 for ticks in nerve["routed_ticks"][:2])
+assert (capture / "symphony-nervures.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+with wave.open(str(capture / "symphony-nervures.wav"), "rb") as nerves:
+    assert (nerves.getnchannels(), nerves.getsampwidth(), nerves.getframerate(), nerves.getnframes()) == (2,2,44100,220500)
+    pcm = struct.unpack("<441000h", nerves.readframes(220500))
+    assert 400 < max(map(abs,pcm)) < 24000
+    assert sum(abs(l-r)>120 for l,r in zip(pcm[::2],pcm[1::2])) > 1500
+lab = json.loads((capture / "symphony-signal-lab.json").read_bytes())
+assert lab["schema"] == "noema.signal-lab.v1" and lab["trials_per_arm"] == 288
+assert lab["signals_only"]["delayed_matches"] == lab["silent"]["delayed_matches"]
+assert lab["delayed_signals_vs_silent"] == {"gains":0, "losses":0}
 with wave.open(str(capture / "anima-tone-exchange.wav"), "rb") as tones:
     assert (tones.getnchannels(), tones.getsampwidth(), tones.getframerate(), tones.getnframes()) == (2,2,44100,220500)
     pcm = struct.unpack("<441000h", tones.readframes(220500))
@@ -228,7 +244,8 @@ with wave.open(str(brush), "rb") as sample:
     assert sum(abs(l-r) > 170 for l,r in zip(pcm[::2],pcm[1::2])) > 2000
 files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
-                capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json", *portraits, *genomes, brush])
+                capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
+                capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

@@ -10,13 +10,16 @@ pub mod habitat;
 pub mod lineage;
 pub mod microfauna;
 pub mod morph;
+pub mod nerve;
 pub mod phoneme;
 pub mod profile;
 pub mod propulsion;
 pub mod resonance;
 pub mod rng;
+pub mod signal_lab;
 pub mod temperament;
 pub mod vec2;
+pub mod wave_language;
 
 pub const GENOME_VERSION: u32 = 3;
 pub const FOUNDING_CATALOG_COUNT: u16 = 1_111;

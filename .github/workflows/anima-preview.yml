@@ -2,7 +2,7 @@ name: Anima Verification
 
 on:
   push:
-    branches: ['work/anima']
+    branches: ['work/anima', 'work/symphonogenesis']
   workflow_dispatch:
 
 permissions:
@@ -77,5 +77,6 @@ jobs:
             review/capture/*.wav
             review/capture/anima-circuit-atlas.json
             review/capture/anima-motion-audit.json
+            review/capture/symphony-*.json
             review/capture/open-circuits/*
           if-no-files-found: error

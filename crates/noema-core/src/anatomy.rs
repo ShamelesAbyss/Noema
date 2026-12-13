@@ -117,6 +117,7 @@ pub struct BodyRig {
     coherent_chain: bool,
     gait: crate::gait::Gait,
     gait_phase: f32,
+    motor_gain: f32,
 }
 
 impl BodyRig {
@@ -197,6 +198,7 @@ impl BodyRig {
             coherent_chain,
             gait: crate::gait::Gait::from_genome(genome, microfauna),
             gait_phase: 0.0,
+            motor_gain: 1.0,
         }
     }
 
@@ -244,6 +246,14 @@ impl BodyRig {
         let mut landed = Vec::new();
         self.update_kinematics_into(genome, dt, phase, vel, growth_scale, &mut landed);
         landed
+    }
+
+    pub fn set_motor_gain(&mut self, gain: f32) {
+        self.motor_gain = if gain.is_finite() {
+            gain.clamp(0.88, 1.12)
+        } else {
+            1.
+        };
     }
 
     pub fn update_kinematics_into(
@@ -310,8 +320,9 @@ impl BodyRig {
         let max_concurrent_steps = (self.limbs.len() / 2).clamp(2, 6);
         let speed = vel.length();
         if speed > 3.0 {
-            self.gait_phase =
-                (self.gait_phase + dt_c * (1.1 + speed / 75.0).clamp(1.1, 4.0)).rem_euclid(1.0);
+            self.gait_phase = (self.gait_phase
+                + dt_c * self.motor_gain * (1.1 + speed / 75.0).clamp(1.1, 4.0))
+            .rem_euclid(1.0);
         }
         let mut leg_ordinals = [0_usize; 2];
 

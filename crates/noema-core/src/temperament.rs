@@ -215,6 +215,24 @@ impl TinyBrain {
         ordinal: u64,
         context: AuditoryContext,
     ) -> Choice {
+        self.choose_embodied(age, p, env, prior, ordinal, (context, 0.))
+    }
+
+    pub fn choose_embodied(
+        &self,
+        age: f64,
+        p: PersonalityVector,
+        env: Opportunity,
+        prior: Intent,
+        ordinal: u64,
+        observation: (AuditoryContext, f32),
+    ) -> Choice {
+        let (context, effort) = observation;
+        let effort = if effort.is_finite() {
+            effort.clamp(0., 1.)
+        } else {
+            0.
+        };
         let mut channels = context.heard.map_or([0.; 3], Heard::channels);
         let mut lexical_bias = context.heard.map_or([0.; 5], Heard::biases);
         for (value, memory) in channels.iter_mut().zip(context.echo.channels) {
@@ -256,7 +274,8 @@ impl TinyBrain {
                         .zip(self.ear[i])
                         .map(|(x, w)| x * w)
                         .sum::<f32>()
-                        * 0.76,
+                        * 0.76
+                    + effort * self.sensors[i][8] * 0.42,
             )
         });
         let values: [f32; OUTPUTS] = std::array::from_fn(|i| {
@@ -269,6 +288,7 @@ impl TinyBrain {
                     + self.projections[i][HIDDEN],
             )
         });
+        lexical_bias[4] += effort * 0.21;
         let bias = std::array::from_fn(|i| values[i] * 0.28 + lexical_bias[i]);
         let turn = (values[5] + values[6] * 0.34) * 2.8;
         let base = (SplitMix64::mix_u64(self.key ^ ordinal.wrapping_mul(0xc32d_0e9a_76b8_cd43))
