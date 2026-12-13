@@ -1525,6 +1525,7 @@ pub(crate) struct AccordLink {
     pub a: MqVec2,
     pub b: MqVec2,
     pub strength: f32,
+    pub clearance: f32,
 }
 
 pub(crate) fn advance_accord(crawlers: &mut [Crawler], dt: f32) -> [Option<AccordLink>; 8] {
@@ -1578,7 +1579,19 @@ pub(crate) fn advance_accord(crawlers: &mut [Crawler], dt: f32) -> [Option<Accor
         let head_a = crawlers[a].head_pos();
         let head_b = crawlers[b].head_pos();
         let delta = head_b - head_a;
-        let correction = harbor_pull(delta, crawlers[a].vel, crawlers[b].vel, scale, strength);
+        let clearance = crawlers[..n]
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != a && *i != b)
+            .map(|(_, bystander)| corridor_clearance(head_a, head_b, bystander.head_pos()))
+            .fold(1.0_f32, f32::min);
+        let correction = harbor_pull(
+            delta,
+            crawlers[a].vel,
+            crawlers[b].vel,
+            scale * clearance,
+            strength,
+        );
         if correction == MqVec2::ZERO {
             continue;
         }
@@ -1588,9 +1601,26 @@ pub(crate) fn advance_accord(crawlers: &mut [Crawler], dt: f32) -> [Option<Accor
             a: head_a,
             b: head_b,
             strength,
+            clearance,
         });
     }
     links
+}
+
+/// Solved-head clearance from a finite meeting segment, not a collision system.
+fn corridor_clearance(a: MqVec2, b: MqVec2, other: MqVec2) -> f32 {
+    let route = b - a;
+    let length_sq = route.length_squared();
+    if !length_sq.is_finite() || length_sq <= 0. || !other.is_finite() {
+        return 0.;
+    }
+    let fraction = ((other - a).dot(route) / length_sq).clamp(0., 1.);
+    let distance = (other - (a + route * fraction)).length();
+    if !distance.is_finite() {
+        return 0.;
+    }
+    let t = ((distance - 24.) / 72.).clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 /// Only budget the inward impulse Accord adds. Existing motion is not braked,
@@ -2019,6 +2049,58 @@ fn harbor_witness(out: &std::path::Path) -> serde_json::Value {
         "closing_budget": 24.,
         "lateral_impulse": impulse.y,
     })
+}
+
+pub(crate) fn capture_breathing_room(out: &std::path::Path) {
+    let make = |x, y| {
+        let mut c = Crawler::from_seed(334, MqVec2::new(x, y));
+        c.intent = Intent::Socialize;
+        c
+    };
+    let mut peers = [make(0., 0.), make(200., 0.), make(100., 150.)];
+    let origins = peers.each_ref().map(|c| c.individual_id);
+    for (i, j) in [(0, 1), (1, 0)] {
+        for age in [2., 4., 6.] {
+            peers[i]
+                .reply_evidence
+                .answered(origins[i], origins[j], age);
+        }
+        peers[i].profile.age_seconds = 6.;
+    }
+
+    let stages: Vec<_> = [150., 60., 0., 150.]
+        .into_iter()
+        .map(|offset| {
+            let guest = make(100., offset);
+            // Move the same specimen identity, with the same genome and no relationship.
+            peers[2].rig = guest.rig;
+            let carrying = MqVec2::new(0., 7.);
+            peers[0].vel = MqVec2::ZERO;
+            peers[1].vel = MqVec2::ZERO;
+            peers[2].vel = carrying;
+            let links = advance_accord(&mut peers, 0.033);
+            let edge = links.iter().flatten().next();
+            assert_eq!(peers[2].vel, carrying);
+            assert_eq!(peers[0].vel + peers[1].vel, MqVec2::ZERO);
+            assert_eq!(peers[2].individual_id, origins[2]);
+            assert!(peers[2].reply_evidence.is_empty());
+            serde_json::json!({
+                "offset": offset,
+                "link_count": links.iter().flatten().count(),
+                "pull": peers[0].vel.length(),
+                "clearance": edge.map(|e| e.clearance),
+                "untouched_bystander_velocity": true,
+            })
+        })
+        .collect();
+    std::fs::write(
+        out.join("symphony-breathing-room.json"),
+        serde_json::to_vec_pretty(
+            &serde_json::json!({"schema":"noema.breathing-room.v1","stages":stages}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
 }
 
 pub(crate) fn capture_harbor(out: &std::path::Path) {
@@ -2586,6 +2668,22 @@ mod tests {
         c[1].guided_for = 0.;
         c[0].profile.age_seconds = 41.;
         assert!(advance_accord(&mut c, 0.033).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn corridor_tapers_smoothly_and_checks_only_the_finite_meeting_segment() {
+        let a = MqVec2::ZERO;
+        let b = MqVec2::new(180., 0.);
+        for side in [-1., 1.] {
+            assert_eq!(corridor_clearance(a, b, MqVec2::new(100., 24. * side)), 0.);
+            assert_eq!(corridor_clearance(a, b, MqVec2::new(100., 60. * side)), 0.5);
+            assert_eq!(corridor_clearance(a, b, MqVec2::new(100., 96. * side)), 1.);
+        }
+        assert_eq!(corridor_clearance(a, b, MqVec2::new(290., 0.)), 1.);
+        assert_eq!(corridor_clearance(a, a, MqVec2::new(60., 0.)), 0.);
+        assert_eq!(corridor_clearance(a, b, MqVec2::new(f32::NAN, 0.)), 0.);
+        let slope = |y| corridor_clearance(a, b, MqVec2::new(90., y));
+        assert!((24..96).all(|y| slope(y as f32) < slope((y + 1) as f32)));
     }
 
     #[test]

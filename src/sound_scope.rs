@@ -46,7 +46,12 @@ pub fn draw_accord(links: &[Option<crate::creature::AccordLink>], view: View) {
         if !view.intersects(link.a.min(link.b), link.a.max(link.b)) {
             continue;
         }
-        let ink = Color::new(0.91, 0.66, 1., 0.48 + 0.42 * link.strength);
+        let ink = Color::new(
+            0.91,
+            0.66,
+            1.,
+            (0.48 + 0.42 * link.strength) * link.clearance.sqrt(),
+        );
         let unit = (1. / view.scale.max(0.001)).min(20.);
         for i in 0..8 {
             let from = link.a.lerp(link.b, f32::from(i as u8) / 8.);

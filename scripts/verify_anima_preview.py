@@ -379,6 +379,17 @@ assert refrain["schema"] == "noema.refrain.v1"
 assert [refrain[k] for k in ("one_way_links","before_restart_links","after_restart_links","after_expiry_links")] == [0,1,1,0]
 assert refrain["fresh_routing_handles"] and not refrain["transient_hearing_restored"]
 assert refrain["same_dna_control_velocity"] == 0 and 0.22 < refrain["restored_strength"] <= 0.48
+room = json.loads((capture / "symphony-breathing-room.json").read_bytes())
+assert room["schema"] == "noema.breathing-room.v1"
+stages = room["stages"]
+assert [s["offset"] for s in stages] == [150, 60, 0, 150]
+assert [s["link_count"] for s in stages] == [1, 1, 0, 1]
+assert all(s["untouched_bystander_velocity"] for s in stages)
+clear, narrow, blocked, reopened = stages
+assert clear["clearance"] == reopened["clearance"] == 1
+assert abs(narrow["clearance"] - 0.5) < 1e-5 and blocked["clearance"] is None
+assert clear["pull"] > 0.2 and abs(narrow["pull"] / clear["pull"] - 0.5) < 1e-5
+assert blocked["pull"] == 0 and abs(reopened["pull"] - clear["pull"]) < 1e-5
 harbor = json.loads((capture / "symphony-harbor.json").read_bytes())
 assert harbor["schema"] == "noema.harbor.v1"
 assert harbor["tie_stable_after_restart_and_order_reversal"] and harbor["new_voice_handles"]
@@ -414,7 +425,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
                 capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
                 capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", capture / "symphony-local-turns.json",
-                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", capture / "symphony-voiceprint.json", capture / "symphony-harbor.json", *portraits, *genomes, brush])
+                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", capture / "symphony-voiceprint.json", capture / "symphony-harbor.json", capture / "symphony-breathing-room.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

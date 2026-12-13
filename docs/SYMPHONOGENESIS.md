@@ -449,3 +449,20 @@ reverses collection order, reloads with fresh audio handles, and verifies the
 same partner is selected among identical-genome candidates with equal evidence.
 It also measures the same force law at the closing-speed boundary without
 claiming a full-trajectory benchmark.
+
+### Breathing Room: familiar pairs leave space for a third creature
+
+Before applying a Harbor nudge, Accord checks the nearest other solved head
+against the **finite line segment** joining the two partners. The voluntary
+pull fades smoothly as clearance drops below 96 world units and is suspended
+at 24 or less. The line in Sound Scope dims with the same clearance factor.
+This check changes only Accord's voluntary approach impulse. It neither
+pushes the other creature nor reads its DNA, acoustic print, or social intent.
+It does not forget either partner's history or avoid collisions for limbs,
+terrain, or existing momentum. It does not compute a new route.
+
+`noema --capture-breathing-room NEW_DIR` exercises the actual approach system
+with the same pair and same-genome bystander, at four staged positions.
+The report checks full pull, half pull, no pull, and restored full pull, with
+the bystander's own motion untouched throughout. This is a controlled
+counterfactual, not a measure of emergent group behavior.
