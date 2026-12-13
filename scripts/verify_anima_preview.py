@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,7 @@ platform = sys.argv[1]
 assert platform in {"windows-x64", "linux-x64"}
 win = platform == "windows-x64"
 executable = "noema.exe" if win else "noema"
+lab_executable = "noema-lab.exe" if win else "noema-lab"
 review = Path("review").resolve()
 review.mkdir()
 version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8-sig"))["package"]["version"]
@@ -35,6 +37,7 @@ assert dedication == "8b08fab48d624cf645e50f0b0608131b971b5297913e2a86d2bc3fb3aa
 payload = {
     "README.md": readme,
     executable: (Path("target/release") / executable).read_bytes(),
+    lab_executable: (Path("target/release") / lab_executable).read_bytes(),
     "LICENSE": Path("LICENSE").read_bytes(),
     "docs/ANIMA.md": Path("docs/ANIMA.md").read_bytes(),
     "docs/SYMPHONOGENESIS.md": Path("docs/SYMPHONOGENESIS.md").read_bytes(),
@@ -64,10 +67,11 @@ else:
             for name, data in sorted(payload.items()):
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
-                info.mode = 0o755 if name == executable else 0o644
+                info.mode = 0o755 if name in {executable, lab_executable} else 0o644
                 package.addfile(info, io.BytesIO(data))
     with tarfile.open(archive) as package:
         assert package.getmember(executable).mode == 0o755
+    assert package.getmember(lab_executable).mode == 0o755
         assert all(package.extractfile(name).read() == data for name, data in payload.items())
         package.extractall(staged, filter="data")
     browser = review / f"NOEMA-Anima-{version}-chromium-extension.zip"
@@ -268,12 +272,39 @@ with wave.open(str(brush), "rb") as sample:
     pcm = struct.unpack(f"<{2 * sample.getnframes()}h", sample.readframes(sample.getnframes()))
     assert 850 < max(map(abs, pcm)) < 24_000
     assert sum(abs(l-r) > 170 for l,r in zip(pcm[::2],pcm[1::2])) > 2000
+lab_runs = []
+for workers in (1,4):
+    cfg = review / f"lab-{workers}.json"
+    cfg.write_text(json.dumps({"initial_seed":1907,"scenarios":5,"repeats":1,"epochs":4,"workers":workers}))
+    lab_runs.append(subprocess.check_output([str(staged / lab_executable),str(cfg)], timeout=35))
+assert lab_runs[0] == lab_runs[1], "multiverse report changed under parallel scheduling"
+study = json.loads(lab_runs[0])
+assert len(study["scenarios"]) == 5
+(capture / "symphony-multiverse.json").write_bytes(lab_runs[0])
+# Exercise isolated measured onsets through the shipped, display-free CLI.
+rate = 16000
+prefix_path = review / "isolated-interval.pcm"
+samples = [0] * 8500
+onsets = [76, 160, 296]
+for start, freq in zip(onsets, (240.0, 240.0 * 2.0 ** (7 / 12), 480.0)):
+    for j in range(960):
+        envelope = min(j / 80, (960-j) / 140, 1.0)
+        samples[start * 16 + j] = round(11500 * envelope * math.sin(2.0 * math.pi * freq * j / rate))
+prefix_path.write_bytes(struct.pack("<8500h", *samples))
+listen = [str(staged / lab_executable), "--listen", str(rate), str(prefix_path)]
+decoded = json.loads(subprocess.check_output(listen, timeout=15))
+assert decoded["cue"] == "invite" and decoded["cadence"] == "quick-start"
+assert all(abs(found-intended) <= 3 for found,intended in zip(decoded["onset_ms"], onsets))
+prefix_path.write_bytes(bytes(17000))
+assert json.loads(subprocess.check_output(listen, timeout=15))["cue"] is None
+(capture / "symphony-onset-study.json").write_text(json.dumps(decoded, indent=2), encoding="utf-8")
 files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
                 capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json",
                 capture / "symphony-group-lab.json", capture / "symphony-palimpsest.json",
-                capture / "symphony-palimpsest.wav", capture / "symphony-rhythm.json", capture / "symphony-rhythm.wav", *portraits, *genomes, brush])
+                capture / "symphony-palimpsest.wav", capture / "symphony-rhythm.json", capture / "symphony-rhythm.wav",
+                capture / "symphony-multiverse.json", capture / "symphony-onset-study.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

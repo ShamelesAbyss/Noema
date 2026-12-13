@@ -150,3 +150,41 @@ carry the timing contrast. This is learned timing under imposed exposure,
 not invented semantics, a spontaneous dialect, or a waveform onset detector.
 The existing segmented pitch decoder remains separate. Palimpsest v1
 archives lacking the optional timing adjustment still play evenly.
+
+## Multiverse · controlled studies in parallel
+
+The native portable preview includes a program named `noema-lab`
+(`noema-lab.exe` on Windows). It runs many independent spatial studies without
+a window, audio device, Sanctuary files, or web access. It writes a stable JSON
+report to standard output; use `--timing` to send execution time separately
+to standard error. Example configuration:
+`{"initial_seed":1907,"scenarios":12,"workers":4,"repeats":6,"epochs":12}`.
+
+The input is capped at 4 KiB, 128 scenarios, eight workers and 2,048 total
+scenario × repeat × epoch combinations. Seeds, scenario ordering and
+summed metrics do not depend on thread count. The packaged executable is
+tested by comparing its one-worker and four-worker reports byte for byte.
+
+On one cloud host (nine logical CPUs visible, 12 copied-study runs), the
+1/2/4/8-worker medians were 0.552/0.369/0.187/0.146 seconds for the example
+above, holding the report bytes fixed. This is a small same-host benchmark,
+not a claim about the owner's hardware or portability of floating-point
+results across architectures.
+
+### Pulse Observatory · estimate starts, not just frequencies
+
+`noema-lab --listen RATE CLIP.pcm` accepts at most two seconds of s16le mono
+samples (8–96 kHz). It finds three separated active bursts using a short
+energy gate, measures their onset gaps, and runs the existing frequency
+decoder on the detected windows. JSON reports estimated onsets, cue,
+spectral concentration, and cadence if the independent timing classifier
+accepts it. Silence and ambiguous cases yield a null cue instead of a guess.
+
+In the seeded research fixture the worst onset error over 216 measured
+onsets was 2 ms. Tested extra and merged pulses were declined. An important
+negative result: three controlled excerpts from the app's native FM
+recording were all rejected. Its measured active spans were about 26–42 ms
+and the current method needs roughly 44 ms and clear gaps. This is an
+isolated research listener, neither a general FM demixer nor a microphone
+feature. The companion's efficient internal signal representation still
+drives live communication.

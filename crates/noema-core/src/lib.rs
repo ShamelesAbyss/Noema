@@ -24,6 +24,7 @@ pub mod temperament;
 pub mod trust;
 pub mod vec2;
 pub mod wave_language;
+pub mod wave_onset;
 
 pub const GENOME_VERSION: u32 = 3;
 pub const FOUNDING_CATALOG_COUNT: u16 = 1_111;
