@@ -293,6 +293,25 @@ assert lab_runs[0] == lab_runs[1], "multiverse report changed under parallel sch
 study = json.loads(lab_runs[0])
 assert len(study["scenarios"]) == 5
 (capture / "symphony-multiverse.json").write_bytes(lab_runs[0])
+archive_runs = []
+lab_bin = str(staged / lab_executable)
+for workers in (1,4):
+    destination = review / f"study-{workers}.noema-study"
+    cmd = [lab_bin,str(review / f"lab-{workers}.json"),"--archive",str(destination)]
+    assert subprocess.check_output(cmd, timeout=35) == lab_runs[0]
+    raw = destination.read_bytes()
+    assert raw[:8] == b"NOEMAS\x01\x00" and hashlib.sha256(raw[:-32]).digest() == raw[-32:]
+    assert subprocess.check_output([lab_bin,"--inspect-study",str(destination)], timeout=15) == lab_runs[0]
+    design = subprocess.check_output([lab_bin,"--inspect-design",str(destination)], timeout=15)
+    assert json.loads(design) == study["design"]
+    refused = subprocess.run(cmd, timeout=35, capture_output=True)
+    assert refused.returncode != 0 and destination.read_bytes() == raw
+    archive_runs.append(raw)
+assert archive_runs[0] == archive_runs[1]
+damaged_path = review / "damaged-study.noema-study"
+damaged_path.write_bytes(archive_runs[0][:-1] + bytes([archive_runs[0][-1] ^ 1]))
+assert subprocess.run([lab_bin,"--inspect-study",str(damaged_path)], timeout=15, capture_output=True).returncode != 0
+(capture / "symphony-studies.noema-study").write_bytes(archive_runs[0])
 # Exercise isolated measured onsets through the shipped, display-free CLI.
 rate = 16000
 prefix_path = review / "isolated-interval.pcm"
@@ -317,7 +336,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-group-lab.json", capture / "symphony-palimpsest.json",
                 capture / "symphony-palimpsest.wav", capture / "symphony-rhythm.json", capture / "symphony-rhythm.wav",
                 capture / "symphony-multiverse.json", capture / "symphony-onset-study.json",
-                capture / "symphony-motor-pulse.json", *portraits, *genomes, brush])
+                capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

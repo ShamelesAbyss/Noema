@@ -226,3 +226,20 @@ dragonfly never generates planted contacts. Joint-length error and emitted
 contact samples are recorded in the attached JSON. These are rate
 changes, not synchronized phases, faster real-world movement, or a
 physical-device performance claim.
+
+### Field Ledger · portable copies of lab studies
+
+Run `noema-lab config.json --archive experiment.noema-study` to keep the
+canonical study design and exact JSON report in one bounded archive. This
+is off unless an explicit path is supplied. `--inspect-study PATH` prints
+the verified report without rerunning the simulation; `--inspect-design
+PATH` prints its seed and experiment parameters. Worker count is not part
+of the design, so changing it does not change report or archive bytes.
+
+Staged publication refuses to replace existing files, even with simultaneous
+writers. The supported destination must permit same-directory hard links
+(e.g. ordinary NTFS or Linux-native local storage); otherwise the export
+fails without publishing a partial destination. Frame lengths, a SHA-256
+digest and design consistency are verified at inspect time. The digest is
+an integrity check, not a signature. Archives contain scripted simulation
+data, not your Sanctuary, browser, or personal files.

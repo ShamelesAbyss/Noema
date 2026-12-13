@@ -5,7 +5,13 @@ use noema_core::{
     SplitMix64,
 };
 use serde::{Deserialize, Serialize};
-use std::{io::Read, thread, time::Instant};
+use std::{
+    io::{Read, Write},
+    path::Path,
+    thread,
+    time::Instant,
+};
+mod study_archive;
 
 const MAX_STUDIES: u16 = 128;
 const MAX_WORKERS: u8 = 8;
@@ -239,13 +245,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next_if(|arg| arg == "--listen").is_some() {
         return listen(args);
     }
+    let inspect_design = args.next_if(|arg| arg == "--inspect-design").is_some();
+    if inspect_design || args.next_if(|arg| arg == "--inspect-study").is_some() {
+        let archive_path = args.next().ok_or("supply one study archive path")?;
+        if args.next().is_some() {
+            return Err("supply one study archive path".into());
+        }
+        let loaded = study_archive::inspect(Path::new(&archive_path))?;
+        eprintln!("Study SHA-256: {}", loaded.sha256);
+        let mut out = std::io::stdout().lock();
+        if inspect_design {
+            out.write_all(&loaded.design)?;
+            out.write_all(b"\n")?;
+        } else {
+            out.write_all(&loaded.report)?;
+        }
+        return Ok(());
+    }
     let mut show_timing = false;
+    let mut save = None;
     let mut path = None;
-    for arg in args {
+    while let Some(arg) = args.next() {
         if arg == "--timing" && !show_timing {
             show_timing = true;
+        } else if arg == "--archive" && save.is_none() {
+            save = Some(
+                args.next()
+                    .filter(|value| !value.to_string_lossy().starts_with('-'))
+                    .ok_or("supply an unused output path for --archive")?,
+            );
         } else if arg.to_string_lossy().starts_with('-') || path.replace(arg).is_some() {
-            return Err("usage: multiverse [configuration.json] [--timing]".into());
+            return Err("usage: noema-lab [configuration.json] [--timing] [--archive PATH]".into());
         }
     }
     let config = if let Some(path) = path {
@@ -264,9 +294,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let report = run(config)?;
     let elapsed = start.elapsed();
-    let stdout = std::io::stdout().lock();
-    serde_json::to_writer_pretty(stdout, &report)?;
-    println!();
+    let mut bytes = serde_json::to_vec_pretty(&report)?;
+    bytes.push(b'\n');
+    if let Some(archive_path) = save {
+        let design = serde_json::to_vec(&report.design)?;
+        let hash = study_archive::write_archive(Path::new(&archive_path), &design, &bytes)?;
+        eprintln!("Archived study SHA-256: {hash}");
+    }
+    std::io::stdout().lock().write_all(&bytes)?;
     if show_timing {
         eprintln!(
             "multiverse: {:.3} s ({} active workers)",

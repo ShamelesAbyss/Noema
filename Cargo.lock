@@ -758,6 +758,7 @@ dependencies = [
  "macroquad",
  "noema-core",
  "rand",
+ "ring",
  "rodio",
  "serde",
  "serde_json",

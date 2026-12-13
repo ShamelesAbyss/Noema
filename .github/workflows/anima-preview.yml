@@ -80,5 +80,6 @@ jobs:
             review/capture/anima-circuit-atlas.json
             review/capture/anima-motion-audit.json
             review/capture/symphony-*.json
+            review/capture/symphony-*.noema-study
             review/capture/open-circuits/*
           if-no-files-found: error
