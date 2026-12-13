@@ -1,0 +1,658 @@
+//! Opt-in native world presentation. Live state is separate from companion DNA.
+use crate::{creature::Crawler, persistence::AppSettings, visual::View, web::KnowledgeWeb};
+use macroquad::prelude::*;
+use noema_core::{
+    aetherium::{Region, World, RADIUS},
+    microfauna::Form,
+    SplitMix64,
+};
+use serde::{Deserialize, Serialize};
+
+pub use noema_core::aetherium::DEFAULT_SEED;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Memory {
+    schema: u32,
+    pub seed: u64,
+    pub clock: f32,
+    visited: u8,
+}
+impl Default for Memory {
+    fn default() -> Self {
+        Self {
+            schema: 1,
+            seed: DEFAULT_SEED,
+            clock: 0.,
+            visited: 0,
+        }
+    }
+}
+impl Memory {
+    pub fn valid(self) -> bool {
+        self.schema == 1 && (0. ..240.).contains(&self.clock) && self.visited < 32
+    }
+    pub fn advance(&mut self, dt: f32) {
+        self.clock = (self.clock + dt.clamp(0., 0.04)).rem_euclid(240.);
+    }
+    fn has(self, r: Region) -> bool {
+        self.visited & (1 << r as u8) != 0
+    }
+    pub fn visit(&mut self, r: Region) {
+        self.visited |= 1 << r as u8;
+    }
+}
+
+const VERTEX: &str = r#"
+attribute vec3 position;
+uniform mat4 Model;
+uniform mat4 Projection;
+varying vec2 world;
+void main() {
+    world=position.xy;
+    gl_Position=Projection*Model*vec4(position,1.0);
+}
+"#;
+
+pub struct Terrain(Option<Material>);
+impl Terrain {
+    pub fn new() -> Self {
+        let mat = load_material(
+            ShaderSource::Glsl {
+                vertex: VERTEX,
+                fragment: include_str!("aetherium/terrain.glsl"),
+            },
+            MaterialParams {
+                uniforms: vec![
+                    UniformDesc::new("Geography", UniformType::Float4),
+                    UniformDesc::new("Lighting", UniformType::Float4),
+                ],
+                ..Default::default()
+            },
+        )
+        .map_err(|e| eprintln!("AETHERIUM terrain shader: {e}"))
+        .ok();
+        Self(mat)
+    }
+    pub fn draw(&self, world: World, view: View, time: f32, detailed: bool) {
+        if let Some(mat) = &self.0 {
+            mat.set_uniform(
+                "Geography",
+                vec4(
+                    world.offset.x,
+                    world.offset.y,
+                    world.phase,
+                    if detailed { 1. } else { 0. },
+                ),
+            );
+            mat.set_uniform("Lighting", vec4(time, world.illumination(time), 0., 0.));
+            gl_use_material(mat);
+            draw_rectangle(
+                view.min.x - 4.,
+                view.min.y - 4.,
+                view.max.x - view.min.x + 8.,
+                view.max.y - view.min.y + 8.,
+                WHITE,
+            );
+            gl_use_default_material();
+        } else {
+            draw_rectangle(
+                view.min.x,
+                view.min.y,
+                view.max.x - view.min.x,
+                view.max.y - view.min.y,
+                Color::from_rgba(12, 17, 29, 255),
+            );
+        }
+        flow_lights(world, view, time);
+        flora(world, view, time, detailed);
+        let cathedral = as_mq(world.landmark(Region::Cathedral));
+        if view.around(cathedral, 570.) {
+            cathedral_form(cathedral, view.scale, time);
+        }
+    }
+}
+
+fn core(p: Vec2) -> noema_core::Vec2 {
+    noema_core::Vec2::new(p.x, p.y)
+}
+fn as_mq(p: noema_core::Vec2) -> Vec2 {
+    vec2(p.x, p.y)
+}
+pub fn flow(world: World, p: Vec2, t: f32) -> Vec2 {
+    as_mq(world.flow(core(p), t))
+}
+pub fn region(world: World, p: Vec2) -> Region {
+    world.region(core(p))
+}
+fn pigment(r: Region, a: f32) -> Color {
+    match r {
+        Region::Forest => Color::new(0.25, 0.94, 0.70, a),
+        Region::River => Color::new(0.42, 0.81, 1., a),
+        Region::Grove => Color::new(0.94, 0.53, 0.85, a),
+        Region::Expanse => Color::new(0.90, 0.24, 0.35, a),
+        Region::Cathedral => Color::new(1., 0.79, 0.45, a),
+    }
+}
+fn alpha(mut c: Color, a: f32) -> Color {
+    c.a = a;
+    c
+}
+fn line(a: Vec2, b: Vec2, thickness: f32, c: Color) {
+    draw_line(a.x, a.y, b.x, b.y, thickness, c);
+}
+fn halo(p: Vec2, r: f32, col: Color, light: f32) {
+    for i in 1..=3 {
+        draw_poly(
+            p.x,
+            p.y,
+            14,
+            r * i as f32 / 3.,
+            0.,
+            alpha(col, light / i as f32 * 0.28),
+        );
+    }
+}
+fn crystal(p: Vec2, h: f32, angle: f32, tone: Color, light: f32, detail: bool) {
+    let to = Vec2::from_angle(angle);
+    let across = vec2(-to.y, to.x);
+    let peak = p + to * h;
+    let l = p + to * h * 0.26 + across * h * 0.18;
+    let r = p + to * h * 0.19 - across * h * 0.23;
+    let ridge = p + to * h * 0.24 - across * h * 0.035;
+    draw_triangle(p, l, peak, alpha(tone, 0.09 * light));
+    draw_triangle(p, peak, r, alpha(tone, 0.17 * light));
+    draw_triangle(p, ridge, peak, alpha(tone, 0.12 * light));
+    for (a, b) in [(p, l), (l, peak), (peak, r), (r, p), (ridge, peak)] {
+        line(a, b, 1.3, alpha(tone, 0.46 * light));
+    }
+    if detail {
+        line(l, r, 0.8, alpha(tone, 0.23 * light));
+        let l2 = l.lerp(peak, 0.52);
+        let r2 = r.lerp(peak, 0.52);
+        line(l2, r2, 0.7, alpha(tone, 0.3 * light));
+        line(l2, ridge.lerp(peak, 0.28), 0.8, alpha(tone, 0.19 * light));
+    }
+}
+fn branch(root: Vec2, heading: f32, size: f32, level: u8, time: f32, hue: Color) {
+    let p = root + Vec2::from_angle(heading) * size;
+    let tint = alpha(hue, if level == 0 { 0.54 } else { 0.45 });
+    line(root, p, if level == 0 { 1.1 } else { 2.1 }, tint);
+    if level == 0 {
+        let phase = 0.68 + 0.32 * (time * 1.1 + root.x * 0.03).sin();
+        draw_poly(
+            p.x,
+            p.y,
+            4,
+            4.7,
+            heading.to_degrees(),
+            alpha(hue, 0.64 * phase),
+        );
+        draw_circle(p.x, p.y, 1.25, alpha(WHITE, 0.6 * phase));
+        return;
+    }
+    let spread = 0.34 + 0.12 * (root.x * 0.08 + root.y * 0.02).sin();
+    branch(p, heading - spread, size * 0.71, level - 1, time, hue);
+    branch(
+        p,
+        heading + spread * 1.43,
+        size * 0.64,
+        level - 1,
+        time,
+        hue,
+    );
+    if level == 2 {
+        branch(
+            root.lerp(p, 0.62),
+            heading + 1.0,
+            size * 0.70,
+            0,
+            time,
+            Color::new(0.74, 0.50, 1., 1.),
+        );
+    }
+}
+fn flora(world: World, view: View, time: f32, detail: bool) {
+    let stride = 102.;
+    let coarse = view.scale < 0.34;
+    let low = (view.min - vec2(130., 130.)) / stride;
+    let hi = (view.max + vec2(130., 150.)) / stride;
+    for y in (low.y.floor() as i32).max(-40)..=(hi.y.ceil() as i32).min(40) {
+        for x in (low.x.floor() as i32).max(-40)..=(hi.x.ceil() as i32).min(40) {
+            // The coarse view is a subset of the same rooted vegetation,
+            // not a second random world at a different zoom.
+            if coarse && (x.rem_euclid(2) != 0 || y.rem_euclid(2) != 0) {
+                continue;
+            }
+            let key = world.seed
+                ^ ((x as u64).wrapping_mul(0x9E37_79B9))
+                ^ ((y as u64).wrapping_mul(0xA511_E9B3));
+            let mut rng = SplitMix64::new(key);
+            let p = vec2(
+                x as f32 * stride + rng.range_f32(-40., 40.),
+                y as f32 * stride + rng.range_f32(-40., 40.),
+            );
+            let d = (p.y - world.river(p.x)).abs() / world.river_width(p.x);
+            let r = region(world, p);
+            if r == Region::River
+                || p.distance(as_mq(world.landmark(Region::Cathedral))) < 375.
+                || !view.around(p, 135.)
+            {
+                continue;
+            }
+            let chance = rng.range_f32(0., 1.);
+            if chance < 0.2 {
+                continue;
+            }
+            let tint = pigment(r, 1.);
+            let sz = rng.range_f32(29., 92.);
+            let phase = rng.range_f32(0., 7.);
+            let light = 0.65 + 0.30 * (time * 0.42 + phase).sin();
+            if d < 1.45 {
+                halo(p, sz * 0.55, pigment(Region::River, 1.), 0.17);
+            }
+            match r {
+                Region::Forest => {
+                    let top = p - vec2(0., sz * 0.74);
+                    if detail {
+                        halo(top, sz * 0.36, tint, 0.13);
+                    }
+                    branch(
+                        p,
+                        -1.57 + phase.sin() * 0.32,
+                        sz * 0.51,
+                        if detail && view.scale > 0.56 && chance > 0.54 {
+                            3
+                        } else {
+                            2
+                        },
+                        time,
+                        tint,
+                    );
+                    if chance > 0.82 {
+                        crystal(p + vec2(16., 8.), sz * 0.45, -1.25, tint, light, detail);
+                    }
+                }
+                Region::Grove => {
+                    halo(p, sz * 0.54, tint, 0.2);
+                    for k in 0..(if chance > 0.58 { 6 } else { 3 }) {
+                        let h = phase + k as f32 * 1.047;
+                        let at = p + Vec2::from_angle(h) * sz * 0.42;
+                        crystal(
+                            at,
+                            sz * (0.49 + 0.1 * (h * 3.).cos()),
+                            h - 0.24,
+                            if k % 2 == 0 {
+                                tint
+                            } else {
+                                Color::new(0.99, 0.72, 0.47, 1.)
+                            },
+                            light,
+                            detail,
+                        );
+                    }
+                    draw_poly_lines(
+                        p.x,
+                        p.y,
+                        6,
+                        sz * 0.43,
+                        phase.to_degrees(),
+                        0.9,
+                        alpha(tint, 0.43),
+                    );
+                }
+                Region::Expanse => {
+                    if chance > 0.4 {
+                        crystal(
+                            p,
+                            sz * (1. + chance * 0.54),
+                            -1.87 + phase.sin() * 0.55,
+                            tint,
+                            0.49 + light * 0.4,
+                            detail,
+                        );
+                    }
+                    line(
+                        p - vec2(sz * 0.31, 1.),
+                        p + vec2(sz * 0.55, sz * 0.21),
+                        0.9,
+                        alpha(tint, 0.25),
+                    );
+                }
+                Region::Cathedral => {
+                    crystal(
+                        p,
+                        sz * 0.86,
+                        -1.56 + phase.sin() * 0.22,
+                        tint,
+                        light,
+                        detail,
+                    );
+                    if chance > 0.6 {
+                        crystal(
+                            p + vec2(20., 5.),
+                            sz * 0.49,
+                            -1.83,
+                            Color::new(0.52, 0.52, 1., 1.),
+                            light,
+                            detail,
+                        );
+                    }
+                }
+                Region::River => {}
+            }
+        }
+    }
+}
+fn flow_lights(world: World, view: View, t: f32) {
+    let shift = t * 20.;
+    let from = ((view.min.x - shift) / 160.).floor() as i32 - 1;
+    let to = ((view.max.x - shift) / 160.).ceil() as i32 + 1;
+    for i in from.max(-75)..=to.min(30) {
+        let mut rand = SplitMix64::new(world.seed ^ (i as u64).wrapping_mul(7407));
+        for lane in 0..(if view.scale > 0.44 { 7 } else { 3 }) {
+            let x = i as f32 * 160. + shift + rand.range_f32(0., 160.);
+            let delta = rand.range_f32(-0.84, 0.84);
+            let y = world.river(x) + world.river_width(x) * delta;
+            let end = x + rand.range_f32(3., 29.);
+            let tip = vec2(end, world.river(end) + world.river_width(end) * delta);
+            let col = if lane % 3 == 0 {
+                Color::new(0.69, 0.59, 1., 0.52)
+            } else {
+                pigment(Region::River, 0.44)
+            };
+            if view.around(vec2(x, y), 24.) {
+                line(vec2(x, y), tip, 1.4, col);
+                draw_circle(tip.x, tip.y, 1.65, alpha(WHITE, 0.49));
+            }
+        }
+    }
+}
+fn cathedral_form(at: Vec2, scale: f32, t: f32) {
+    let gold = pigment(Region::Cathedral, 1.);
+    let orb = Color::new(0.60, 0.59, 1., 1.);
+    halo(at, 300., orb, 0.18);
+    let steps = 64;
+    for j in 0..5 {
+        let rad = 74. + 42. * j as f32;
+        for i in 0..steps {
+            let a = i as f32 / steps as f32 * std::f32::consts::TAU;
+            let b = (i + 1) as f32 / steps as f32 * std::f32::consts::TAU;
+            let ellipse = vec2(1., 0.64);
+            let x = at + Vec2::from_angle(a) * rad * ellipse;
+            let y = at + Vec2::from_angle(b) * rad * ellipse;
+            let glow = 0.14 + 0.30 * (0.5 + 0.5 * (a * 5. + t * 0.9 - j as f32 * 0.8).cos());
+            line(
+                x,
+                y,
+                if j % 2 == 0 { 2.0 } else { 0.8 },
+                alpha(if j % 2 == 0 { gold } else { orb }, glow),
+            );
+        }
+    }
+    for i in 0..9 {
+        let f = i as f32 / 9. * std::f32::consts::TAU;
+        let p = at + Vec2::from_angle(f) * vec2(233., 145.);
+        let h = 120. + 59. * (f * 3.).cos();
+        crystal(
+            p,
+            h,
+            -1.57 + (0.16 * f.sin()),
+            if i % 2 == 0 { gold } else { orb },
+            0.78,
+            scale > 0.48,
+        );
+        let peak = p + vec2(0., -h);
+        let control = peak.lerp(at, 0.52) - vec2(0., 75.);
+        let mut last = peak;
+        for step in 1..=16 {
+            let u = step as f32 / 16.;
+            let next = peak.lerp(control, u).lerp(control.lerp(at, u), u);
+            line(last, next, 1.1, alpha(orb, 0.22));
+            last = next;
+        }
+    }
+    crystal(at, 170., -1.57, gold, 0.89, true);
+}
+
+pub fn map_target(pointer: Vec2, screen: Vec2) -> Option<Vec2> {
+    let size = chart_size(screen);
+    let p = (pointer - screen * 0.5) / (size * 0.5);
+    (p.abs().max_element() <= 1.).then_some(p * RADIUS)
+}
+pub fn chart_size(screen: Vec2) -> f32 {
+    (screen.x.min(screen.y) * 0.63).max(140.)
+}
+
+pub fn map(
+    world: World,
+    memory: Memory,
+    location: Vec2,
+    creatures: impl Iterator<Item = Vec2>,
+    center: Vec2,
+    map_size: f32,
+) {
+    let left = center.x - map_size * 0.5;
+    let top = center.y - map_size * 0.5;
+    let scale = map_size / (2. * RADIUS);
+    let pos = |p: Vec2| center + p * scale;
+    draw_rectangle(
+        left - 18.,
+        top - 45.,
+        map_size + 36.,
+        map_size + 72.,
+        Color::new(0.025, 0.031, 0.067, 0.97),
+    );
+    draw_rectangle_lines(
+        left - 18.,
+        top - 45.,
+        map_size + 36.,
+        map_size + 72.,
+        1.1,
+        Color::new(0.33, 0.34, 0.58, 0.85),
+    );
+    draw_text(
+        "AETHERIUM  /  WORLD ATLAS",
+        left,
+        top - 18.,
+        21.,
+        Color::new(0.80, 0.79, 1., 1.),
+    );
+    let step = map_size / 44.;
+    for y in 0..44 {
+        for x in 0..44 {
+            let cell = vec2(left + x as f32 * step, top + y as f32 * step);
+            let r = region(world, (cell - center) / scale);
+            draw_rectangle(
+                cell.x,
+                cell.y,
+                step + 0.5,
+                step + 0.5,
+                pigment(r, if memory.has(r) { 0.27 } else { 0.11 }),
+            );
+        }
+    }
+    for r in Region::ALL {
+        let p = pos(as_mq(world.landmark(r)));
+        draw_circle(p.x, p.y, 3.4, pigment(r, 1.));
+        let label = if memory.has(r) {
+            r.name()
+        } else {
+            "Unsurveyed"
+        };
+        draw_text(
+            label,
+            p.x + 5.,
+            p.y - 5.,
+            15.,
+            Color::new(0.87, 0.86, 1., 0.93),
+        );
+    }
+    for p in creatures
+        .filter(|p| p.abs().max_element() <= RADIUS)
+        .map(pos)
+    {
+        draw_circle(p.x, p.y, 2.4, Color::new(0.95, 0.65, 1., 1.));
+    }
+    let pointer = pos(location.clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS)));
+    draw_circle_lines(pointer.x, pointer.y, 6., 1.2, WHITE);
+    draw_text(
+        "End  Close   /   Click to fly the camera   /   Dots: companions",
+        left,
+        top + map_size + 19.,
+        12.,
+        Color::new(0.72, 0.75, 0.9, 1.),
+    );
+}
+
+pub fn hud(world: World, location: Vec2, clock: f32, width: f32) {
+    let r = region(world, location);
+    let phase = if !(40. ..200.).contains(&clock) {
+        "Dawn"
+    } else if !(85. ..155.).contains(&clock) {
+        "Twilight"
+    } else {
+        "Midnight"
+    };
+    let w = width.min(365.);
+    draw_rectangle(
+        15.,
+        16.,
+        w - 20.,
+        61.,
+        Color::new(0.013, 0.018, 0.049, 0.85),
+    );
+    draw_line(17., 17., w - 5., 17., 1., pigment(r, 0.76));
+    draw_text(r.name(), 27., 41., 23., WHITE);
+    draw_text(
+        format!("{phase}  /  End Atlas  /  Shift+F10 Sanctuary"),
+        27.,
+        62.,
+        15.,
+        pigment(r, 0.9),
+    );
+}
+
+pub async fn capture(out: &std::path::Path) {
+    std::fs::create_dir(out).expect("Create an isolated native atlas directory");
+    let world = World::new(DEFAULT_SEED);
+    let terrain = Terrain::new();
+    assert!(
+        terrain.0.is_some(),
+        "AETHERIUM terrain shader could not compile"
+    );
+    let mut lexicon = crate::lexicon::LexiconEngine::new();
+    let web = KnowledgeWeb::new(&mut lexicon);
+    let settings = AppSettings::default();
+    let forms = [
+        Form::Ant,
+        Form::Dragonfly,
+        Form::Moth,
+        Form::Spider,
+        Form::Centipede,
+        Form::Beetle,
+    ];
+    let scenes = [
+        ("atlas-panorama", Vec2::ZERO, 0.00027, 25.),
+        (
+            "mnemonic-forest",
+            as_mq(world.landmark(Region::Forest)),
+            0.00165,
+            28.,
+        ),
+        (
+            "harmonic-river",
+            as_mq(world.landmark(Region::River)),
+            0.00149,
+            68.,
+        ),
+        (
+            "genesis-grove",
+            as_mq(world.landmark(Region::Grove)),
+            0.00182,
+            118.,
+        ),
+        (
+            "obsidian-expanse",
+            as_mq(world.landmark(Region::Expanse)),
+            0.00136,
+            143.,
+        ),
+        (
+            "resonance-cathedral",
+            as_mq(world.landmark(Region::Cathedral)),
+            0.00185,
+            207.,
+        ),
+    ];
+    let mut memory = Memory::default();
+    let mut evidence = Vec::new();
+    for (i, (name, center, zoom, time)) in scenes.into_iter().enumerate() {
+        let offsets = [vec2(-234., 142.), vec2(218., 87.), vec2(-21., -136.)];
+        let specimens: Vec<_> = offsets
+            .into_iter()
+            .enumerate()
+            .map(|(j, p)| {
+                let genome = forms[(i + j) % forms.len()].generate(193 + i as u64 * 37 + j as u64);
+                let profile = noema_core::OrganismProfile::new_for_genome(&genome, 1);
+                Crawler::from_genome_and_profile(j + 1, genome, profile, center + p)
+            })
+            .collect();
+        let width = screen_width();
+        let height = screen_height();
+        let camera = Camera2D {
+            target: center,
+            zoom: vec2(zoom, zoom * width / height),
+            ..Default::default()
+        };
+        clear_background(BLACK);
+        set_camera(&camera);
+        let view = View::camera(&camera, width, height);
+        terrain.draw(world, view, time, true);
+        for (j, c) in specimens.iter().enumerate() {
+            crate::render::draw_crawler_view(c, &web, &settings, j == 0, Some(view));
+            memory.visit(region(world, c.head_pos()));
+        }
+        set_default_camera();
+        let caption = if i == 0 {
+            "AETHERIUM / RIVERGLASS"
+        } else {
+            region(world, center).name()
+        };
+        draw_rectangle(31., 34., 465., 89., Color::new(0.019, 0.026, 0.056, 0.88));
+        draw_line(32., 35., 496., 35., 1.4, Color::new(0.47, 0.86, 0.94, 0.9));
+        draw_text(caption, 49., 77., 31., Color::new(0.92, 0.94, 1., 1.));
+        draw_text(
+            "NOEMA   /   NATIVE HABITAT OBSERVATORY",
+            49.,
+            103.,
+            16.,
+            Color::new(0.61, 0.73, 0.87, 1.),
+        );
+        get_screen_data().export_png(&out.join(format!("{name}.png")).to_string_lossy());
+        evidence.push(serde_json::json!({"capture":name,"clock":time,"camera":[center.x,center.y],"occupants":specimens.len()}));
+        next_frame().await;
+    }
+    let report = serde_json::json!({"schema":"noema.aetherium.riverglass.v1","seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false});
+    std::fs::write(
+        out.join("aetherium.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aetherium_memory_roundtrips_and_rejects_future_schemas() {
+        let mut m = Memory::default();
+        m.visit(Region::Cathedral);
+        m.advance(0.016);
+        let raw = serde_json::to_string(&m).unwrap();
+        let d: Memory = serde_json::from_str(&raw).unwrap();
+        assert!(d.valid() && d.has(Region::Cathedral) && !d.has(Region::Forest));
+        assert_eq!(d.seed, m.seed);
+        assert_eq!(d.clock, m.clock);
+        assert!(!Memory { schema: 2, ..m }.valid());
+    }
+}

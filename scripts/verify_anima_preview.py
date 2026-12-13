@@ -40,6 +40,7 @@ payload = {
     executable: (Path("target/release") / executable).read_bytes(),
     lab_executable: (Path("target/release") / lab_executable).read_bytes(),
     "LICENSE": Path("LICENSE").read_bytes(),
+    "docs/AETHERIUM.md": Path("docs/AETHERIUM.md").read_bytes(),
     "docs/ANIMA.md": Path("docs/ANIMA.md").read_bytes(),
     "docs/SYMPHONOGENESIS.md": Path("docs/SYMPHONOGENESIS.md").read_bytes(),
     "docs/OPEN-CIRCUITS-STUDY.md": Path("docs/OPEN-CIRCUITS-STUDY.md").read_bytes(),
@@ -169,6 +170,22 @@ if win:
     print("ANIMA_NATIVE_WIN32_WHEEL_OK", move)
 else:
     subprocess.run(cmd, check=True, timeout=75, env=env)
+world = review / "aetherium"
+world_cmd = [str(app), "--capture-aetherium", str(world)]
+if not win:
+    world_cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *world_cmd]
+subprocess.run(world_cmd, check=True, timeout=80, env=env)
+world_report = json.loads((world / "aetherium.json").read_bytes())
+assert world_report["schema"] == "noema.aetherium.riverglass.v1"
+scenes = ("atlas-panorama", "mnemonic-forest", "harmonic-river", "genesis-grove", "obsidian-expanse", "resonance-cathedral")
+assert [row["capture"] for row in world_report["captures"]] == list(scenes)
+assert all(row["occupants"] == 3 for row in world_report["captures"])
+assert len({tuple(row["camera"]) for row in world_report["captures"]}) == len(scenes)
+world_shots = [world / f"{scene}.png" for scene in scenes]
+for image in world_shots:
+    shot = image.read_bytes()
+    assert shot.startswith(bytes.fromhex("89504e470d0a1a0a")) and len(shot) > 30_000, image
+assert len({hashlib.sha256(p.read_bytes()).digest() for p in world_shots}) == len(scenes)
 assert (capture / "build-version.txt").read_text(encoding="utf-8") == version
 for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation", "anatomy", "microfauna", "scope-whole", "scope-moth", "scope-beetle", "vesper-light", "tiny-brain"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
@@ -463,7 +480,7 @@ for item in native_fm["calls"] + native_fm["replies"]:
     assert item["measured"]["cue"] == item["expected"]
     assert item["shifted_middle_45ms"] is None
 (capture / "symphony-fm-assay.json").write_text(json.dumps(native_fm, indent=2), encoding="utf-8")
-files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
+files = sorted([*review.glob("NOEMA-Anima-*"), *world_shots, world / "aetherium.json", *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
                 capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json",

@@ -1,3 +1,4 @@
+mod aetherium;
 mod audio;
 mod chart;
 mod circuit_scope;
@@ -72,6 +73,11 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-aetherium") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
+        aetherium::capture(&path).await;
+        return;
+    }
     if subcommand.as_deref() == Some("--audit-voiceprint") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a new JSON output path"));
         voiceprint::capture(&path).expect("Write acoustic study without overwriting");
@@ -309,6 +315,15 @@ async fn main() {
     };
     let mut habitat_time = 0.0_f32;
     let mut pelagic_view = false;
+    let mut world_mode = false;
+    let mut show_world_map = false;
+    let (mut world_memory, mut world_warning) = match store.load_aetherium() {
+        Ok(state) => (state, None),
+        Err(error) => (aetherium::Memory::default(), Some(error)),
+    };
+    let aetherium = noema_core::aetherium::World::new(world_memory.seed);
+    let mut terrain = None;
+
     let mut demo_frame: u32 = 0;
     let mut demo_elapsed: f32 = 0.0;
     let mut demo_wheel_seen = false;
@@ -992,7 +1007,30 @@ async fn main() {
             if is_key_pressed(KeyCode::F11) {
                 show_lineage = !show_lineage;
             }
-            if is_key_pressed(KeyCode::F10) {
+            if is_key_pressed(KeyCode::F10) && (shift || world_mode) {
+                world_mode = !world_mode;
+                show_world_map = false;
+                navigation.open_world = world_mode;
+                let around = crawlers[focal_idx].head_pos();
+                if world_mode {
+                    terrain.get_or_insert_with(aetherium::Terrain::new);
+                    navigation.focus_region(around);
+                    toast_message = world_warning.as_ref().map_or_else(
+                        || "AETHERIUM | End opens the world atlas".into(),
+                        |problem| format!("AETHERIUM in-memory only: {problem}"),
+                    );
+                } else {
+                    if let Err(error) = store.save_aetherium(world_memory) {
+                        world_warning = Some(error);
+                    }
+                    navigation.home();
+                    toast_message = "Sanctuary restored".into();
+                }
+                for c in &mut crawlers {
+                    c.release_all_tethers(&mut web);
+                }
+                toast_timer = 4.0;
+            } else if is_key_pressed(KeyCode::F10) {
                 pelagic_view = !pelagic_view;
                 for c in &mut crawlers {
                     c.release_all_tethers(&mut web);
@@ -1003,6 +1041,9 @@ async fn main() {
                     "Knowledge habitat restored".into()
                 };
                 toast_timer = 4.0;
+            }
+            if world_mode && is_key_pressed(KeyCode::End) {
+                show_world_map = !show_world_map;
             }
             if is_key_pressed(KeyCode::F9) {
                 if let Some(page) = trail.entries().get(trail_cursor).cloned() {
@@ -1051,10 +1092,28 @@ async fn main() {
             }
         }
 
+        let text_habitat = !pelagic_view && !world_mode;
+        if world_mode {
+            world_memory.advance(dt);
+        }
         let mouse_screen = Vec2::from(mouse_position());
+        let map_was_open = show_world_map;
+        if show_world_map
+            && modal == ModalInput::None
+            && !show_settings
+            && is_mouse_button_pressed(MouseButton::Left)
+        {
+            if let Some(p) = aetherium::map_target(
+                mouse_screen / settings.ui_scale,
+                Vec2::new(sw, sh) / settings.ui_scale,
+            ) {
+                navigation.focus_region(p);
+                show_world_map = false;
+            }
+        }
         let raw_wheel = Vec2::from(mouse_wheel());
         let camera_before_input = navigation.position;
-        if !show_chart && modal == ModalInput::None && !show_settings {
+        if !show_chart && !show_world_map && modal == ModalInput::None && !show_settings {
             let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             navigation.wheel(raw_wheel, ctrl, mouse_screen, Vec2::new(sw, sh));
             if is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle)
@@ -1102,7 +1161,8 @@ async fn main() {
         if is_mouse_button_pressed(MouseButton::Left)
             && modal == ModalInput::None
             && !show_chart
-            && (settings.minimal_hud || pelagic_view || mouse_screen.y > 106.0 * settings.ui_scale)
+            && !map_was_open
+            && (settings.minimal_hud || !text_habitat || mouse_screen.y > 106.0 * settings.ui_scale)
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             let clicked_crawler = crawlers
@@ -1122,7 +1182,7 @@ async fn main() {
                     crawlers[focal_idx].hex_seed()
                 );
                 toast_timer = 2.5;
-            } else if pelagic_view || !web.check_hyperlink_click(mouse_world, ctrl_held) {
+            } else if !text_habitat || !web.check_hyperlink_click(mouse_world, ctrl_held) {
                 crawlers[focal_idx].guide_to(mouse_world);
             }
         }
@@ -1136,7 +1196,7 @@ async fn main() {
         }
         let positions = &positions[..crawlers.len().min(positions.len())];
         let mut survey_claims = [None; 8];
-        if !pelagic_view {
+        if text_habitat {
             for (slot, crawler) in survey_claims.iter_mut().zip(&crawlers) {
                 *slot = crawler.survey_claim(&web);
             }
@@ -1157,24 +1217,36 @@ async fn main() {
             crawler.voice_evidence(
                 dt.min(0.033),
                 positions,
-                (!pelagic_view).then_some(web.revision),
+                text_habitat.then_some(web.revision),
             );
             let peer = crawler.preferred_peer(positions);
             crawler.update(
                 dt,
                 mouse_world,
                 mouse_vel,
-                i == focal_idx,
+                i == focal_idx && !map_was_open,
                 &mut web,
                 &mut lexicon,
                 &audio,
                 cam_target,
                 camera_half_w,
-                Vec2::new(drift.x, drift.y),
-                !pelagic_view,
+                if world_mode {
+                    // Soft return at the observatory edge; no walls or damage.
+                    let back = (-habitat_sample).normalize_or_zero()
+                        * ((habitat_sample.abs().max_element() - 3300.0) * 0.26).clamp(0., 78.);
+                    aetherium::flow(aetherium, habitat_sample, world_memory.clock) + back
+                } else {
+                    Vec2::new(drift.x, drift.y)
+                },
+                text_habitat,
                 peer,
                 &survey_claims,
             );
+        }
+        if world_mode {
+            for specimen in &crawlers {
+                world_memory.visit(aetherium::region(aetherium, specimen.head_pos()));
+            }
         }
         let accord = creature::advance_accord(&mut crawlers, dt);
         turn_floor.advance(dt.min(0.033));
@@ -1194,6 +1266,15 @@ async fn main() {
 
         if autosave_timer >= 12.0 {
             autosave_timer = 0.0;
+            if world_mode {
+                if let Err(error) = store.save_aetherium(world_memory) {
+                    if world_warning.is_none() {
+                        toast_message = error.clone();
+                        toast_timer = 4.;
+                    }
+                    world_warning = Some(error);
+                }
+            }
             persist_now(
                 &store,
                 &crawlers,
@@ -1207,7 +1288,7 @@ async fn main() {
         // RENDER WORLD SPACE
         // =====================================================================
         clear_background(Color::new(0.020, 0.018, 0.030, 1.0));
-        if pelagic_view || settings.quality == persistence::QualityPreset::Ultra {
+        if !world_mode && (pelagic_view || settings.quality == persistence::QualityPreset::Ultra) {
             atmosphere.draw(
                 habitat,
                 habitat_time,
@@ -1218,12 +1299,23 @@ async fn main() {
         }
         set_camera(&camera);
         let view = visual::View::camera(&camera, sw, sh);
-        draw_current(habitat, habitat_time, Some(view));
+        if world_mode {
+            if let Some(t) = &terrain {
+                t.draw(
+                    aetherium,
+                    view,
+                    world_memory.clock,
+                    settings.quality != persistence::QualityPreset::Low,
+                );
+            }
+        } else {
+            draw_current(habitat, habitat_time, Some(view));
+        }
         if show_sound_scope {
             sound_scope::draw_world(&turn_floor, view);
             sound_scope::draw_accord(&accord, view);
         }
-        if !pelagic_view {
+        if text_habitat {
             web.draw(&lexicon, crawlers[focal_idx].primary_rgb(), Some(view));
         }
 
@@ -1263,7 +1355,20 @@ async fn main() {
             sound_scope::draw_legend(&turn_floor, Vec2::new(16., (sh - 155.).max(24.)), sw);
         }
 
-        if !settings.minimal_hud && !pelagic_view {
+        if world_mode && !settings.minimal_hud {
+            aetherium::hud(aetherium, cam_target, world_memory.clock, sw);
+        }
+        if world_mode && show_world_map {
+            aetherium::map(
+                aetherium,
+                world_memory,
+                cam_target,
+                crawlers.iter().map(Crawler::head_pos),
+                Vec2::new(sw * 0.5, sh * 0.5),
+                aetherium::chart_size(Vec2::new(sw, sh)),
+            );
+        }
+        if !settings.minimal_hud && text_habitat {
             // Prominent bottom-left Hex Genetic Seed Badge
             let badge_x = 20.0;
             let badge_y = sh - 66.0;

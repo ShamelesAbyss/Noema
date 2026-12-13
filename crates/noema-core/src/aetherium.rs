@@ -1,0 +1,131 @@
+//! Deterministic geography shared by the desktop renderer and locomotion.
+use crate::{SplitMix64, Vec2};
+
+pub const DEFAULT_SEED: u64 = 0xA37E_231B_4650_CEDA;
+pub const RADIUS: f32 = 3600.;
+pub const DAY_SECONDS: f32 = 240.;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Region {
+    Forest,
+    River,
+    Grove,
+    Expanse,
+    Cathedral,
+}
+impl Region {
+    pub const ALL: [Self; 5] = [
+        Self::Forest,
+        Self::River,
+        Self::Grove,
+        Self::Expanse,
+        Self::Cathedral,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Forest => "Mnemonic Forest",
+            Self::River => "Harmonic Rivers",
+            Self::Grove => "Genesis Groves",
+            Self::Expanse => "Obsidian Expanse",
+            Self::Cathedral => "Resonance Cathedral",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct World {
+    pub seed: u64,
+    pub offset: Vec2,
+    pub phase: f32,
+}
+impl World {
+    pub fn new(seed: u64) -> Self {
+        let mut r = SplitMix64::new(seed);
+        Self {
+            seed,
+            offset: Vec2::new(r.range_f32(-270., 270.), r.range_f32(-270., 270.)),
+            phase: r.range_f32(0., std::f32::consts::TAU),
+        }
+    }
+    pub fn river(self, x: f32) -> f32 {
+        let t = x - self.offset.x;
+        self.offset.y + 420. * (t * 0.00115 + self.phase).sin() + 135. * (t * 0.0031).sin()
+    }
+    pub fn river_width(self, x: f32) -> f32 {
+        138. + 58. * (x * 0.0021 + self.phase).cos().powi(2)
+    }
+    pub fn landmark(self, region: Region) -> Vec2 {
+        let p = match region {
+            Region::Forest => Vec2::new(-1410., -1140.),
+            Region::Grove => Vec2::new(-1060., 1130.),
+            Region::Expanse => Vec2::new(1320., 1240.),
+            Region::Cathedral => Vec2::new(1450., -1100.),
+            Region::River => return Vec2::new(self.offset.x, self.river(self.offset.x)),
+        };
+        p + self.offset
+    }
+    pub fn region(self, p: Vec2) -> Region {
+        if (p.y - self.river(p.x)).abs() < self.river_width(p.x) {
+            return Region::River;
+        }
+        [
+            Region::Forest,
+            Region::Grove,
+            Region::Expanse,
+            Region::Cathedral,
+        ]
+        .into_iter()
+        .min_by(|a, b| {
+            (self.landmark(*a) - p)
+                .length_squared()
+                .total_cmp(&(self.landmark(*b) - p).length_squared())
+        })
+        .unwrap_or(Region::Forest)
+    }
+
+    /// The visible channel is the same corridor that applies a continuous,
+    /// bypassable drift. No barrier, harm, or resource changes.
+    pub fn flow(self, p: Vec2, seconds: f32) -> Vec2 {
+        if !p.x.is_finite() || !p.y.is_finite() || !seconds.is_finite() {
+            return Vec2::ZERO;
+        }
+        let x = p.x - self.offset.x;
+        let derivative = 0.483 * (x * 0.00115 + self.phase).cos() + 0.4185 * (x * 0.0031).cos();
+        let center = (p.y - self.river(p.x)).abs() / self.river_width(p.x);
+        let wet = (1. - center).clamp(0., 1.);
+        let strength = (21. + 6. * (seconds * 0.15).sin()) * wet * wet;
+        Vec2::new(strength, strength * derivative)
+    }
+    pub fn illumination(self, seconds: f32) -> f32 {
+        if !seconds.is_finite() {
+            return 0.;
+        }
+        0.5 + 0.5 * (seconds.rem_euclid(DAY_SECONDS) / DAY_SECONDS * std::f32::consts::TAU).cos()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn seeded_landmarks_and_connected_water() {
+        let w = World::new(DEFAULT_SEED);
+        let other = World::new(41);
+        assert_ne!(w.offset, other.offset);
+        assert_eq!(w.offset, World::new(DEFAULT_SEED).offset);
+        for b in Region::ALL {
+            assert_eq!(w.region(w.landmark(b)), b);
+        }
+        for x in (-3000..=3000).step_by(12).map(|x| x as f32) {
+            let y = w.river(x);
+            assert!(w.flow(Vec2::new(x, y), 4.).x > 20.);
+            assert_eq!(w.flow(Vec2::new(x, y - 210.), 4.), Vec2::ZERO);
+            let slope = (w.river(x + 1.) - w.river(x - 1.)) * 0.5;
+            let tangent = w.flow(Vec2::new(x, y), 4.);
+            assert!((tangent.y / tangent.x - slope).abs() < 0.0002);
+            assert!((w.river(x + 12.) - y).abs() < 12.);
+        }
+        assert_eq!(w.flow(Vec2::new(f32::NAN, 0.), 4.), Vec2::ZERO);
+        assert_eq!(w.illumination(0.), w.illumination(DAY_SECONDS));
+        assert!(w.illumination(120.) < 0.001);
+    }
+}

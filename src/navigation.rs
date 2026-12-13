@@ -14,6 +14,7 @@ pub struct Navigation {
     zoom_goal: f32,
     zoom_anchor: Vec2,
     pub following: bool,
+    pub open_world: bool,
 }
 
 impl Default for Navigation {
@@ -25,6 +26,7 @@ impl Default for Navigation {
             zoom_goal: DEFAULT_ZOOM,
             zoom_anchor: Vec2::ZERO,
             following: false,
+            open_world: false,
         }
     }
 }
@@ -41,6 +43,13 @@ pub(crate) fn wheel_units(raw: f32, win32: bool) -> f32 {
 impl Navigation {
     pub fn home(&mut self) {
         self.goal = HOME;
+        self.zoom_goal = DEFAULT_ZOOM;
+        self.zoom_anchor = Vec2::ZERO;
+        self.following = false;
+    }
+
+    pub fn focus_region(&mut self, target: Vec2) {
+        self.goal = target;
         self.zoom_goal = DEFAULT_ZOOM;
         self.zoom_anchor = Vec2::ZERO;
         self.following = false;
@@ -68,7 +77,8 @@ impl Navigation {
         self.following = false;
         if resize {
             self.zoom_anchor = (cursor_pixels - size * 0.5) / (size.x.max(1.0) * 0.5);
-            self.zoom_goal = (self.zoom_goal * (steps.y * 0.15).exp()).clamp(MIN_ZOOM, MAX_ZOOM);
+            let floor = if self.open_world { 0.00017 } else { MIN_ZOOM };
+            self.zoom_goal = (self.zoom_goal * (steps.y * 0.15).exp()).clamp(floor, MAX_ZOOM);
         } else {
             let viewport_scale = 2.0 / (size.x.max(1.0) * self.zoom);
             let pixels_per_notch = (size.y * 0.12).clamp(38.0, 86.0);
@@ -98,6 +108,12 @@ impl Navigation {
     pub fn update(&mut self, dt: f32, bottom: f32, focal: Vec2) {
         let low = Vec2::new(-X_BOUND, -600.0);
         let high = Vec2::new(X_BOUND, bottom.max(1_100.0));
+        let (low, high) = if self.open_world {
+            let edge = Vec2::splat(noema_core::aetherium::RADIUS);
+            (-edge, edge)
+        } else {
+            (low, high)
+        };
         let blend = 1.0 - (-13.0 * dt.clamp(0.0, 0.06)).exp();
         if self.following && focal.is_finite() {
             self.goal = focal;

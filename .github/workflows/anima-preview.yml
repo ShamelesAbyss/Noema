@@ -2,7 +2,7 @@ name: Anima Verification
 
 on:
   push:
-    branches: ['work/anima', 'work/symphonogenesis']
+    branches: ['work/anima', 'work/symphonogenesis', 'work/aetherium']
   workflow_dispatch:
 
 permissions:
@@ -82,4 +82,5 @@ jobs:
             review/capture/symphony-*.json
             review/capture/symphony-*.noema-study
             review/capture/open-circuits/*
+            review/aetherium/*
           if-no-files-found: error

@@ -1,3 +1,4 @@
+pub mod aetherium;
 pub mod anatomy;
 pub mod behavior;
 pub mod body_bench;

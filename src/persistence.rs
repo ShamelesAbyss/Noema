@@ -190,6 +190,36 @@ impl PersistenceStore {
         Self { root_dir }
     }
 
+    pub fn load_aetherium(&self) -> Result<crate::aetherium::Memory, String> {
+        let path = self.root_dir.join("aetherium-v1.json");
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.len() > 4096) {
+            return Err("AETHERIUM state exceeds size limit; retained unchanged".into());
+        }
+        let Some(raw) = read_optional(&path)? else {
+            return Ok(crate::aetherium::Memory::default());
+        };
+        if raw.len() > 4096 {
+            return Err("AETHERIUM state exceeds size limit; retained unchanged".into());
+        }
+        let state: crate::aetherium::Memory = serde_json::from_slice(&raw)
+            .map_err(|e| format!("Could not read AETHERIUM state: {e}"))?;
+        if !state.valid() {
+            return Err("Unknown or invalid AETHERIUM state; retained unchanged".into());
+        }
+        Ok(state)
+    }
+
+    pub fn save_aetherium(&self, state: crate::aetherium::Memory) -> Result<(), String> {
+        self.load_aetherium()?;
+        if !state.valid() {
+            return Err("Invalid AETHERIUM state not saved".into());
+        }
+        fs::create_dir_all(&self.root_dir)
+            .map_err(|e| format!("Could not create world directory: {e}"))?;
+        let json = serde_json::to_vec_pretty(&state).map_err(|e| e.to_string())?;
+        write_staged(&self.root_dir.join("aetherium-v1.json"), &json, false)
+    }
+
     pub fn load_trail(&self) -> Result<crate::trail::Trail, String> {
         let path = self.root_dir.join("wikipedia-trail.json");
         if let Ok(meta) = fs::metadata(&path) {
@@ -237,6 +267,9 @@ impl PersistenceStore {
         snapshot.save_collection(collection)?;
         snapshot.save_settings(settings)?;
         snapshot.save_trail(trail)?;
+        if fs::symlink_metadata(self.root_dir.join("aetherium-v1.json")).is_ok() {
+            snapshot.save_aetherium(self.load_aetherium()?)?;
+        }
         let exports = self.exports_dir();
         let mut export_count = 0;
         let mut export_bytes = 0;
@@ -788,6 +821,22 @@ mod tests {
             std::env::temp_dir().join(format!("noema-test-{label}-{}-{seq}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         (PersistenceStore::with_root(dir.clone()), dir)
+    }
+
+    #[test]
+    fn aetherium_state_is_separate_and_corrupt_world_is_never_overwritten() {
+        let (store, dir) = isolated_store("aetherium");
+        let mut expected = store.load_aetherium().unwrap();
+        expected.advance(0.03);
+        store.save_aetherium(expected).unwrap();
+        assert_eq!(store.load_aetherium().unwrap().clock, expected.clock);
+        assert!(!dir.join("collection.json").exists());
+        let path = dir.join("aetherium-v1.json");
+        let bad = b"{\"schema\":42}";
+        fs::write(&path, bad).unwrap();
+        assert!(store.save_aetherium(expected).is_err());
+        assert_eq!(fs::read(path).unwrap(), bad);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     fn specimen(seed: u64) -> SpecimenBundle {
