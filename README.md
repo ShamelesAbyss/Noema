@@ -10,6 +10,14 @@ Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanc
 
 **Artistic inspiration:** [Crawlers by Slava Rybin](https://opensea.io/collection/crawlers-by-slava-rybin/overview), presented by [The Daily Program](https://x.com/dailydotxyz) and OpenSea. NOEMA is an independent work.
 
+## AETHERIUM: the world beyond the page
+
+A sapphire river crosses an obsidian landscape from the Mnemonic Forest to the Resonance Cathedral. Press **Shift+F10** to enter the native world, **End** for its clickable atlas, **F** to follow your companion, and **F10** to return to Sanctuary. Use **Ctrl+wheel** to zoom and right/middle drag to pan.
+
+Follow a companion into the shade of Genesis Groves, watch it drift with the river, or strike the Cathedral chime with **T** (**Shift+T** for the dry control). **Page Down** selects a Forest waystone; **Enter** guides your companion and opens the cached Wikipedia extract once the creature has surveyed it. The atlas remembers where creatures actually stayed, not where you moved the camera. AETHERIUM runs offline and keeps separate world state; the Chromium habitat is unchanged.
+
+[World guide, controls, and capture protocol](docs/AETHERIUM.md)
+
 ## Circuit Scope
 
 Focus a companion and press **K**. Zoom with the wheel or **+ / -**, drag to pan, and click or use the arrows to select a chamber. **I** isolates its traces, **0** fits the full specimen, and **Esc** returns to the Sanctuary. **Shift-click** plays a circuit junction; **Enter** plays the focused chamber from the keyboard. **B** enables or disables signal bridges along actual body links. **E** writes a new, non-overwriting circuit atlas JSON export; it is separate from saved DNA.

@@ -2,6 +2,15 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.9.0] — AETHERIUM
+
+- **Riverglass:** a continuous seeded native landscape with five distinct regions, a four-minute simulated lighting cycle, and a clickable atlas.
+- **Glass Index:** local cached Wikipedia knowledge can surface as waystones. Survey requires a companion’s presence; camera travel never counts.
+- **Understory:** Genesis Groves shelter slows locomotion; river ribbons show the same local current that nudges moving bodies. Both fields can be toggled.
+- **Vesper Echo:** the Cathedral’s nine pylons produce bounded, position-dependent stereo reflections from an optional FM chime, with an audible dry reference.
+- **Atlas of Stays:** bounded, persistent dwell observations with a read-only fallback to the previous valid world checkpoint.
+- **World qualification:** actual native captures, matched audio and motion controls, a reproducible Low/High rendering assay, and separate, verified browser packaging. No companion migration or browser DNA format changes.
+
 ## [0.8.0] — VINCULUM
 
 - Connect actual foot contacts and antenna-received signals to live chamber activity, bounded gait modulation and generative FM synthesis.

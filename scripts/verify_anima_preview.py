@@ -175,6 +175,25 @@ world_cmd = [str(app), "--capture-aetherium", str(world)]
 if not win:
     world_cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *world_cmd]
 subprocess.run(world_cmd, check=True, timeout=80, env=env)
+assay_path = world / "aetherium-render-assay.json"
+assay_cmd = [str(app), "--benchmark-aetherium", str(assay_path)]
+if not win:
+    assay_cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *assay_cmd]
+subprocess.run(assay_cmd, check=True, timeout=240, env=env)
+assay = json.loads(assay_path.read_bytes())
+assert assay["schema"] == "noema.aetherium.render-assay.v1"
+assert all(600 <= axis <= 2400 for axis in assay["viewport"])
+assert (assay["warmup_frames_per_repeat"], assay["samples_per_repeat"], assay["repetitions"]) == (12, 40, 2)
+expected_cases = {(s, n, p) for s in ("forest", "river", "cathedral") for n in (3, 8) for p in ("low", "high")}
+assert len(assay["cases"]) == len(expected_cases)
+assert {(row["scene"], row["companions"], row["preset"]) for row in assay["cases"]} == expected_cases
+for row in assay["cases"]:
+    for metric in ("submit_ms", "wall_frame_ms"):
+        measured = row[metric]
+        assert measured["samples"] == 80 and math.isfinite(measured["p95"])
+        assert 0 < measured["p50"] <= measured["p95"]
+    assert row["submit_ms"]["p95"] <= row["wall_frame_ms"]["p95"]
+print("AETHERIUM_NATIVE_RENDER_ASSAY_OK", assay["viewport"], len(expected_cases))
 world_report = json.loads((world / "aetherium.json").read_bytes())
 assert world_report["schema"] == "noema.aetherium.atlas-of-stays.v1"
 rig = world_report["matched_rig"]
@@ -508,7 +527,7 @@ for item in native_fm["calls"] + native_fm["replies"]:
     assert item["measured"]["cue"] == item["expected"]
     assert item["shifted_middle_45ms"] is None
 (capture / "symphony-fm-assay.json").write_text(json.dumps(native_fm, indent=2), encoding="utf-8")
-files = sorted([*review.glob("NOEMA-Anima-*"), *world_shots, *room_audio, world / "aetherium.json", *capture.glob("*.png"),
+files = sorted([*review.glob("NOEMA-Anima-*"), *world_shots, *room_audio, world / "aetherium.json", assay_path, *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
                 capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json",

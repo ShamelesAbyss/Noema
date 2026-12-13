@@ -61,7 +61,7 @@ fn window_conf() -> Conf {
         sample_count: 4,
         platform: macroquad::miniquad::conf::Platform {
             swap_interval: std::env::args()
-                .any(|a| a == "--benchmark-visual")
+                .any(|a| matches!(a.as_str(), "--benchmark-visual" | "--benchmark-aetherium"))
                 .then_some(0),
             ..Default::default()
         },
@@ -73,6 +73,13 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--benchmark-aetherium") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new JSON output path"));
+        aetherium::benchmark(&path)
+            .await
+            .expect("Write AETHERIUM benchmark");
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-aetherium") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
         aetherium::capture(&path).await;

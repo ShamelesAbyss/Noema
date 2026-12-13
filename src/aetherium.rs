@@ -1,4 +1,6 @@
 //! Opt-in native world presentation. Live state is separate from companion DNA.
+mod benchmark;
+pub use benchmark::run as benchmark;
 pub mod echo;
 pub mod forest;
 pub mod history;

@@ -1,4 +1,4 @@
-# AETHERIUM // RIVERGLASS
+# AETHERIUM // The Living World
 
 The first AETHERIUM checkpoint opens a connected, opt-in world on native
 desktop. Press **Shift+F10** to enter, **End** to open its clickable atlas,
@@ -12,9 +12,8 @@ of switching at an edge. Fractal vegetation, crystal shelters, crimson
 fissures, and the Cathedral's rings share one coordinate system. The same
 world-space river centerline and width inform the renderer and a bounded
 physical drift along the river tangent. Dry ground contributes no river
-force. The shapes fade with a four-minute simulated light cycle. The
-Cathedral's light is currently environmental animation, not an acoustic
-measurement. No damage or inaccessible crossings are imposed.
+force. The shapes fade with a four-minute simulated light cycle. The Cathedral’s ambient light is decorative; the optional chime
+draws separate traces for actual scheduled echoes. No damage or inaccessible crossings are imposed.
 
 Seed, atmospheric clock and the five surveyed-region flags live in a small,
 versioned `aetherium-v1.json` file. The flags represent companion presence,
@@ -23,15 +22,14 @@ unsupported data is not overwritten. F3 includes the last saved world state
 if present. Companion DNA, the 1,111 founders, Wikipedia provenance, and the
 browser extension are independent of this file.
 
-`noema --capture-aetherium NEW_DIR` captures six views using the actual
+`noema --capture-aetherium NEW_DIR` captures ten views using the actual
 desktop renderer, with three staged companions in each. It never overwrites
 a previous capture. These are camera fixtures, not proof of long-term
 free-roaming behavior. CI uses software OpenGL; physical GPU timings are
 not claimed. Terrain uses one shader pass and a bounded grid of rooted
 features; the coarse view draws a subset of the same placements.
 
-**Next:** make the Cathedral’s acoustic response measurable. Resource history, breeding shelters, atmospheric
-particles, territory and construction are not yet simulated.
+Resource history, breeding shelters, territory and construction are not simulated in this release.
 
 ## Glass Index: Mnemonic Forest waystones
 
@@ -124,3 +122,27 @@ previous checkpoint opens read-only and neither file is overwritten. To
 restore it permanently, quit NOEMA, preserve the broken file under a new
 name if present, and copy the previous checkpoint to `aetherium-v1.json`.
 This never modifies the original Sanctuary or companion saves.
+
+## World qualification and performance
+
+On an extracted native package, run `noema --benchmark-aetherium NEW.json`
+(or `noema.exe --benchmark-aetherium NEW.json` on Windows) from an interactive
+graphical session. It refuses to overwrite an existing output. Report OS,
+GPU/driver, viewport, and build when comparing results.
+
+The assay uses the production world renderer with fixed Forest, River, and
+Cathedral camera tracks and the same seeded genomes at three and eight
+staged companions. It repeats Low and High in ABBA order, excludes 12
+warmup frames per repeat, and reports median and nearest-rank p95 over 80
+samples per case. The world clock advances by 1/60 simulated second per
+frame, independent of output rate. CPU draw timings end before the frame
+yield; wall times additionally include graphics execution, presentation and
+scheduling. Requested vsync off is not proof that the driver honored it.
+It does not measure locomotion, audio, atlas rendering, or full live gameplay.
+
+A manual hardware pass should enter the world through **Shift+F10**, visit all
+five regions via **End**, test wheel zoom and follow, toggle **Y**, compare the
+two Cathedral chimes with headphones, and relaunch from a copy of a data
+directory to verify atlas history, then return to Sanctuary with **F10**.
+Use the assay separately if reporting metrics; do not infer hardware results
+from the Linux or Windows software-rendered workflow.
