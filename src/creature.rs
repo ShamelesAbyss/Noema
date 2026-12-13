@@ -111,6 +111,7 @@ pub struct Crawler {
     pub(crate) individual_id: IndividualId,
     pub(crate) reply_evidence: Refrain,
     claim_evidence: crate::witness::Witness,
+    marginalia: crate::marginalia::Marginalia,
     ear_memory: EarMemory,
     last_speaker: Option<u64>,
     last_individual: Option<IndividualId>,
@@ -276,6 +277,7 @@ impl Crawler {
             individual_id: IndividualId::fresh(),
             reply_evidence: Refrain::default(),
             claim_evidence: crate::witness::Witness::default(),
+            marginalia: crate::marginalia::Marginalia::default(),
             ear_memory: EarMemory::default(),
             last_speaker: None,
             last_individual: None,
@@ -388,6 +390,7 @@ impl Crawler {
     }
 
     pub fn guide_to(&mut self, destination: MqVec2) {
+        self.marginalia.cancel();
         self.lead = None;
         self.used_lead = None;
         if destination.is_finite() {
@@ -699,6 +702,7 @@ impl Crawler {
         web: &KnowledgeWeb,
         allowed: bool,
     ) {
+        self.marginalia.cancel();
         let len = if allowed { web.words.len() } else { 0 };
         let start = if len == 0 {
             0
@@ -764,6 +768,17 @@ impl Crawler {
                     return;
                 }
                 let suggested = head + heading * 270.;
+                if let Some(target) = self.marginalia.choose(
+                    web,
+                    head,
+                    suggested,
+                    start,
+                    self.profile.age_seconds,
+                    self.brain_tick.is_multiple_of(4),
+                ) {
+                    self.target_pos = target;
+                    return;
+                }
                 (0..len.min(96))
                     .map(|i| &web.words[(start + i) % len])
                     .filter(|word| word.state == WordState::InPage)
@@ -878,6 +893,16 @@ impl Crawler {
         if is_focal && mouse_world.length_squared() > 1.0 && is_mouse_button_down(MouseButton::Left)
         {
             self.guide_to(mouse_world);
+        }
+        if knowledge_interaction && self.guided_for <= 0. && self.intent == Intent::Explore {
+            self.marginalia.observe(
+                web,
+                h_pos,
+                self.profile.age_seconds,
+                &self.profile.favorite_words,
+            );
+        } else {
+            self.marginalia.cancel();
         }
         if self.ready_for_autonomy() {
             self.choose_waypoint(

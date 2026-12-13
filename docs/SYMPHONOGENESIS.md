@@ -483,3 +483,19 @@ handles. The trusted-identity lookup reproduces opposite estimates for Invite
 and Settle. An interrupted trial, an identical-DNA stranger, a portable copy,
 and expired observations are controls. These estimates describe the specific
 excursion criterion, not honesty or general intelligence.
+
+### Marginalia: route preferences learned by inspection
+
+While exploring a text habitat, a creature can learn which side of its current
+position offers nearby novel words. A survey earns one observation only when
+the creature reaches the selected token. It distinguishes a still-visible word
+not among the creature's harvested favorites from a familiar or no-longer-visible
+token. An inspection neither harvests nor rewrites the word. The recent visited
+ring and lane values are bounded. The learned preference is local to the page
+and session, samples unbiased routes periodically, and does not override manual
+guidance or a verified Wayfinder lead. It is not stored or inherited.
+
+`noema --capture-marginalia NEW_DIR` stages arrivals with synthetic words and
+compares held-out route choices with and without the learned bias. Reversing
+which lane offers novelty reverses its choice; a page change clears the effect.
+This is a controlled choice test, not a population or free-roaming efficiency claim.

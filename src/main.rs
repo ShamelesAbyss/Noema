@@ -4,6 +4,7 @@ mod circuit_scope;
 mod creature;
 mod individual;
 mod lexicon;
+mod marginalia;
 mod microfauna_view;
 mod motion_study;
 mod navigation;
@@ -74,6 +75,12 @@ async fn main() {
     if subcommand.as_deref() == Some("--audit-voiceprint") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a new JSON output path"));
         voiceprint::capture(&path).expect("Write acoustic study without overwriting");
+        return;
+    }
+    if subcommand.as_deref() == Some("--capture-marginalia") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
+        std::fs::create_dir(&path).expect("Create an isolated output directory");
+        marginalia::capture(&path);
         return;
     }
     if subcommand.as_deref() == Some("--capture-witness") {
@@ -1515,6 +1522,7 @@ async fn main() {
                     creature::capture_harbor(std::path::Path::new(out_dir));
                     creature::capture_breathing_room(std::path::Path::new(out_dir));
                     creature::capture_witness(std::path::Path::new(out_dir));
+                    marginalia::capture(std::path::Path::new(out_dir));
                     voiceprint::capture(
                         &std::path::Path::new(out_dir).join("symphony-voiceprint.json"),
                     )
