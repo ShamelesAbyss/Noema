@@ -1,4 +1,5 @@
 //! Opt-in native world presentation. Live state is separate from companion DNA.
+pub mod echo;
 pub mod forest;
 mod shelter;
 
@@ -443,9 +444,9 @@ fn cathedral_form(at: Vec2, scale: f32, t: f32) {
             );
         }
     }
-    for i in 0..9 {
-        let f = i as f32 / 9. * std::f32::consts::TAU;
-        let p = at + Vec2::from_angle(f) * vec2(233., 145.);
+    for i in 0..noema_core::aetherium::echo::REFLECTORS {
+        let f = i as f32 / noema_core::aetherium::echo::REFLECTORS as f32 * std::f32::consts::TAU;
+        let p = as_mq(noema_core::aetherium::echo::wall(core(at), i));
         let h = 120. + 59. * (f * 3.).cos();
         crystal(
             p,
@@ -666,7 +667,20 @@ pub async fn capture(out: &std::path::Path) {
             0.00223,
             50.,
         ),
+        (
+            "vesper-echo",
+            as_mq(world.landmark(Region::Cathedral)) + vec2(22., -28.),
+            0.00211,
+            228.,
+        ),
     ];
+    let chapel = as_mq(world.landmark(Region::Cathedral));
+    let listener = chapel + vec2(117., -49.);
+    let strike = echo::plan(world, listener, true).expect("Cathedral capture listener in range");
+    let dry = echo::plan(world, listener, false).unwrap();
+    let sonic = Form::Moth.generate(142).sonic;
+    crate::audio::capture_cathedral(&out.join("cathedral-dry.wav"), &sonic, dry).unwrap();
+    crate::audio::capture_cathedral(&out.join("cathedral-wet.wav"), &sonic, strike).unwrap();
     let mut memory = Memory::default();
     let mut evidence = Vec::new();
     for (i, (name, center, zoom, time)) in scenes.into_iter().enumerate() {
@@ -674,6 +688,8 @@ pub async fn capture(out: &std::path::Path) {
             [vec2(-240., 108.), vec2(150., -92.), vec2(-50., 148.)]
         } else if name == "understory" {
             [vec2(-87., -32.), vec2(154., -98.), vec2(-163., 158.)]
+        } else if name == "vesper-echo" {
+            [vec2(-192., 144.), vec2(204., 87.), vec2(25., -145.)]
         } else {
             [vec2(-234., 142.), vec2(218., 87.), vec2(-21., -136.)]
         };
@@ -702,9 +718,14 @@ pub async fn capture(out: &std::path::Path) {
             crate::render::draw_crawler_view(c, &web, &settings, j == 0, Some(view));
             memory.visit(region(world, c.head_pos()));
         }
+        if name == "vesper-echo" {
+            echo::draw(strike, 0.12);
+        }
         set_default_camera();
         let caption = if i == 0 {
             "AETHERIUM / RIVERGLASS"
+        } else if name == "vesper-echo" {
+            "VESPER ECHO"
         } else {
             region(world, center).name()
         };
@@ -712,7 +733,11 @@ pub async fn capture(out: &std::path::Path) {
         draw_line(32., 35., 496., 35., 1.4, Color::new(0.47, 0.86, 0.94, 0.9));
         draw_text(caption, 49., 77., 31., Color::new(0.92, 0.94, 1., 1.));
         draw_text(
-            "NOEMA   /   NATIVE HABITAT OBSERVATORY",
+            if name == "vesper-echo" {
+                "RESONANCE CATHEDRAL   /   REFLECTION PATHS"
+            } else {
+                "NOEMA   /   NATIVE HABITAT OBSERVATORY"
+            },
             49.,
             103.,
             16.,
@@ -726,7 +751,9 @@ pub async fn capture(out: &std::path::Path) {
         next_frame().await;
     }
     let matched = field::measure(world, &shelters);
-    let report = serde_json::json!({"schema":"noema.aetherium.understory.v1","matched_rig":{"units":"x displacement in simulation units over 1 second","columns":["fields_on","fields_off"],"grove":matched[0],"open_ground":matched[1],"river":matched[2]},"seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false,"forest_sites":"illustrative waystones only; no user cache loaded"});
+    let reflections: Vec<_> = strike.taps.into_iter().flatten().map(|tap|
+        serde_json::json!({"delay_ms":tap.delay_ms,"gain":tap.gain,"pan":tap.pan,"via":[tap.wall.x,tap.wall.y],"path_units":tap.path_units})).collect();
+    let report = serde_json::json!({"schema":"noema.aetherium.vesper-echo.v1","cathedral_strike":{"sample_rate":44100,"dry_onset_frame":11025,"taps":reflections,"fixture":"matched native mixer with and without Cathedral taps"},"matched_rig":{"units":"x displacement in simulation units over 1 second","columns":["fields_on","fields_off"],"grove":matched[0],"open_ground":matched[1],"river":matched[2]},"seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false,"forest_sites":"illustrative waystones only; no user cache loaded"});
     std::fs::write(
         out.join("aetherium.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

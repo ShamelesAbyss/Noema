@@ -1,4 +1,5 @@
 //! Deterministic geography shared by the desktop renderer and locomotion.
+pub mod echo;
 pub mod shelter;
 use crate::{SplitMix64, Vec2};
 

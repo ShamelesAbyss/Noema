@@ -1,3 +1,4 @@
+use noema_core::aetherium::echo::Strike;
 use noema_core::{Genome, SonicGenome, TimbreFamily};
 use rodio::{OutputStream, OutputStreamHandle, Source};
 use std::io::{self, Write};
@@ -33,6 +34,7 @@ enum AudioEvent {
         noise_mix: f32,
     },
     Duet([VoiceSignal; 2]),
+    Cathedral([Option<VoiceSignal>; 4]),
     ToneExchange([VoiceSignal; 3], Option<[VoiceSignal; 3]>),
     SetDroneMood {
         root_freq: f32,
@@ -500,6 +502,11 @@ impl TactileSynthSource {
                     self.start_transient(signal);
                 }
             }
+            AudioEvent::Cathedral(voices) => {
+                for signal in voices.into_iter().flatten() {
+                    self.start_transient(signal);
+                }
+            }
             AudioEvent::ToneExchange(call, reply) => self.start_exchange(call, reply),
             AudioEvent::SetDroneMood {
                 root_freq,
@@ -818,6 +825,16 @@ impl SoundEngine {
         }
     }
 
+    /// Independent discovery instrument; does not emit a language Cue.
+    pub(crate) fn cathedral(&self, timbre: &SonicGenome, strike: Strike) -> bool {
+        !self.muted
+            && self.master_volume > 0.001
+            && self
+                .tx
+                .as_ref()
+                .is_some_and(|tx| tx.try_send(cathedral_event(timbre, strike)).is_ok())
+    }
+
     pub(crate) fn tone_exchange(
         &self,
         call: (&SonicGenome, f32, noema_core::phoneme::Phrase),
@@ -858,6 +875,54 @@ impl SoundEngine {
             });
         }
     }
+}
+
+fn cathedral_event(sonic: &SonicGenome, strike: Strike) -> AudioEvent {
+    let note = finite_clamp(sonic.root_freq, 105., 300., 164.8) * 1.5;
+    let direct = VoiceSignal {
+        freq: note,
+        freq_end: note,
+        pan: strike.direct_pan,
+        amplitude: 0.15,
+        decay_sec: 0.15,
+        fm_index: finite_clamp(sonic.fm_brightness * 0.7, 0.3, 1.0, 0.65),
+        fm_ratio: finite_clamp(sonic.fm_ratio, 0.5, 3., 1.5),
+        noise_mix: 0.013,
+        delay_ms: 0,
+    };
+    let mut voices = [None; 4];
+    voices[0] = Some(direct);
+    for (dst, tap) in voices[1..].iter_mut().zip(strike.taps) {
+        *dst = tap.map(|t| VoiceSignal {
+            pan: t.pan,
+            amplitude: direct.amplitude * t.gain,
+            decay_sec: direct.decay_sec * 0.78,
+            fm_index: direct.fm_index * 0.67,
+            delay_ms: t.delay_ms,
+            ..direct
+        });
+    }
+    AudioEvent::Cathedral(voices)
+}
+
+/// Render through the exact live event and mixer, including the ordinary global
+/// delay on both controls. The only difference is the Cathedral's new taps.
+pub(crate) fn capture_cathedral(
+    file: &Path,
+    sonic: &SonicGenome,
+    strike: Strike,
+) -> io::Result<()> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (_, moods) = mpsc::sync_channel(1);
+    let source = TactileSynthSource::new(rx, moods, false, 0.74);
+    let wav = io::BufWriter::new(std::fs::File::create(file)?);
+    write_stereo(wav, source, 3, |frame, rate| {
+        if frame == rate / 4 {
+            tx.try_send(cathedral_event(sonic, strike))
+                .map_err(io::Error::other)?;
+        }
+        Ok(())
+    })
 }
 
 fn tone_voices(
@@ -1074,6 +1139,53 @@ mod tests {
             rhythm_density: 0.5,
             chord_interval: 1.5,
         }
+    }
+
+    #[test]
+    fn cathedral_taps_use_their_sample_offsets_and_muting_skips_the_queue() {
+        use noema_core::Vec2;
+        let strike = Strike::plan(
+            Vec2::ZERO,
+            Vec2::new(-25., 34.),
+            Vec2::new(117., -49.),
+            true,
+        )
+        .unwrap();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut engine = SoundEngine {
+            _stream: None,
+            _handle: None,
+            tx: Some(tx),
+            mood_tx: None,
+            muted: true,
+            master_volume: 0.75,
+        };
+        assert!(!engine.cathedral(&signature(), strike) && rx.try_recv().is_err());
+        engine.muted = false;
+        assert!(engine.cathedral(&signature(), strike));
+        assert!(!engine.cathedral(&signature(), strike)); // atomic and bounded
+        let (_, moods) = mpsc::sync_channel(1);
+        let mut mixer = TactileSynthSource::new(rx, moods, false, 0.75);
+        let mut seen = [None; 4];
+        let mut room_peak: f32 = 0.;
+        for frame in 0..44100 {
+            let (l, r) = mixer.synthesize_stereo_frame();
+            room_peak = room_peak.max(l.abs()).max(r.abs());
+            for (i, slot) in seen.iter_mut().enumerate() {
+                if slot.is_none() && mixer.voices[i].phase > 0. {
+                    *slot = Some(frame);
+                }
+                assert!(!mixer.voices[i].protected_turn);
+            }
+        }
+        let expected = [
+            Some(0),
+            strike.taps[0].map(|t| 44100 * u32::from(t.delay_ms) / 1000),
+            strike.taps[1].map(|t| 44100 * u32::from(t.delay_ms) / 1000),
+            strike.taps[2].map(|t| 44100 * u32::from(t.delay_ms) / 1000),
+        ];
+        assert_eq!(seen, expected);
+        assert!((0.01..0.48).contains(&room_peak));
     }
 
     fn voice_freq(event: AudioEvent) -> f32 {

@@ -324,6 +324,7 @@ async fn main() {
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = None;
+    let mut cathedral_trace: Option<(noema_core::aetherium::echo::Strike, f32)> = None;
     let mut forest = aetherium::forest::Forest::from_trail(aetherium, &trail);
     let mut stone_route: Option<(u64, Vec2, f32)> = None;
     let mut stone_press = false;
@@ -349,6 +350,12 @@ async fn main() {
         let frame_time = get_frame_time();
         frame_meter.observe(frame_time);
         let dt = frame_time.min(0.04);
+        if let Some((_, age)) = &mut cathedral_trace {
+            *age += frame_time.clamp(0., 0.25);
+            if *age >= aetherium::echo::DURATION {
+                cathedral_trace = None;
+            }
+        }
         let sw = screen_width();
         let sh = screen_height();
         let aspect = sw / sh.max(1.0);
@@ -1011,6 +1018,7 @@ async fn main() {
             if is_key_pressed(KeyCode::F10) && (shift || world_mode) {
                 world_mode = !world_mode;
                 show_world_map = false;
+                cathedral_trace = None;
                 stone_route = None;
                 forest.selected = None;
                 navigation.open_world = world_mode;
@@ -1173,6 +1181,41 @@ async fn main() {
         } else {
             (navigation.position, navigation.zoom)
         };
+        if world_mode
+            && !map_was_open
+            && !show_chart
+            && !show_settings
+            && !show_gallery
+            && !show_inspector
+            && !show_lineage
+            && modal == ModalInput::None
+            && is_key_pressed(KeyCode::T)
+            && cathedral_trace.is_none()
+        {
+            let wet = !(is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift));
+            if let Some(strike) = aetherium::echo::plan(aetherium, cam_target, wet) {
+                let count = strike.taps.iter().flatten().count();
+                let queued = audio.cathedral(&crawlers[focal_idx].genome.sonic, strike);
+                cathedral_trace = Some((strike, 0.));
+                toast_message = format!(
+                    "Vesper Echo | {} | {}",
+                    if wet {
+                        format!("{count} reflection taps")
+                    } else {
+                        "dry control".into()
+                    },
+                    if queued {
+                        "audio queued"
+                    } else {
+                        "visual trace only"
+                    }
+                );
+            } else {
+                toast_message =
+                    "Open the atlas and enter Resonance Cathedral to strike its chime.".into();
+            }
+            toast_timer = 3.5;
+        }
         if let Some(out_dir) = &capture_demo_dir {
             if !demo_wheel_seen && raw_wheel.y != 0.0 {
                 demo_wheel_seen = true;
@@ -1404,6 +1447,9 @@ async fn main() {
         }
         if world_mode {
             forest.draw(view, world_memory.clock, &world_memory);
+            if let Some((strike, age)) = cathedral_trace {
+                aetherium::echo::draw(strike, age);
+            }
         }
         if show_sound_scope {
             sound_scope::draw_world(&turn_floor, view);

@@ -176,14 +176,30 @@ if not win:
     world_cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *world_cmd]
 subprocess.run(world_cmd, check=True, timeout=80, env=env)
 world_report = json.loads((world / "aetherium.json").read_bytes())
-assert world_report["schema"] == "noema.aetherium.understory.v1"
+assert world_report["schema"] == "noema.aetherium.vesper-echo.v1"
 rig = world_report["matched_rig"]
 assert rig["columns"] == ["fields_on", "fields_off"]
 assert rig["grove"][0] < rig["grove"][1] - 8
 assert rig["open_ground"][0] == rig["open_ground"][1]
 assert rig["river"][0] > rig["river"][1] + 14
 assert world_report["forest_sites"] == "illustrative waystones only; no user cache loaded"
-scenes = ("atlas-panorama", "mnemonic-forest", "harmonic-river", "genesis-grove", "obsidian-expanse", "resonance-cathedral", "glass-index", "understory")
+# Verify timing from actual stereo PCM, not just the renderer's report.
+room = world_report["cathedral_strike"]
+taps = room["taps"]
+assert len(taps) == 3 and all(0 < tap["gain"] < .31 for tap in taps)
+assert all(b["delay_ms"] - a["delay_ms"] >= 24 for a, b in zip(taps, taps[1:]))
+room_audio = [world / "cathedral-dry.wav", world / "cathedral-wet.wav"]
+room_frames = []
+for record in room_audio:
+    with wave.open(str(record), "rb") as audio:
+        assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate(), audio.getnframes()) == (2, 2, 44100, 132300)
+        room_frames.append(audio.readframes(audio.getnframes()))
+dry_pcm, wet_pcm = room_frames
+expected = room["dry_onset_frame"] + room["sample_rate"] * taps[0]["delay_ms"] // 1000
+first = next(i for i in range(len(dry_pcm)//4) if dry_pcm[i*4:i*4+4] != wet_pcm[i*4:i*4+4])
+assert expected <= first <= expected + 6, (expected, first)
+assert max(abs(sample[0]) for sample in struct.iter_unpack("<h", wet_pcm)) < 16000
+scenes = ("atlas-panorama", "mnemonic-forest", "harmonic-river", "genesis-grove", "obsidian-expanse", "resonance-cathedral", "glass-index", "understory", "vesper-echo")
 assert [row["capture"] for row in world_report["captures"]] == list(scenes)
 assert all(row["occupants"] == 3 for row in world_report["captures"])
 assert len({tuple(row["camera"]) for row in world_report["captures"]}) == len(scenes)
@@ -486,7 +502,7 @@ for item in native_fm["calls"] + native_fm["replies"]:
     assert item["measured"]["cue"] == item["expected"]
     assert item["shifted_middle_45ms"] is None
 (capture / "symphony-fm-assay.json").write_text(json.dumps(native_fm, indent=2), encoding="utf-8")
-files = sorted([*review.glob("NOEMA-Anima-*"), *world_shots, world / "aetherium.json", *capture.glob("*.png"),
+files = sorted([*review.glob("NOEMA-Anima-*"), *world_shots, *room_audio, world / "aetherium.json", *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
                 capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json",
