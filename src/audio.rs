@@ -826,36 +826,13 @@ impl SoundEngine {
         if self.muted || self.master_volume <= 0.001 {
             return;
         }
-        let voice = |(tone, pan, phrase): (&SonicGenome, f32, noema_core::phoneme::Phrase),
-                     start: u16| {
-            let (fm, index, noise) = match tone.timbre {
-                TimbreFamily::GlassBell => (2.0, 1.1, 0.014),
-                TimbreFamily::ChitinPercussion => (1.41, 1.8, 0.075),
-                TimbreFamily::HarmonicPad => (1.0, 0.58, 0.009),
-                TimbreFamily::CrystallinePluck => (1.618, 1.25, 0.020),
-                TimbreFamily::SubResonator => (0.5, 0.71, 0.022),
-                TimbreFamily::WindFilament => (1.5, 0.65, 0.10),
-            };
-            std::array::from_fn(|i| {
-                let freq = phrase.notes[i].clamp(85., 900.);
-                VoiceSignal {
-                    freq,
-                    freq_end: freq,
-                    pan: pan.clamp(-0.87, 0.87),
-                    amplitude: 0.105 - i as f32 * 0.010,
-                    decay_sec: if i == 2 { 0.19 } else { 0.12 },
-                    fm_index: index * finite_clamp(tone.fm_brightness, 0.42, 1.52, 0.9),
-                    fm_ratio: fm,
-                    noise_mix: noise,
-                    delay_ms: start.saturating_add(phrase.offset_ms(i)),
-                }
-            })
-        };
         if let Some(tx) = &self.tx {
             let sleep = call.2.response_start_ms();
             let _ = tx.try_send(AudioEvent::ToneExchange(
-                voice(call, 0),
-                answer.map(|a| voice(a, sleep)),
+                tone_voices(call.0.timbre, call.0.fm_brightness, call.1, call.2, 0),
+                answer.map(|(tone, pan, phrase)| {
+                    tone_voices(tone.timbre, tone.fm_brightness, pan, phrase, sleep)
+                }),
             ));
         }
     }
@@ -881,6 +858,61 @@ impl SoundEngine {
             });
         }
     }
+}
+
+fn tone_voices(
+    timbre: TimbreFamily,
+    brightness: f32,
+    pan: f32,
+    phrase: noema_core::phoneme::Phrase,
+    start: u16,
+) -> [VoiceSignal; 3] {
+    let (fm, index, noise) = match timbre {
+        TimbreFamily::GlassBell => (2.0, 1.1, 0.014),
+        TimbreFamily::ChitinPercussion => (1.41, 1.8, 0.075),
+        TimbreFamily::HarmonicPad => (1.0, 0.58, 0.009),
+        TimbreFamily::CrystallinePluck => (1.618, 1.25, 0.020),
+        TimbreFamily::SubResonator => (0.5, 0.71, 0.022),
+        TimbreFamily::WindFilament => (1.5, 0.65, 0.10),
+    };
+    std::array::from_fn(|i| {
+        let freq = phrase.notes[i].clamp(85., 900.);
+        VoiceSignal {
+            freq,
+            freq_end: freq,
+            pan: pan.clamp(-0.87, 0.87),
+            amplitude: 0.105 - i as f32 * 0.010,
+            decay_sec: if i == 2 { 0.19 } else { 0.12 },
+            fm_index: index * finite_clamp(brightness, 0.42, 1.52, 0.9),
+            fm_ratio: fm,
+            noise_mix: noise,
+            delay_ms: start.saturating_add(phrase.offset_ms(i)),
+        }
+    })
+}
+
+/// Render a marked, isolated study phrase through the production mixer.
+pub(crate) fn render_voice_study(
+    phrase: noema_core::phoneme::Phrase,
+    timbre: TimbreFamily,
+    brightness: f32,
+    pan: f32,
+) -> Vec<f32> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (_, moods) = mpsc::sync_channel(1);
+    let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
+    tx.try_send(AudioEvent::ToneExchange(
+        tone_voices(timbre, brightness, pan, phrase, 0),
+        None,
+    ))
+    .expect("empty study queue");
+    let frames = 44_100 * usize::from(phrase.offset_ms(2) + 27) / 1000;
+    (0..frames)
+        .map(|_| {
+            let (l, r) = source.synthesize_stereo_frame();
+            (l + r) * 0.5
+        })
+        .collect()
 }
 
 /// Native software synthesis through the same event and mixer path as the

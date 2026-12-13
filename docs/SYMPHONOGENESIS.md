@@ -409,3 +409,22 @@ state, claim trust, or web targets. This desktop record lives beside
 the local individual identity, not in DNA, browser exports, or offspring.
 No offline wall time is counted. The staged native witness verifies
 unilateral, reciprocal, save-and-restore, expiry, and same-DNA controls.
+
+### Glass Ear: marked acoustic resemblance, not proof of identity
+
+`noema --audit-voiceprint NEW_PATH.json` runs an offline study and refuses to
+overwrite existing output. The native event mixer renders enrollment and
+held-out phrases. A small bank of templates at independently supplied pitches
+and onsets estimates FM family and brightness from normalized 44.1 kHz PCM.
+The comparison requires all three notes, an adequate fit, a minimum separation
+between timbre families, and a unique nearby enrollment. No sender ID, seed,
+position, gain, pan, or cue label is available to the recognition decision.
+
+The controlled test changes pitch, timing, and panning relative to enrollment.
+It includes unlisted brightness values, silence, an overlapping call, and
+acoustically identical specimens. Two enrolled twins make the system abstain;
+an **unlisted** acoustic twin can still be mistaken for the single enrolled twin.
+That control is why this score must not replace provenance, trigger trust, or be
+written into Refrain. Real worlds may have more collisions or mixtures. The
+experiment does not estimate unknown pitch/onset marks, listen to a microphone,
+or alter live Sanctuary behavior.

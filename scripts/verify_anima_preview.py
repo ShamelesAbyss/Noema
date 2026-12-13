@@ -379,6 +379,13 @@ assert refrain["schema"] == "noema.refrain.v1"
 assert [refrain[k] for k in ("one_way_links","before_restart_links","after_restart_links","after_expiry_links")] == [0,1,1,0]
 assert refrain["fresh_routing_handles"] and not refrain["transient_hearing_restored"]
 assert refrain["same_dna_control_velocity"] == 0 and 0.22 < refrain["restored_strength"] <= 0.48
+voices = json.loads((capture / "symphony-voiceprint.json").read_bytes())
+assert voices["schema"] == "noema.voiceprint.v1"
+assert voices["correct"] >= 12 and voices["wrong"] == 0
+assert voices["attempts"] == voices["correct"] + voices["wrong"] + voices["abstained"] == 18
+assert voices["unknown_rejected"] >= 15 and voices["unknown_attempts"] == 18
+assert voices["twins_rejected"] == voices["overlap_rejected"] == voices["silence_rejected"] == 3
+assert voices["unlisted_acoustic_twin_matched_existing"]
 pressure = json.loads((capture / "symphony-countervoice.json").read_bytes())
 assert pressure["schema"] == "noema.countervoice.v1" and pressure["transient_events"] > 500
 assert pressure["protected_voice_limit"] == 18 and pressure["pool_size"] == 48
@@ -400,7 +407,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
                 capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
                 capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", capture / "symphony-local-turns.json",
-                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", *portraits, *genomes, brush])
+                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", capture / "symphony-voiceprint.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
