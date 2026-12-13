@@ -32,6 +32,7 @@ Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA 
 | Mouse brush | Touch joints and trigger FM chimes |
 | Wheel, W/S, Up/Down | Ease through the habitat; right/middle drag pans |
 | Ctrl+wheel / F / Home | Zoom toward the cursor / follow the focused creature / return to the starting view |
+| J / Shift+J | Add the next arthropod body plan / generate another of the same family |
 | R or Space / Shift+R | Generate a companion / spawn alongside |
 | C / G | Copy seed / enter hex seed or founding ID `#1`–`#1111` |
 | U | Create a mutated descendant |
@@ -55,6 +56,8 @@ Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA 
 Breeding adds a child and preserves its parents. If the Sanctuary is full, raise the limit in **F2** or remove a companion first. The UI defaults to 120% and saves adjustments from 80–180%. The selected F4 parent is a DNA snapshot retained for the current session. Mutation also preserves its parent and requires an available slot.
 
 Collections, settings, and DNA exports stay in `%APPDATA%\NOEMA` on Windows or `~/.local/share/noema` on Linux. Exports are in the `exports` subdirectory. Use `--data-dir <directory>` to carry settings and companions in a chosen portable directory. F5 also adds the saved DNA to your collection; entering a known saved seed restores its inherited genome. **A copied seed is not a substitute for an inherited companion's DNA file.**
+
+**Microfauna (J).** Add a waist-segmented ant, plated beetle, many-legged centipede, eight-legged spider, or a tiny winged gnat. Shift+J rerolls proportions and pigments inside the chosen family. These creatures join without replacing existing companions. Save full DNA with F5; a bare seed alone does not encode the chosen family. Limb, chamber, foot and antenna sounds remain interactive.
 
 **Grown anatomy.** A companion can have feathery antennae, jointed claw tips, curled tentacles, swept wings or ribbed fins. The same inherited genes shape the silhouette, flex and thrust. Existing DNA is not rewritten.
 

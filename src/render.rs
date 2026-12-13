@@ -160,6 +160,15 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
         }
     }
 
+    if let Some(form) = noema_core::microfauna::Form::identify(&crawler.genome) {
+        crate::microfauna_view::draw(crawler, form);
+        if is_focal {
+            let head = crawler.head_pos();
+            draw_circle_lines(head.x, head.y, 28.0, 1.0, Color::new(ar, ag, ab, 0.38));
+        }
+        return;
+    }
+
     // 5. Structural links (struts, tendons, filaments)
     for link in &crawler.rig.links {
         if link.a >= crawler.rig.nodes.len() || link.b >= crawler.rig.nodes.len() {

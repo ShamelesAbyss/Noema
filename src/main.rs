@@ -2,6 +2,7 @@ mod audio;
 mod chart;
 mod creature;
 mod lexicon;
+mod microfauna_view;
 mod navigation;
 mod persistence;
 mod render;
@@ -21,6 +22,7 @@ use macroquad::prelude::{
 };
 use navigation::Navigation;
 use noema_core::habitat::Habitat;
+use noema_core::microfauna::Form;
 use noema_core::{parse_seed_input, Genome, OrganismProfile, SeedSpec, FOUNDING_CATALOG_COUNT};
 use persistence::{
     copy_to_clipboard, read_from_clipboard, unix_timestamp_now, PersistenceStore, SavedCollection,
@@ -52,6 +54,15 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--capture-microfauna") {
+        if let Some(path) = args.next() {
+            microfauna_view::capture_families(&path);
+        } else {
+            eprintln!("Usage: noema --capture-microfauna <output.png>");
+        }
+        return;
+    }
     let capture_demo_dir = parse_capture_demo_arg();
     let store = capture_demo_dir
         .as_ref()
@@ -106,6 +117,8 @@ async fn main() {
 
     let mut focal_idx: usize = 0;
     let mut founding_cursor: usize = 7;
+    let mut microfauna_next = 0;
+    let mut microfauna_last = Form::Ant;
     let mut breeding_parent: Option<Genome> = None;
 
     let mut navigation = Navigation::default();
@@ -313,6 +326,39 @@ async fn main() {
                     crawlers[focal_idx].hex_seed()
                 );
                 toast_timer = 3.2;
+            }
+
+            if is_key_pressed(KeyCode::J) {
+                if crawlers.len() < settings.max_organisms {
+                    let form = if shift {
+                        microfauna_last
+                    } else {
+                        let next = Form::ALL[microfauna_next];
+                        microfauna_next = (microfauna_next + 1) % Form::ALL.len();
+                        next
+                    };
+                    microfauna_last = form;
+                    let seed: u64 = ::rand::thread_rng().gen();
+                    let genome = form.generate(seed);
+                    let profile = OrganismProfile::new_for_genome(&genome, unix_timestamp_now());
+                    let pos = crawlers[focal_idx].head_pos() + Vec2::new(130.0, 70.0);
+                    crawlers.push(Crawler::from_genome_and_profile(
+                        (seed as usize).max(1),
+                        genome,
+                        profile,
+                        pos,
+                    ));
+                    focal_idx = crawlers.len() - 1;
+                    toast_message = format!(
+                        "{} joined the Sanctuary | F to follow; F5 saves this DNA",
+                        form.label()
+                    );
+                } else {
+                    toast_message =
+                        "Sanctuary is full. Raise the population limit in F2 or free a slot."
+                            .into();
+                }
+                toast_timer = 4.6;
             }
 
             if is_key_pressed(KeyCode::R) || is_key_pressed(KeyCode::Space) {
@@ -1154,6 +1200,7 @@ async fn main() {
                 }
                 6 if demo_elapsed >= 15.8 => {
                     get_screen_data().export_png(&format!("{out_dir}/anima-anatomy.png"));
+                    microfauna_view::capture_families(&format!("{out_dir}/anima-microfauna.png"));
                     audio::capture_duets(
                         &std::path::Path::new(out_dir).join("anima-encounter-duets.wav"),
                         [

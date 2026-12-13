@@ -143,3 +143,16 @@ for(const descendant of descendants) {
   assertTransferEqual(original,finalBundle,"descendant");
 }
 console.log("PASS: Descendant bundles survive actual JS -> Rust -> JS transfer.");
+
+const roundtripArgs=["run","--quiet","--locked","-p","noema-core","--example","roundtrip_bundle"];
+const catalog=execFileSync("cargo",[...roundtripArgs,"--","--microfauna"],{cwd:repoRoot,encoding:"utf8"}).trim().split("\n");
+if(catalog.length!==5)throw new Error("The microfauna fixture must cover all five body plans");
+for(const entry of catalog) {
+  const initial=NoemaGenome.parseBundleJson(entry);
+  const browser=NoemaGenome.createSpecimenBundle(initial.genome,initial.profile);
+  const native=execFileSync("cargo",roundtripArgs,{cwd:repoRoot,input:NoemaGenome.stringifyBundle(browser),encoding:"utf8"});
+  const restored=NoemaGenome.parseBundleJson(native);
+  assertTransferEqual(browser,NoemaGenome.createSpecimenBundle(restored.genome,restored.profile),"microfauna");
+  if(!restored.genome.glyph_tag.startsWith("MICRO:"))throw new Error("Microfauna family lost");
+}
+console.log("PASS: All five microfauna body plans survive actual Rust -> JS -> Rust -> JS DNA transfer.");

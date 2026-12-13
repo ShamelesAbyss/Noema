@@ -4,6 +4,7 @@ pub mod expression;
 pub mod genome;
 pub mod habitat;
 pub mod lineage;
+pub mod microfauna;
 pub mod morph;
 pub mod profile;
 pub mod propulsion;

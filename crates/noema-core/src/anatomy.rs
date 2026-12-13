@@ -114,6 +114,7 @@ pub struct BodyRig {
     pub trail_timer: f32,
     birth_scale: f32,
     development_enabled: bool,
+    coherent_chain: bool,
 }
 
 impl BodyRig {
@@ -163,6 +164,17 @@ impl BodyRig {
                 node.angle += segment.local_angle();
             }
         }
+        let coherent_chain = crate::microfauna::Form::identify(genome).is_some();
+        if coherent_chain {
+            let grained = Vec2::new(1.0, 0.0);
+            for i in 1..nodes.len() {
+                let spacing = (nodes[i - 1].length + nodes[i].length) * 0.53;
+                nodes[i].pos = nodes[i - 1].pos + grained * spacing;
+            }
+            for link in &mut links {
+                link.rest_len = nodes[link.a].pos.distance(nodes[link.b].pos);
+            }
+        }
         build_limbs(genome, scale, &nodes, &mut limbs, &mut rng);
         build_tendrils(genome, scale, &nodes, &mut tendrils);
 
@@ -179,6 +191,7 @@ impl BodyRig {
             trail_timer: 0.0,
             birth_scale: scale,
             development_enabled: false,
+            coherent_chain,
         }
     }
 
@@ -265,7 +278,7 @@ impl BodyRig {
 
         match genome.topology {
             BodyTopology::ArthropodChain | BodyTopology::SerpentineRibbon => {
-                update_chain_nodes(genome, &mut self.nodes, dt_c, phase);
+                update_chain_nodes(genome, &mut self.nodes, dt_c, phase, self.coherent_chain);
             }
             BodyTopology::RadialMedusa => {
                 update_radial_nodes(genome, &mut self.nodes, dt_c, phase, scale);
@@ -1110,6 +1123,7 @@ fn apply_morph_appendages(
     );
     let mut fallback_chains = Vec::new();
     build_tendrils(&templates, scale, nodes, &mut fallback_chains);
+    let microfauna = crate::microfauna::Form::identify(genome);
     limbs.clear();
     tendrils.clear();
     for gene in &genome.morph.appendages {
@@ -1138,6 +1152,10 @@ fn apply_morph_appendages(
                     limb.node_idx = node_idx;
                     limb.side = if side == 0. { 1. } else { side };
                     limb.rest_reach = reach;
+                    if microfauna.is_some() {
+                        let fan = (f32::from(gene.curl) - 128.0) / 128.0;
+                        limb.rest_forward = reach * fan * 0.86;
+                    }
                     limb.joint_shape = gene.node_shape;
                     limb.three_segment = gene.joints >= 3;
                     limb.hip_pos = hip;
@@ -1154,6 +1172,9 @@ fn apply_morph_appendages(
                     chain.attach_node = node_idx;
                     chain.side_offset = Vec2::new(0., side * node.width * 0.25);
                     chain.base_angle_offset = direction.y.atan2(direction.x) - node.angle;
+                    if microfauna.is_some() && gene.kind == 1 {
+                        chain.base_angle_offset -= side * 0.83;
+                    }
                     let count = gene.joints as usize + 2;
                     chain.spacing = reach / count as f32;
                     let template = chain.nodes[0].clone();
@@ -1304,7 +1325,13 @@ fn build_tendrils(
     }
 }
 
-fn update_chain_nodes(genome: &Genome, nodes: &mut [BodyNode], dt_c: f32, phase: f32) {
+fn update_chain_nodes(
+    genome: &Genome,
+    nodes: &mut [BodyNode],
+    dt_c: f32,
+    phase: f32,
+    coherent: bool,
+) {
     let amp = if genome.topology == BodyTopology::SerpentineRibbon {
         5.6
     } else {
@@ -1316,6 +1343,7 @@ fn update_chain_nodes(genome: &Genome, nodes: &mut [BodyNode], dt_c: f32, phase:
         0.55
     };
 
+    let mut heading = -Vec2::from_angle(nodes[0].angle);
     for i in 1..nodes.len() {
         let prev_pos = nodes[i - 1].pos;
         let spacing = (nodes[i - 1].length + nodes[i].length) * 0.52;
@@ -1323,6 +1351,22 @@ fn update_chain_nodes(genome: &Genome, nodes: &mut [BodyNode], dt_c: f32, phase:
         let dir = delta.normalize_or_zero();
         let dir = if dir.length_squared() < 1e-4 {
             Vec2::new(1.0, 0.0)
+        } else {
+            dir
+        };
+        let dir = if coherent {
+            // Follow the preceding chamber rather than folding over itself
+            // when the head moves farther than a short waist in one update.
+            let curvature = (phase * 0.67 - i as f32 * 0.42).sin()
+                * if genome.topology == BodyTopology::SerpentineRibbon {
+                    0.10
+                } else {
+                    0.045
+                };
+            let target = heading.rotate(curvature);
+            let blend = if dir.dot(target) < 0.22 { 0.95 } else { 0.58 };
+            heading = dir.lerp(target, blend).normalize_or_zero();
+            heading
         } else {
             dir
         };

@@ -103,3 +103,9 @@ Drift Camera verification: run 49053112932 launched both exact packages. Its pac
 ## Anatomy workstream · Sutured Forms
 
 Chambers take on cables, soft mantles, joint rings or cross-braced tissue according to both partners' inherited membrane codes. In desktop developmental rigs these same codes modulate elastic-link stiffness. The inherited attachment code now positions the actual kinematic limb and tendril sockets along a chamber. Anatomy in the Inspector identifies the first three appendage families and their physical counts. This does not alter the original topology count or rewrite specimen DNA.
+
+## Anatomy workstream · Microfauna
+
+An opt-in grammar generates readable ants, beetles, centipedes, spiders and gnats instead of switching only the existing palette. Each template defines characteristic segment proportions, wing placement and actual simulated limb count. A seed then varies proportions, reach, gait, pigment and sonic traits within those constraints. J adds the next family and Shift+J adds another of the same family; a full Sanctuary is not silently overwritten. Save the full specimen with F5. No legacy seed or save is changed, and the family is recorded in the existing v2 envelope. Desktop posing and hit-testing use the same rig: body chambers, leg joints, feet and antenna segments can still be played with the pointer. Browser transfer keeps the physical DNA but the bespoke solid-shell look is currently desktop-only.
+
+The regression suite samples 1,000 creatures, verifies the physical leg counts, bounds and deterministic variation, and round-trips complete DNA from each family. The packaged capture shows five native specimens side by side.
