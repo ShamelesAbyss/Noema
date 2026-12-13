@@ -55,7 +55,16 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--capture-microfauna") {
+    let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-wireframe") {
+        if let Some(path) = args.next() {
+            microfauna_view::capture_prism(std::path::Path::new(&path)).await;
+        } else {
+            eprintln!("Usage: noema --capture-wireframe <output-directory>");
+        }
+        return;
+    }
+    if subcommand.as_deref() == Some("--capture-microfauna") {
         if let Some(path) = args.next() {
             microfauna_view::capture_families(&path);
         } else {
@@ -341,8 +350,8 @@ async fn main() {
                     let form = if shift {
                         microfauna_last
                     } else {
-                        let next = Form::ALL[microfauna_next];
-                        microfauna_next = (microfauna_next + 1) % Form::ALL.len();
+                        let next = Form::PRISM[microfauna_next];
+                        microfauna_next = (microfauna_next + 1) % Form::PRISM.len();
                         next
                     };
                     microfauna_last = form;
@@ -1236,6 +1245,10 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    microfauna_view::capture_prism(
+                        &std::path::Path::new(out_dir).join("open-circuits"),
+                    )
+                    .await;
                     break;
                 }
                 _ => {}

@@ -8,6 +8,8 @@ Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanc
 
 **Anima 0.6.0 review branch.** Creatures swim, glide, step, and reach differently. Their inherited proportions shape movement, their limbs sound individual motifs, and Sanctuary currents move both the organisms and the visible flow tracers. [Development ledger](docs/ANIMA.md) · [Earlier builds](https://github.com/ShamelesAbyss/Noema/releases)
 
+**Artistic inspiration:** [Crawlers by Slava Rybin](https://opensea.io/collection/crawlers-by-slava-rybin/overview), presented by [The Daily Program](https://x.com/dailydotxyz) and OpenSea. NOEMA is an independent work.
+
 ## A living genome
 
 - **Shape at every segment.** Generator 3 extends the existing eight body topologies with quantized segment dimensions, nine outer-shape codes, nested membranes, partitions, organelles, sensors, and six pigmentation patterns. Segment dimensions reach the desktop physics rig; the renderer reads the inherited anatomy directly.
@@ -57,7 +59,7 @@ Breeding adds a child and preserves its parents. If the Sanctuary is full, raise
 
 Collections, settings, and DNA exports stay in `%APPDATA%\NOEMA` on Windows or `~/.local/share/noema` on Linux. Exports are in the `exports` subdirectory. Use `--data-dir <directory>` to carry settings and companions in a chosen portable directory. F5 also adds the saved DNA to your collection; entering a known saved seed restores its inherited genome. **A copied seed is not a substitute for an inherited companion's DNA file.**
 
-**Microfauna (J).** Add a faceted ant, split-plate beetle, many-legged centipede, eight-legged spider, or a tiny angular gnat. Native same-family breeding blends parental traits while preserving the body plan. Shift+J rerolls proportions and pigments inside the chosen family. These creatures join without replacing existing companions. Save full DNA with F5; a bare seed alone does not encode the chosen family. Limb, chamber, foot and antenna sounds remain interactive.
+**Microfauna (J).** Add a wireframe ant, beetle, centipede, spider, gnat, mantis, moth, or dragonfly. These are mathematical organisms with arthropod-inspired skeletons, nested moving chambers, and playable internal resonators. See the [Open Circuits study](docs/OPEN-CIRCUITS-STUDY.md). Native same-family breeding blends parental traits while preserving the body plan. Shift+J rerolls proportions and pigments inside the chosen family. These creatures join without replacing existing companions. Save full DNA with F5; a bare seed alone does not encode the chosen family. Limb, chamber, foot and antenna sounds remain interactive.
 
 **Grown anatomy.** A companion can have feathery antennae, jointed claw tips, curled tentacles, swept wings or ribbed fins. The same inherited genes shape the silhouette, flex and thrust. Existing DNA is not rewritten.
 

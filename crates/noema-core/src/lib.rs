@@ -8,6 +8,7 @@ pub mod microfauna;
 pub mod morph;
 pub mod profile;
 pub mod propulsion;
+pub mod resonance;
 pub mod rng;
 pub mod vec2;
 

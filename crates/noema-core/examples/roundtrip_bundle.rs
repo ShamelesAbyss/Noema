@@ -4,7 +4,7 @@ use std::io::{self, Read};
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--microfauna") {
-        for (i, form) in noema_core::microfauna::Form::ALL.iter().enumerate() {
+        for (i, form) in noema_core::microfauna::Form::PRISM.iter().enumerate() {
             let genome = form.generate(0xFEDD_1A20_DA33_1166_u64 + i as u64);
             let profile = noema_core::OrganismProfile::new_for_genome(&genome, 1000);
             println!(

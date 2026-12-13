@@ -1,348 +1,406 @@
-//! Clear, grounded silhouettes for the optional arthropod family. The plotted
-//! points are the same simulated nodes that the interaction/audio system hits.
+//! Geometry first: keep the mappable joints and organs visible in their own light.
 use crate::creature::{to_mq, Crawler};
 use macroquad::prelude::*;
-use noema_core::microfauna::Form;
+use noema_core::{expression::Expression, microfauna::Form, morph::AppendageClass, resonance};
 
+fn glow(c: Color, alpha: f32) -> Color {
+    Color::new(c.r, c.g, c.b, alpha.clamp(0., 1.))
+}
 fn mixed(a: Color, b: Color, t: f32) -> Color {
     Color::new(
         a.r + (b.r - a.r) * t,
         a.g + (b.g - a.g) * t,
         a.b + (b.b - a.b) * t,
-        1.0,
+        1.,
     )
 }
-
+fn neon(c: (f32, f32, f32)) -> Color {
+    let peak = c.0.max(c.1).max(c.2).max(0.25);
+    Color::new(
+        (c.0 / peak + 0.09).min(1.),
+        (c.1 / peak + 0.09).min(1.),
+        (c.2 / peak + 0.09).min(1.),
+        1.,
+    )
+}
 fn stroke(a: Vec2, b: Vec2, width: f32, c: Color) {
     draw_line(a.x, a.y, b.x, b.y, width, c);
 }
-
-fn crystal(center: Vec2, axis: Vec2, radius: f32, color: Color) {
-    let across = Vec2::new(-axis.y, axis.x) * radius * 0.78;
-    let fore = axis * radius;
-    draw_triangle(center + fore, center + across, center - fore, color);
-    draw_triangle(center + fore, center - fore, center - across, color);
-}
-
-fn strut(a: Vec2, b: Vec2, width: f32, root_color: Color, light: Color) {
-    let axis = (b - a).normalize_or_zero();
-    let normal = Vec2::new(-axis.y, axis.x);
-    let root_left = a + normal * width * 0.58;
-    let root_right = a - normal * width * 0.58;
-    let edge_left = b + normal * width * 0.30;
-    let edge_right = b - normal * width * 0.30;
-    draw_triangle(root_left, root_right, edge_right, root_color);
-    draw_triangle(root_left, edge_right, edge_left, root_color);
-    stroke(root_left, edge_left, 0.88, light);
-}
-
-struct Plate {
-    center: Vec2,
-    axis: Vec2,
-    length: f32,
-    width: f32,
-    light: Color,
-    shadow: Color,
-    rim: Color,
-}
-
-impl Plate {
-    fn point(&self, x: f32, y: f32) -> Vec2 {
-        let cross = Vec2::new(-self.axis.y, self.axis.x);
-        self.center + self.axis * self.length * x + cross * self.width * y
+fn wire(a: Vec2, b: Vec2, w: f32, c: Color, level: f32, halo: bool) {
+    if halo {
+        stroke(a, b, w + 2.9, glow(c, level * 0.13));
     }
-
-    fn render(&self, form: Form, index: usize, cut: f32, dark: Color) {
-        const HEAD: &[(f32, f32)] = &[
-            (0.98, -0.51),
-            (0.37, -0.94),
-            (-0.48, -0.87),
-            (-1.0, -0.39),
-            (-1.0, 0.39),
-            (-0.48, 0.87),
-            (0.37, 0.94),
-            (0.98, 0.51),
-        ];
-        const ANT: &[(f32, f32)] = &[
-            (1.0, -0.42),
-            (0.33, -0.97),
-            (-0.49, -0.91),
-            (-1.05, -0.28),
-            (-1.05, 0.28),
-            (-0.49, 0.91),
-            (0.33, 0.97),
-            (1.0, 0.42),
-        ];
-        const WAIST: &[(f32, f32)] = &[
-            (1.0, 0.0),
-            (0.53, -0.83),
-            (-0.63, -0.65),
-            (-1.03, 0.0),
-            (-0.63, 0.65),
-            (0.53, 0.83),
-        ];
-        const SHIELD: &[(f32, f32)] = &[
-            (1.0, -0.49),
-            (0.46, -0.97),
-            (-0.42, -1.0),
-            (-1.0, -0.43),
-            (-1.05, 0.0),
-            (-1.0, 0.43),
-            (-0.42, 1.0),
-            (0.46, 0.97),
-            (1.0, 0.49),
-        ];
-        const SHINGLE: &[(f32, f32)] = &[
-            (0.95, -0.68),
-            (0.28, -0.95),
-            (-0.72, -0.82),
-            (-1.04, 0.0),
-            (-0.72, 0.82),
-            (0.28, 0.95),
-            (0.95, 0.68),
-            (0.60, 0.0),
-        ];
-        const SPIDER: &[(f32, f32)] = &[
-            (1.0, 0.0),
-            (0.53, -0.83),
-            (-0.16, -1.0),
-            (-0.88, -0.53),
-            (-1.08, 0.0),
-            (-0.88, 0.53),
-            (-0.16, 1.0),
-            (0.53, 0.83),
-        ];
-        const FLY: &[(f32, f32)] = &[
-            (1.02, -0.59),
-            (0.31, -0.99),
-            (-0.98, -0.34),
-            (-1.12, 0.0),
-            (-0.98, 0.34),
-            (0.31, 0.99),
-            (1.02, 0.59),
-        ];
-        let border = match (form, index) {
-            (_, 0) => HEAD,
-            (Form::Ant, 2) => WAIST,
-            (Form::Ant, 3) => ANT,
-            (Form::Beetle, 2) => SHIELD,
-            (Form::Centipede, _) => SHINGLE,
-            (Form::Spider, _) => SPIDER,
-            (Form::Gnat, 2) => FLY,
-            _ => HEAD,
-        };
-        let pin = self.point(0.14 + 0.17 * cut, -0.09);
-        let project =
-            |(x, y): (f32, f32)| self.point(x + 0.11 * cut * y.abs(), y * (1.0 + cut * x * 0.12));
-        for i in 0..border.len() {
-            let a = project(border[i]);
-            let b = project(border[(i + 1) % border.len()]);
-            let illumination = if border[i].1 + border[(i + 1) % border.len()].1 < 0.0 {
-                0.78
-            } else {
-                0.24
-            };
-            let paint = mixed(
-                self.shadow,
-                self.light,
-                illumination + 0.12 * (i as f32 * 1.7).sin(),
-            );
-            draw_triangle(pin, a, b, paint);
-            stroke(a, b, 1.10, self.rim);
-            if i % 2 == 0 {
-                stroke(pin, a, 0.85, mixed(paint, self.rim, 0.32));
-            }
-        }
-        if form == Form::Beetle && index == 2 {
-            stroke(self.point(-1.0, 0.0), self.point(0.98, 0.0), 2.35, dark);
-            for side in [-1.0, 1.0] {
-                stroke(
-                    self.point(0.79, 0.25 * side),
-                    self.point(0.18, 0.63 * side),
-                    1.20,
-                    self.rim,
-                );
-                stroke(
-                    self.point(0.18, 0.63 * side),
-                    self.point(-0.65, 0.46 * side),
-                    1.1,
-                    self.rim,
-                );
-            }
-        }
-        if form == Form::Spider && index == 1 {
-            let at = self.point(-0.28, 0.0);
-            crystal(at, self.axis, self.width * 0.34, self.rim);
-        }
+    stroke(a, b, w, glow(c, level));
+}
+fn polygon(p: Vec2, a: Vec2, b: Vec2, count: usize, rot: f32, w: f32, c: Color) {
+    let point = |i: usize| {
+        let spin = i as f32 * std::f32::consts::TAU / count as f32 + rot;
+        p + a * spin.cos() + b * spin.sin()
+    };
+    for i in 0..count {
+        stroke(point(i), point(i + 1), w, c);
     }
 }
-
-pub fn draw(crawler: &Crawler, form: Form) {
-    let (r, g, b) = crawler.primary_rgb();
-    let (sr, sg, sb) = crawler.secondary_rgb();
-    let (ar, ag, ab) = crawler.accent_rgb();
-    let primary = Color::new(r, g, b, 1.0);
-    let secondary = Color::new(sr, sg, sb, 1.0);
-    let bright = mixed(
-        Color::new(ar, ag, ab, 1.0),
-        Color::new(1.0, 0.90, 0.78, 1.0),
-        0.34,
+fn jewel(p: Vec2, r: f32, sides: usize, angle: f32, c: Color) {
+    polygon(
+        p,
+        vec2(r, 0.),
+        vec2(0., r),
+        sides,
+        angle,
+        1.26,
+        glow(c, 0.94),
     );
-    let dark = Color::new(0.045, 0.027, 0.062, 1.0);
-    let amber = mixed(primary, bright, 0.26);
-    let outline = mixed(primary, bright, 0.60);
+    draw_circle(p.x, p.y, (r * 0.23).max(1.0), glow(c, 0.89));
+}
 
-    if form == Form::Gnat {
-        let thorax = &crawler.rig.nodes[1];
-        let root = to_mq(thorax.pos);
-        let axis = Vec2::from_angle(thorax.angle);
-        let normal = Vec2::new(-axis.y, axis.x);
-        if let Some(gene) = crawler
-            .genome
-            .morph
-            .appendages
-            .iter()
-            .find(|g| g.kind == 10)
-        {
-            let wing = noema_core::expression::Expression::from_gene(gene);
-            for side in [-1.0, 1.0] {
-                let flap = (crawler.phase * wing.rate * 2.4 + wing.phase).sin();
-                let span = gene.length_px()
-                    * crawler.genome.anatomy.base_scale
-                    * (0.72 + 0.28 * flap.abs());
-                let outward = normal * side;
-                let mid = root + outward * span * 0.54 + axis * span * 0.11;
-                let tip = root + outward * span + axis * span * (0.28 + flap * 0.18);
-                let rear = root + outward * span * 0.39 - axis * span * 0.42;
-                let glaze = Color::new(
-                    secondary.r * 0.67 + 0.25,
-                    secondary.g * 0.67 + 0.25,
-                    secondary.b * 0.67 + 0.25,
-                    0.48,
-                );
-                draw_triangle(root, mid, tip, glaze);
-                draw_triangle(root, tip, rear, glaze);
-                stroke(root, mid, 1.8, bright);
-                stroke(mid, tip, 1.5, bright);
-                stroke(tip, rear, 1.6, outline);
-                stroke(rear, root, 1.3, outline);
-                stroke(root, tip, 1.2, bright);
-                for vein in [0.27, 0.48, 0.70] {
-                    stroke(root.lerp(tip, vein), rear.lerp(tip, vein), 0.8, outline);
+fn outline(form: Form, i: usize, outer: u8) -> &'static [(f32, f32)] {
+    const BOX: &[(f32, f32)] = &[
+        (1., -0.74),
+        (0.70, -1.),
+        (-0.76, -1.),
+        (-1., -0.60),
+        (-1., 0.60),
+        (-0.76, 1.),
+        (0.70, 1.),
+        (1., 0.74),
+    ];
+    const GEM: &[(f32, f32)] = &[
+        (1.05, 0.),
+        (0.55, -0.76),
+        (-0.29, -1.),
+        (-0.94, -0.44),
+        (-1.02, 0.),
+        (-0.94, 0.44),
+        (-0.29, 1.),
+        (0.55, 0.76),
+    ];
+    const LENS: &[(f32, f32)] = &[
+        (1.04, -0.42),
+        (0.55, -0.88),
+        (-0.38, -1.),
+        (-1.04, -0.45),
+        (-1.04, 0.45),
+        (-0.38, 1.),
+        (0.55, 0.88),
+        (1.04, 0.42),
+    ];
+    const NOTCH: &[(f32, f32)] = &[
+        (1., -0.79),
+        (0.24, -1.),
+        (-0.66, -0.74),
+        (-1.02, 0.),
+        (-0.66, 0.74),
+        (0.24, 1.),
+        (1., 0.79),
+        (0.70, 0.),
+    ];
+    const KITE: &[(f32, f32)] = &[
+        (1.07, 0.),
+        (0.10, -1.),
+        (-0.50, -0.63),
+        (-1.04, 0.),
+        (-0.50, 0.63),
+        (0.10, 1.),
+    ];
+    const CHISEL: &[(f32, f32)] = &[
+        (1., -0.69),
+        (0.42, -1.),
+        (-0.90, -0.49),
+        (-1.08, 0.),
+        (-0.90, 0.49),
+        (0.42, 1.),
+        (1., 0.69),
+    ];
+    match (form, i) {
+        (Form::Ant, 2) => KITE,
+        (Form::Ant, 3) | (Form::Spider, 1) => GEM,
+        (Form::Beetle, 2) | (Form::Moth, 1) => LENS,
+        (Form::Centipede, 1..) => NOTCH,
+        (Form::Mantis, 0) | (Form::Dragonfly, 2..) => CHISEL,
+        _ => [BOX, GEM, LENS, KITE, CHISEL, NOTCH][usize::from(outer) % 6],
+    }
+}
+
+pub fn draw(c: &Crawler, form: Form) {
+    let palette = [
+        neon(c.primary_rgb()),
+        neon(c.secondary_rgb()),
+        neon(c.accent_rgb()),
+        neon(c.glow_rgb()),
+    ];
+    let pale = Color::new(0.86, 0.97, 1., 1.);
+    let outline_c = palette[0];
+    // Membranes: a near-transparent surface threaded with ribs and interstitial panes.
+    for (j, gene) in c
+        .genome
+        .morph
+        .appendages
+        .iter()
+        .filter(|g| g.class() == AppendageClass::Flap)
+        .enumerate()
+    {
+        let Some(node) = c.rig.nodes.get(gene.segment as usize) else {
+            continue;
+        };
+        for left in [true, false] {
+            let frame = resonance::foil(node, gene, c.phase, left, resonance::foil_aspect(form));
+            let [r, l, t, b] = frame.map(to_mq);
+            let main = palette[(j + 1) % 4];
+            let counter = palette[(j + 2) % 4];
+            draw_triangle(r, l, t, glow(main, 0.043));
+            draw_triangle(r, t, b, glow(counter, 0.033));
+            for (x, y) in [(r, l), (l, t), (t, b), (b, r)] {
+                wire(x, y, 1.4, main, 0.82, true);
+            }
+            wire(r, t, 1.2, counter, 0.86, true);
+            let veins = 5 + usize::from(gene.joints).min(6);
+            for i in 0..veins {
+                let f = (i as f32 + 0.5) / veins as f32;
+                let upstream = l.lerp(t, f);
+                let downstream = b.lerp(t, f);
+                let knot = r.lerp(t, f * 0.80 + 0.03);
+                wire(knot, upstream, 0.76, counter, 0.60, false);
+                wire(knot, downstream, 0.76, main, 0.59, false);
+                if i % 2 == 0 {
+                    let far = knot.lerp(upstream, 0.59);
+                    wire(
+                        far,
+                        r.lerp(t, (f + 0.16).min(1.0)),
+                        0.65,
+                        palette[3],
+                        0.44,
+                        false,
+                    );
                 }
             }
+            for (i, pt) in resonance::wing_notes(frame).into_iter().enumerate() {
+                let ex = c
+                    .wing_light
+                    .get(j * 6 + usize::from(!left) * 3 + i)
+                    .copied()
+                    .unwrap_or(0.);
+                jewel(
+                    to_mq(pt),
+                    3.0 + ex * 4.,
+                    4,
+                    c.phase * 0.48 + i as f32,
+                    mixed(counter, pale, ex * 0.75),
+                );
+            }
         }
     }
-
-    // IK, not decorative leg sprites. Excited joints brighten on the same
-    // frames as the tactile chimes.
-    for limb in &crawler.rig.limbs {
+    // Thin articulated skeletal limbs; shafts carry a second offset tendon and
+    // joints show their actual hit points rather than decorative sprites.
+    let mut limb_genes = c
+        .genome
+        .morph
+        .appendages
+        .iter()
+        .filter(|g| g.class() == AppendageClass::Limb)
+        .flat_map(|g| std::iter::repeat_n(g, g.physical_count()));
+    for (i, limb) in c.rig.limbs.iter().enumerate() {
+        let pigment = palette[(i / 2 + 1) % 4];
+        let alt = palette[(i / 2 + 2) % 4];
         let hip = to_mq(limb.hip_pos);
         let knee = to_mq(limb.knee_pos);
         let ankle = to_mq(limb.ankle_pos);
-        let tip = to_mq(limb.foot_pos);
-        let thick = if form == Form::Spider {
-            4.7
-        } else if form == Form::Gnat {
-            1.9
-        } else {
-            3.5
-        };
-        strut(hip, knee, thick * 1.7, amber, outline);
-        strut(knee, ankle, thick * 1.20, primary, outline);
-        stroke(ankle, tip, thick * 0.45, outline);
-        let axis = (ankle - knee).normalize_or_zero();
-        crystal(
-            knee,
-            axis,
-            thick * 0.80,
-            mixed(amber, WHITE, limb.excite_knee),
-        );
-        crystal(
-            tip,
-            axis,
-            thick * 0.47,
-            mixed(outline, WHITE, limb.excite_foot),
-        );
-    }
-    for antenna in &crawler.rig.tendrils {
-        for pair in antenna.nodes.windows(2) {
-            let a = to_mq(pair[0].pos);
-            let b = to_mq(pair[1].pos);
-            stroke(a, b, 1.7, outline);
-            if pair[1].excite > 0.08 {
-                crystal(
-                    b,
-                    (b - a).normalize_or_zero(),
-                    2.4,
-                    mixed(outline, WHITE, pair[1].excite),
-                );
-            }
+        let foot = to_mq(limb.foot_pos);
+        for (j, (a, b)) in [(hip, knee), (knee, ankle), (ankle, foot)]
+            .into_iter()
+            .enumerate()
+        {
+            wire(a, b, if j == 0 { 1.55 } else { 1.14 }, pigment, 0.92, true);
+            let stem = (b - a).normalize_or_zero();
+            let cross = vec2(-stem.y, stem.x) * limb.side * (2.2 + j as f32 * 0.7);
+            let mid = a.lerp(b, 0.43) + cross;
+            wire(a, mid, 0.7, alt, 0.70, false);
+            wire(mid, b, 0.7, alt, 0.70, false);
         }
-        if let Some(last) = antenna.nodes.last() {
-            let p = to_mq(last.pos);
-            crystal(
+        for (j, (p, ex)) in [
+            (knee, limb.excite_knee),
+            (ankle, limb.excite_ankle),
+            (foot, limb.excite_foot),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            jewel(
                 p,
-                Vec2::X,
-                if form == Form::Ant { 2.0 } else { 3.1 },
-                bright,
+                4.0 - j as f32 * 0.6 + ex * 2.,
+                3 + (i + j) % 4,
+                c.phase * 0.23 + j as f32,
+                mixed(alt, pale, ex),
             );
         }
-    }
-    for pair in crawler.rig.nodes.windows(2) {
-        let a = &pair[0];
-        let b = &pair[1];
-        let bridge = a.width.min(b.width) * if form == Form::Ant { 0.28 } else { 0.53 };
-        stroke(to_mq(a.pos), to_mq(b.pos), bridge + 2.4, dark);
-        stroke(to_mq(a.pos), to_mq(b.pos), bridge, amber);
-    }
-
-    for (i, node) in crawler.rig.nodes.iter().enumerate().rev() {
-        let p = to_mq(node.pos);
-        let axis = Vec2::from_angle(node.angle);
-        let cross = Vec2::new(-axis.y, axis.x);
-        let len = node.length * 0.54;
-        let wide = node.width * 0.53;
-        let shell = mixed(dark, if i == 0 { amber } else { primary }, 0.67);
-        let sheen = mixed(shell, bright, 0.61 + node.excite * 0.32);
-        let cut = crawler
-            .genome
-            .morph
-            .segments
-            .get(i)
-            .map_or(0.0, |gene| (f32::from(gene.flex) - 127.5) / 127.5);
-        Plate {
-            center: p,
-            axis,
-            length: len,
-            width: wide,
-            light: sheen,
-            shadow: shell,
-            rim: outline,
-        }
-        .render(form, i, cut, dark);
-        if i == 0 {
-            let count = if form == Form::Spider { 4 } else { 2 };
-            for eye in 0..count {
-                let row = if eye < 2 { 0.0 } else { 0.16 };
-                let side = if eye % 2 == 0 { -1.0 } else { 1.0 };
-                let pupil = p + axis * len * (0.54 + row) + cross * (side * wide * (0.53 - row));
-                let size = if form == Form::Gnat { 3.9 } else { 2.4 };
-                crystal(pupil, axis, size + 1.1, dark);
-                crystal(pupil, axis, size, bright);
-            }
-            if matches!(form, Form::Ant | Form::Centipede) {
-                for side in [-1.0, 1.0] {
-                    let base = p + axis * len * 0.76 + cross * side * wide * 0.48;
-                    let jaw = p + axis * (len + 10.0) + cross * side * wide * 0.40;
-                    stroke(base, jaw, 2.65, outline);
-                    stroke(jaw, jaw - cross * side * wide * 0.30, 1.7, bright);
+        if let Some(gene) = limb_genes.next().filter(|g| g.kind == 9) {
+            let e = Expression::from_gene(gene);
+            let scaffold = e.terminal(limb.foot_pos, limb.foot_pos - limb.ankle_pos, 1.10, c.phase);
+            for bone in scaffold.edges() {
+                wire(to_mq(bone.a), to_mq(bone.b), 1.4, alt, 0.94, true);
+                if bone.terminal {
+                    jewel(to_mq(bone.b), 3.2, 3, c.phase, pigment);
                 }
             }
         }
     }
-}
 
+    let mut sensory_genes = c
+        .genome
+        .morph
+        .appendages
+        .iter()
+        .filter(|g| g.class() == AppendageClass::Chain)
+        .flat_map(|g| std::iter::repeat_n(g, g.physical_count()));
+    for (i, chain) in c.rig.tendrils.iter().enumerate() {
+        let gene = sensory_genes.next();
+        let ink = palette[(i + 2) % 4];
+        for (j, pair) in chain.nodes.windows(2).enumerate() {
+            let [a, b] = [to_mq(pair[0].pos), to_mq(pair[1].pos)];
+            wire(a, b, 1.2, ink, 0.92, true);
+            let ex = pair[1].excite;
+            jewel(
+                b,
+                (2.7 - j as f32 * 0.13).max(1.5) + ex * 3.0,
+                4 + (j % 3),
+                c.phase * 0.55 + j as f32,
+                mixed(ink, pale, ex),
+            );
+        }
+        if let (Some(gene), [.., prev, last]) = (gene, chain.nodes.as_slice()) {
+            let scaffold =
+                Expression::from_gene(gene).terminal(last.pos, last.pos - prev.pos, 0.86, c.phase);
+            for edge in scaffold.edges() {
+                wire(to_mq(edge.a), to_mq(edge.b), 1.0, outline_c, 0.90, false);
+                if edge.terminal {
+                    jewel(to_mq(edge.b), 2.55, 4, c.phase * 0.74, ink);
+                }
+            }
+        }
+    }
+
+    // Rhythmic two-rail connectors leave black negative space between chambers.
+    for (i, pair) in c.rig.nodes.windows(2).enumerate() {
+        let [a, b] = [to_mq(pair[0].pos), to_mq(pair[1].pos)];
+        let axis = (b - a).normalize_or_zero();
+        let cross = vec2(-axis.y, axis.x) * pair[0].width.min(pair[1].width) * 0.18;
+        let k = 0.69 + 0.19 * (c.phase * 0.7 + i as f32).sin();
+        wire(a + cross, b + cross, 0.9, palette[(i + 1) % 4], k, false);
+        wire(a - cross, b - cross, 0.9, palette[(i + 3) % 4], k, false);
+        wire(a - cross, b + cross, 0.74, outline_c, 0.54, false);
+    }
+
+    for (i, (node, gene)) in c
+        .rig
+        .nodes
+        .iter()
+        .zip(&c.genome.morph.segments)
+        .enumerate()
+        .rev()
+    {
+        let p = to_mq(node.pos);
+        let axis = Vec2::from_angle(node.angle);
+        let normal = vec2(-axis.y, axis.x);
+        let phase = c.phase + i as f32 * 0.59;
+        let len = node.length * 0.58;
+        let wide = node.width * (0.52 + phase.sin() * 0.035);
+        let border = outline(form, i, gene.outer);
+        let shell = mixed(palette[i % 4], pale, node.excite * 0.62);
+        let rim = palette[(i + 1) % 4];
+        let gear = palette[(i + 2) % 4];
+        let point = |x: f32, y: f32| {
+            let (x, y) = noema_core::expression::section_profile(gene, x, y, phase);
+            p + axis * x * len + normal * y * wide
+        };
+        for e in 0..border.len() {
+            let (x, y) = border[e];
+            let (xx, yy) = border[(e + 1) % border.len()];
+            let (a, b) = (point(x, y), point(xx, yy));
+            // No opaque hull. Sparse luminous seams retain intersections.
+            draw_triangle(p, a, b, glow(shell, 0.026 + node.excite * 0.036));
+            wire(a, b, 1.50, shell, 0.92, true);
+            wire(
+                point(x * 0.81, y * 0.81),
+                point(xx * 0.81, yy * 0.81),
+                0.75,
+                rim,
+                0.73,
+                false,
+            );
+            if e % 2 == 0 {
+                wire(a, point(x * 0.68, y * 0.68), 0.82, rim, 0.69, false);
+            }
+            if e % 3 == 0 {
+                jewel(a, 2.2, 4, phase * 0.25, gear);
+            }
+        }
+        let folds = usize::from(gene.partition).clamp(1, 5);
+        for k in 0..folds {
+            let x = -0.75 + (k + 1) as f32 * 1.50 / (folds + 1) as f32;
+            let tilt = phase.sin() * 0.07 + f32::from(gene.angle) / 255. * 0.11;
+            wire(
+                point(x - tilt, -0.70),
+                point(x + tilt, 0.70),
+                0.72,
+                rim,
+                0.48,
+                false,
+            );
+        }
+        for layer in 0..usize::from(gene.layers).clamp(2, 4) {
+            let shrink = 0.59 - layer as f32 * 0.12;
+            let rotation =
+                phase * (0.24 + layer as f32 * 0.14) * if layer % 2 == 0 { 1. } else { -1. };
+            let sides = 3 + (usize::from(gene.inner) + layer * 2) % 7;
+            polygon(
+                p,
+                axis * len * shrink,
+                normal * wide * shrink,
+                sides,
+                rotation,
+                0.88,
+                glow(palette[(layer + i + 1) % 4], 0.72 - layer as f32 * 0.10),
+            );
+        }
+        let (organs, count) = resonance::chambers(node, gene, i, c.phase);
+        for (j, organ) in organs.into_iter().take(count).enumerate() {
+            let center = to_mq(organ.at);
+            let receive = c.organ_light[i * resonance::MAX_ORGANS + j];
+            let pigment = mixed(palette[(organ.voice + 1) % 4], pale, receive * 0.85);
+            wire(p, center, 0.65, pigment, 0.47, false);
+            // Secondary chamber around a rotating, individually pitched core.
+            polygon(
+                center,
+                vec2(organ.radius * 1.37, 0.),
+                vec2(0., organ.radius * 1.18),
+                usize::from(organ.sides),
+                -organ.angle * 0.53,
+                0.70,
+                glow(pigment, 0.63),
+            );
+            jewel(
+                center,
+                organ.radius * (0.78 + receive * 0.40),
+                usize::from(organ.sides),
+                organ.angle,
+                pigment,
+            );
+        }
+        if form == Form::Beetle && i == 2 {
+            wire(point(-0.92, 0.), point(0.96, 0.), 1.40, rim, 0.90, true);
+            for side in [-1., 1.] {
+                wire(
+                    point(0.78, side * 0.18),
+                    point(-0.52, side * 0.66),
+                    0.92,
+                    shell,
+                    0.74,
+                    false,
+                );
+            }
+        }
+    }
+}
 /// Native contact sheet used by the executable capture. Fixed fixture seeds
 /// make it reproducible; J in the normal app picks fresh seeds instead.
 pub fn capture_families(path: &str) {
@@ -508,4 +566,215 @@ pub fn capture_families(path: &str) {
         lilac,
     );
     get_screen_data().export_png(path);
+}
+
+/// Actual desktop portraits, one full canvas per specimen. No reference
+/// images, compositing, or painted specimen geometry enter this path.
+pub async fn capture_prism(directory: &std::path::Path) {
+    use crate::{lexicon::LexiconEngine, persistence::AppSettings, web::KnowledgeWeb};
+    use noema_core::{OrganismProfile, Vec2 as CoreVec};
+    let specs = [
+        (
+            "01-Relay-Ant",
+            "Relay Ant",
+            Form::Ant,
+            0xAF64_295D_782C_105B,
+        ),
+        (
+            "02-Nacre-Shield",
+            "Nacre Shield",
+            Form::Beetle,
+            0x21FA_D2C7_BA37_6625,
+        ),
+        (
+            "03-Vesper-Coil",
+            "Vesper Coil",
+            Form::Centipede,
+            0xC42E_B863_1702_8291,
+        ),
+        (
+            "04-Sideral-Octave",
+            "Sideral Octave",
+            Form::Spider,
+            0xA138_30BC_662D_E4A2,
+        ),
+        (
+            "05-Glass-Carrier",
+            "Glass Carrier",
+            Form::Gnat,
+            0x9B2F_77C3_DA63_1E51,
+        ),
+        (
+            "06-Lumen-Mantis",
+            "Lumen Mantis",
+            Form::Mantis,
+            0x4A7C_E541_399F_B6C0,
+        ),
+        (
+            "07-Orbital-Moth",
+            "Orbital Moth",
+            Form::Moth,
+            0x541D_C6E9_0B81_A72E,
+        ),
+        (
+            "08-Prism-Darter",
+            "Prism Darter",
+            Form::Dragonfly,
+            0xDE22_617F_5948_8C09,
+        ),
+        (
+            "09-Night-Loom",
+            "Night Loom",
+            Form::Spider,
+            0x4D8A_C9B3_20EA_070E,
+        ),
+        (
+            "10-Harmonic-Spiral",
+            "Harmonic Spiral",
+            Form::Centipede,
+            0x9E15_1CAB_E3A8_5362,
+        ),
+    ];
+    std::fs::create_dir_all(directory).expect("Create isolated portrait directory");
+    let mut lexicon = LexiconEngine::new();
+    let web = KnowledgeWeb::new(&mut lexicon);
+    let settings = AppSettings::default();
+    let mut landed = Vec::with_capacity(32);
+    for (i, (file, name, form, seed)) in specs.into_iter().enumerate() {
+        let genome = form.generate(seed);
+        let mut profile = OrganismProfile::new_for_genome(&genome, 100 + i as u64);
+        profile.custom_name = Some(name.to_owned());
+        let mut c = Crawler::from_genome_and_profile(i + 1, genome, profile, vec2(0., 0.));
+        let direction = [2.81, 3.38, 2.67, 3.55, 2.88, 3.66, 2.79, 3.32, 2.60, 3.55][i];
+        let velocity = CoreVec::from_angle(direction) * 38.;
+        for frame in 0..160 {
+            c.phase = frame as f32 * 0.072 + i as f32 * 0.73;
+            let velocity =
+                velocity.rotate((frame as f32 * 0.037).sin() * if i == 9 { 0.72 } else { 0.18 });
+            c.rig
+                .update_kinematics_into(&c.genome, 1. / 60., c.phase, velocity, 1.39, &mut landed);
+        }
+        if form == Form::Moth {
+            let portrait_phase = c.phase;
+            let path = directory.join("Open-Circuits-Brush.wav");
+            crate::audio::capture_brush(&path, |audio, frame, rate| {
+                let beat = rate * 8 / 19;
+                if frame < rate / 3 || !(frame - rate / 3).is_multiple_of(beat) {
+                    return;
+                }
+                let note = (frame - rate / 3) / beat;
+                if note > 8 {
+                    return;
+                }
+                c.phase += 0.32;
+                let point = if note < 6 {
+                    let idx = (note as usize / 2).min(c.rig.nodes.len() - 1);
+                    let (organs, n) = resonance::chambers(
+                        &c.rig.nodes[idx],
+                        &c.genome.morph.segments[idx],
+                        idx,
+                        c.phase,
+                    );
+                    organs[note as usize % n].at
+                } else {
+                    let gene = c
+                        .genome
+                        .morph
+                        .appendages
+                        .iter()
+                        .find(|gene| gene.class() == AppendageClass::Flap)
+                        .unwrap();
+                    let frame = resonance::foil(
+                        &c.rig.nodes[gene.segment as usize],
+                        gene,
+                        c.phase,
+                        note.is_multiple_of(2),
+                        resonance::foil_aspect(form),
+                    );
+                    resonance::wing_notes(frame)[note as usize % 3]
+                };
+                let pan = if note.is_multiple_of(2) { -0.58 } else { 0.58 };
+                c.play_resonators(form, point, 0.42, pan, 0.95, audio);
+            })
+            .expect("Render scripted brush through the native FM mixer");
+            c.phase = portrait_phase;
+            c.organ_light.fill(0.0);
+            c.wing_light.fill(0.0);
+        }
+        let mut min = Vec2::splat(f32::MAX);
+        let mut max = Vec2::splat(f32::MIN);
+        let mut include = |x: CoreVec, r: f32| {
+            min = min.min(to_mq(x) - Vec2::splat(r));
+            max = max.max(to_mq(x) + Vec2::splat(r));
+        };
+        for node in &c.rig.nodes {
+            include(node.pos, node.width.max(node.length) * 0.66 + 7.);
+        }
+        for limb in &c.rig.limbs {
+            for pos in [limb.hip_pos, limb.knee_pos, limb.ankle_pos, limb.foot_pos] {
+                include(pos, 38.);
+            }
+        }
+        for chain in &c.rig.tendrils {
+            for node in &chain.nodes {
+                include(node.pos, 30.);
+            }
+        }
+        for foil in c
+            .genome
+            .morph
+            .appendages
+            .iter()
+            .filter(|g| g.class() == AppendageClass::Flap)
+        {
+            if let Some(node) = c.rig.nodes.get(foil.segment as usize) {
+                for left in [true, false] {
+                    for pos in
+                        resonance::foil(node, foil, c.phase, left, resonance::foil_aspect(form))
+                    {
+                        include(pos, 16.);
+                    }
+                }
+            }
+        }
+        let span = (max - min).max(Vec2::splat(65.));
+        let (w, h) = (screen_width(), screen_height());
+        let aspect = w / h.max(1.);
+        let zoom = (1.88 / span.x).min(1.63 / (span.y * aspect));
+        set_camera(&Camera2D {
+            target: (min + max) * 0.5,
+            zoom: vec2(zoom, zoom * aspect),
+            ..Default::default()
+        });
+        clear_background(BLACK);
+        crate::render::draw_crawler(&c, &web, &settings, false);
+        set_default_camera();
+        let paper = Color::new(0.81, 0.83, 0.90, 1.0);
+        let sub = Color::new(0.45, 0.58, 0.69, 1.0);
+        let line = format!(
+            "SPECIMEN {:02} / {}-INSPIRED GRAMMAR  /  {}",
+            i + 1,
+            form.label().to_uppercase(),
+            c.hex_seed()
+        );
+        let _ = measure_text(name, None, 34, 1.);
+        let _ = measure_text(&line, None, 16, 1.);
+        let _ = measure_text("NOEMA / OPEN CIRCUITS / NATIVE ANATOMY STUDY", None, 14, 1.);
+        draw_text(name, 37., 50., 34., paper);
+        draw_text(&line, 39., 76., 16., sub);
+        draw_text(
+            "NOEMA / OPEN CIRCUITS / NATIVE ANATOMY STUDY",
+            39.,
+            h - 29.,
+            14.,
+            sub,
+        );
+        get_screen_data().export_png(&directory.join(format!("{file}.png")).to_string_lossy());
+        std::fs::write(
+            directory.join(format!("{file}.noema.json")),
+            c.to_bundle().to_json_pretty().unwrap(),
+        )
+        .unwrap();
+        next_frame().await;
+    }
 }

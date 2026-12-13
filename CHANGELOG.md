@@ -4,7 +4,7 @@ All notable NOEMA changes are recorded here. Versions follow Semantic Versioning
 
 ## [0.6.0] — Anima (review candidate)
 
-- Five opt-in faceted arthropod families: ant, beetle, centipede, spider and gnat. In-family genetic variation and desktop inheritance keep the body plan recognizable. Existing companions are not converted.
+- Eight opt-in wireframe arthropod grammars. Transparent nested organs and fold-out wing frameworks are animated and playable; in-family genetic variation keeps the body plan recognizable without converting existing companions.
 - More expressive body sections, moving membranes, inherited socket placement, terminal branches, flexible antennae, wings and fins. Actual rig positions drive tactile chimes and habitat interaction.
 - Fixed Windows wheel scaling and added eased navigation, cursor-centered zoom, camera follow and Home reset.
 - Added offline cached discoveries and a provenance-labelled constellation, non-destructive Sanctuary snapshots, and ancestry inspection.

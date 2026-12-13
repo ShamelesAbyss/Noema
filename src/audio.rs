@@ -15,6 +15,9 @@ pub enum NodeSoundKind {
     LaserBeam,
     WordShatter,
     ArcZap,
+    ResonantKey,
+    DigitalTick,
+    MembraneTone,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -702,6 +705,35 @@ impl SoundEngine {
                 fm_ratio * 1.33,
                 0.62,
             ),
+            // New anatomical keys add a clean pitched attack without
+            // changing any legacy voice or requiring samples.
+            NodeSoundKind::ResonantKey => (
+                note_freq,
+                note_freq,
+                0.115 * vel,
+                0.51 * timbre_decay,
+                0.84 + fm_bright * 0.24,
+                2.0 + (sonic.fm_ratio - 1.5) * 0.055,
+                0.012,
+            ),
+            NodeSoundKind::DigitalTick => (
+                note_freq * 2.0,
+                note_freq * 1.73,
+                0.074 * vel,
+                0.13,
+                2.32 + fm_bright * 0.31,
+                fm_ratio * 1.43,
+                0.24,
+            ),
+            NodeSoundKind::MembraneTone => (
+                note_freq * 1.5,
+                note_freq * 1.497,
+                0.090 * vel,
+                0.72 * timbre_decay,
+                0.45 + fm_bright * 0.55,
+                fm_ratio * 0.76,
+                0.058,
+            ),
             NodeSoundKind::ArcZap => (
                 note_freq * 2.3,
                 note_freq * 3.7,
@@ -760,23 +792,11 @@ pub fn capture_duets(path: &Path, genomes: [&Genome; 3]) -> io::Result<()> {
     write_duets(io::BufWriter::new(std::fs::File::create(path)?), genomes)
 }
 
-fn write_duets(mut wav: impl Write, genomes: [&Genome; 3]) -> io::Result<()> {
+fn write_duets(wav: impl Write, genomes: [&Genome; 3]) -> io::Result<()> {
     let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
     let (_mood, moods) = mpsc::sync_channel(1);
-    let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
-    let rate = source.sample_rate();
-    let seconds = 7;
-    let data_len = rate * seconds * 4;
-    wav.write_all(b"RIFF")?;
-    wav.write_all(&(36 + data_len).to_le_bytes())?;
-    wav.write_all(b"WAVEfmt ")?;
-    wav.write_all(&[16, 0, 0, 0, 1, 0, 2, 0])?; // PCM, stereo.
-    wav.write_all(&rate.to_le_bytes())?;
-    wav.write_all(&(rate * 4).to_le_bytes())?;
-    wav.write_all(&[4, 0, 16, 0])?;
-    wav.write_all(b"data")?;
-    wav.write_all(&data_len.to_le_bytes())?;
-    for frame in 0..rate * seconds {
+    let source = TactileSynthSource::new(rx, moods, false, 0.78);
+    write_stereo(wav, source, 7, |frame, rate| {
         let pair = match frame {
             f if f == rate / 3 => Some((0, 1, 0.65)),
             f if f == rate * 2 => Some((1, 2, 0.85)),
@@ -791,6 +811,55 @@ fn write_duets(mut wav: impl Write, genomes: [&Genome; 3]) -> io::Result<()> {
             )))
             .map_err(io::Error::other)?;
         }
+        Ok(())
+    })
+}
+
+pub(crate) fn capture_brush(
+    path: &Path,
+    mut brush: impl FnMut(&SoundEngine, u32, u32),
+) -> io::Result<()> {
+    let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+    let (mood_tx, moods) = mpsc::sync_channel(1);
+    let engine = SoundEngine {
+        _stream: None,
+        _handle: None,
+        tx: Some(tx),
+        mood_tx: Some(mood_tx),
+        muted: false,
+        master_volume: 0.77,
+    };
+    let source = TactileSynthSource::new(rx, moods, false, 0.77);
+    write_stereo(
+        io::BufWriter::new(std::fs::File::create(path)?),
+        source,
+        5,
+        |frame, rate| {
+            brush(&engine, frame, rate);
+            Ok(())
+        },
+    )
+}
+
+fn write_stereo(
+    mut wav: impl Write,
+    mut source: TactileSynthSource,
+    seconds: u32,
+    mut event: impl FnMut(u32, u32) -> io::Result<()>,
+) -> io::Result<()> {
+    let rate = source.sample_rate();
+    let data_len = rate * seconds * 4;
+    wav.write_all(b"RIFF")?;
+    wav.write_all(&(36 + data_len).to_le_bytes())?;
+    wav.write_all(b"WAVEfmt ")?;
+    wav.write_all(&[16, 0, 0, 0, 1, 0, 2, 0])?; // PCM, stereo.
+    wav.write_all(&rate.to_le_bytes())?;
+    wav.write_all(&(rate * 4).to_le_bytes())?;
+    wav.write_all(&[4, 0, 16, 0])?;
+    wav.write_all(b"data")?;
+    wav.write_all(&data_len.to_le_bytes())?;
+    for frame in 0..rate * seconds {
+        event(frame, rate)?;
         let (left, right) = source.synthesize_stereo_frame();
         // Smooth the boundaries of this finite excerpt, not the live synthesis.
         let fade = ((rate * seconds - frame) as f32 / (rate as f32 * 0.3)).min(1.0)
@@ -823,6 +892,45 @@ mod tests {
             AudioEvent::TriggerVoice { freq, .. } => freq,
             _ => panic!("expected a pitched voice"),
         }
+    }
+
+    #[test]
+    fn anatomical_keys_ticks_and_membranes_form_three_distinct_native_voices() {
+        let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+        let engine = SoundEngine {
+            _stream: None,
+            _handle: None,
+            tx: Some(tx),
+            mood_tx: None,
+            muted: false,
+            master_volume: 0.75,
+        };
+        let tune = signature();
+        for kind in [
+            NodeSoundKind::ResonantKey,
+            NodeSoundKind::DigitalTick,
+            NodeSoundKind::MembraneTone,
+        ] {
+            engine.play_genome_sound(kind, &tune, 0, -0.4, 0.8);
+        }
+        let voices: Vec<_> = rx
+            .try_iter()
+            .map(|event| match event {
+                AudioEvent::TriggerVoice {
+                    freq,
+                    freq_end,
+                    decay_sec,
+                    noise_mix,
+                    ..
+                } => (freq, freq_end, decay_sec, noise_mix),
+                _ => panic!("Expected native tactile note"),
+            })
+            .collect();
+        assert_eq!(voices.len(), 3);
+        assert_eq!(voices[0].0, voices[0].1);
+        assert!(voices[1].0 > voices[2].0 && voices[2].0 > voices[0].0);
+        assert!(voices[1].2 < voices[0].2 && voices[0].2 < voices[2].2);
+        assert!(voices[1].3 > voices[0].3);
     }
 
     #[test]

@@ -37,6 +37,7 @@ payload = {
     executable: (Path("target/release") / executable).read_bytes(),
     "LICENSE": Path("LICENSE").read_bytes(),
     "docs/ANIMA.md": Path("docs/ANIMA.md").read_bytes(),
+    "docs/OPEN-CIRCUITS-STUDY.md": Path("docs/OPEN-CIRCUITS-STUDY.md").read_bytes(),
     "CHANGELOG.md": Path("CHANGELOG.md").read_bytes(),
     "RELEASE-NOTES.md": (Path(".github/releases") / f"v{version}.md").read_bytes(),
 }
@@ -183,7 +184,24 @@ assert json.loads(exports[0].read_bytes())["genome"]["generation"] == 1
 archives = list((isolated / "sanctuary-archives").glob("sanctuary-*/START-HERE.txt"))
 assert len(archives) == 1
 assert (archives[0].parent / "collection.json").read_bytes() == (isolated / "collection.json").read_bytes()
-files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"), capture / "anima-encounter-duets.wav"])
+prism = capture / "open-circuits"
+portraits = sorted(prism.glob("*.png"))
+genomes = sorted(prism.glob("*.noema.json"))
+assert len(portraits) == len(genomes) == 10
+assert len({hashlib.sha256(p.read_bytes()).digest() for p in portraits}) == 10
+assert all(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n") and p.stat().st_size > 25_000 for p in portraits)
+decoded = [json.loads(p.read_bytes()) for p in genomes]
+assert all(d["schema"] == "noema.specimen.v2" for d in decoded)
+assert len({d["seed_hex"] for d in decoded}) == 10
+assert len({d["genome"]["glyph_tag"] for d in decoded}) == 8
+brush = prism / "Open-Circuits-Brush.wav"
+with wave.open(str(brush), "rb") as sample:
+    assert (sample.getnchannels(), sample.getsampwidth(), sample.getframerate(), sample.getnframes()) == (2, 2, 44_100, 5*44_100)
+    pcm = struct.unpack(f"<{2 * sample.getnframes()}h", sample.readframes(sample.getnframes()))
+    assert 850 < max(map(abs, pcm)) < 24_000
+    assert sum(abs(l-r) > 170 for l,r in zip(pcm[::2],pcm[1::2])) > 2000
+files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
+                capture / "anima-encounter-duets.wav", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

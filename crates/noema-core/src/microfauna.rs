@@ -13,6 +13,9 @@ pub enum Form {
     Centipede,
     Spider,
     Gnat,
+    Mantis,
+    Moth,
+    Dragonfly,
 }
 
 impl Form {
@@ -24,6 +27,17 @@ impl Form {
         Self::Gnat,
     ];
 
+    pub const PRISM: [Self; 8] = [
+        Self::Ant,
+        Self::Beetle,
+        Self::Centipede,
+        Self::Spider,
+        Self::Gnat,
+        Self::Mantis,
+        Self::Moth,
+        Self::Dragonfly,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Ant => "Ant",
@@ -31,6 +45,9 @@ impl Form {
             Self::Centipede => "Centipede",
             Self::Spider => "Spider",
             Self::Gnat => "Gnat",
+            Self::Mantis => "Mantis",
+            Self::Moth => "Moth",
+            Self::Dragonfly => "Dragonfly",
         }
     }
 
@@ -41,6 +58,9 @@ impl Form {
             Self::Centipede => "MICRO:CENTIPEDE",
             Self::Spider => "MICRO:SPIDER",
             Self::Gnat => "MICRO:GNAT",
+            Self::Mantis => "MICRO:MANTIS",
+            Self::Moth => "MICRO:MOTH",
+            Self::Dragonfly => "MICRO:DRAGONFLY",
         }
     }
 
@@ -51,7 +71,7 @@ impl Form {
         ) {
             return None;
         }
-        let form = Self::ALL
+        let form = Self::PRISM
             .into_iter()
             .find(|form| genome.glyph_tag == form.marker())?;
         let tally = |class| {
@@ -75,6 +95,9 @@ impl Form {
             }
             Self::Spider => (count, feet, antennae, foils) == (2, 8, 0, 0),
             Self::Gnat => (count, feet, antennae, foils) == (3, 6, 2, 2),
+            Self::Mantis => (count, feet, antennae, foils) == (4, 6, 2, 0),
+            Self::Moth => (count, feet, antennae, foils) == (4, 6, 2, 4),
+            Self::Dragonfly => (count, feet, antennae, foils) == (6, 6, 2, 4),
         };
         valid.then_some(form)
     }
@@ -93,7 +116,8 @@ impl Form {
         };
         genome.locomotion = match self {
             Self::Centipede => LocomotionStyle::SerpentineUndulation,
-            Self::Gnat => LocomotionStyle::GyroscopicGlide,
+            Self::Gnat | Self::Moth | Self::Dragonfly => LocomotionStyle::GyroscopicGlide,
+            Self::Mantis => LocomotionStyle::DendriticReach,
             _ => LocomotionStyle::ArticulatedGait,
         };
         genome.head_morphology = match self {
@@ -138,6 +162,26 @@ impl Form {
             }
             Self::Spider => vec![(114, 147, 4, 3), (176, 181, 4, 1)],
             Self::Gnat => vec![(50, 83, 4, 1), (81, 100, 4, 1), (107, 53, 7, 0)],
+            Self::Mantis => vec![
+                (72, 96, 6, 1),
+                (158, 43, 7, 3),
+                (91, 44, 2, 0),
+                (206, 112, 5, 2),
+            ],
+            Self::Moth => vec![
+                (55, 86, 1, 1),
+                (95, 111, 3, 2),
+                (105, 82, 6, 3),
+                (60, 55, 8, 1),
+            ],
+            Self::Dragonfly => vec![
+                (60, 111, 1, 2),
+                (99, 85, 0, 3),
+                (86, 41, 3, 0),
+                (111, 26, 3, 2),
+                (105, 26, 6, 1),
+                (67, 18, 8, 3),
+            ],
         };
         let count = plans.len();
         let mut segments = Vec::with_capacity(count);
@@ -154,9 +198,9 @@ impl Form {
                 membrane: membrane as u8,
                 attach: 128,
                 angle: 128,
-                layers: 1,
-                partition: u8::from(self == Self::Centipede),
-                ornament: 0,
+                layers: 2 + prototype.layers % 3,
+                partition: 1 + prototype.partition % 5,
+                ornament: prototype.ornament % 3,
                 sensory: if i == 0 {
                     if self == Self::Spider {
                         5
@@ -166,7 +210,7 @@ impl Form {
                 } else {
                     0
                 },
-                organelle: 0,
+                organelle: 2 + prototype.organelle % 4,
                 density: if self == Self::Beetle { 3 } else { 1 },
                 osc_amp: if self == Self::Centipede {
                     varied(72, 23, &mut rng)
@@ -194,7 +238,15 @@ impl Form {
             })
         };
         if self != Self::Spider {
-            add(1, 0, if self == Self::Ant { 121 } else { 73 }, 50, 88);
+            let whisker = if self == Self::Moth { 6 } else { 1 };
+            let reach = match self {
+                Self::Mantis => 196,
+                Self::Moth => 126,
+                Self::Ant => 121,
+                Self::Dragonfly | Self::Gnat => 56,
+                _ => 77,
+            };
+            add(whisker, 0, reach, 50, 88);
         }
         match self {
             Self::Centipede => {
@@ -207,6 +259,11 @@ impl Form {
                     add(0, 0, 198 + (1 - i as i32).abs() * -14, curl, i as u8 * 50);
                 }
             }
+            Self::Mantis => {
+                add(9, 1, 164, 13, 10);
+                add(0, 2, 121, 106, 91);
+                add(0, 2, 167, 218, 153);
+            }
             _ => {
                 let reach = match self {
                     Self::Ant => 106,
@@ -216,10 +273,31 @@ impl Form {
                 for (i, curl) in [27, 128, 231].into_iter().enumerate() {
                     add(0, 1, reach, curl, i as u8 * 72);
                 }
-                if self == Self::Gnat {
-                    add(10, 1, 199, 154, 55);
+                match self {
+                    Self::Gnat => add(10, 1, 199, 154, 55),
+                    Self::Moth => {
+                        add(10, 1, 243, 78, 30);
+                        add(10, 2, 163, 201, 113);
+                    }
+                    Self::Dragonfly => {
+                        add(10, 1, 244, 166, 52);
+                        add(10, 2, 220, 131, 83);
+                    }
+                    _ => {}
                 }
             }
+        }
+        // Long-tail variants keep the same physical roles but can split a
+        // mirrored socket pair into independently tuned left/right organs.
+        if rng.chance(0.37) {
+            let slot = rng.range_u32(0, appendages.len() as u32) as usize;
+            let mut other = appendages[slot];
+            appendages[slot].side = 0;
+            other.side = 1;
+            other.length = varied(i32::from(other.length), 31, &mut rng);
+            other.phase = other.phase.wrapping_add(rng.range_u32(20, 94) as u8);
+            appendages.insert(slot + 1, other);
+            genome.symmetry = SymmetryMode::Asymmetric;
         }
         genome.morph.segments = segments;
         genome.morph.appendages = appendages;
@@ -229,8 +307,10 @@ impl Form {
             .appendages
             .iter()
             .filter(|g| g.class() == AppendageClass::Limb)
-            .count() as u8)
-            .min(8);
+            .map(AppendageGene::physical_count)
+            .sum::<usize>() as u8
+            / 2)
+        .min(8);
         genome.validate_bounds();
         genome
     }
@@ -331,8 +411,8 @@ mod tests {
     }
 
     #[test]
-    fn one_thousand_seeded_specimens_keep_distinct_body_plans() {
-        for form in Form::ALL {
+    fn seeded_specimens_keep_distinct_body_plans() {
+        for form in Form::PRISM {
             assert_ne!(form.generate(1).morph, form.generate(2).morph);
             assert_eq!(form.generate(4), form.generate(4));
             for seed in 0..200 {

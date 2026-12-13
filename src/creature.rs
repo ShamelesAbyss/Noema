@@ -52,6 +52,9 @@ pub struct SymbioticLink {
 }
 
 pub struct Crawler {
+    pub(crate) organ_light:
+        [f32; noema_core::morph::MAX_SEGMENTS * noema_core::resonance::MAX_ORGANS],
+    pub(crate) wing_light: [f32; 24],
     pub instance_id: usize,
     pub genome: Genome,
     pub profile: OrganismProfile,
@@ -105,6 +108,8 @@ impl Crawler {
         rig.enable_development(&genome);
         let propulsion = Propulsion::from_genome(&genome);
         Self {
+            organ_light: [0.0; noema_core::morph::MAX_SEGMENTS * noema_core::resonance::MAX_ORGANS],
+            wing_light: [0.0; 24],
             instance_id,
             genome,
             profile,
@@ -422,9 +427,16 @@ impl Crawler {
         let mouse_c = to_core(mouse_world);
         let mouse_vel_c = to_core(mouse_vel);
 
+        let micro = noema_core::microfauna::Form::identify(&self.genome);
+        let chamber_played = micro.and_then(|form| {
+            self.play_resonators(form, mouse_c, dt_c, pan_mouse, brush_intensity, audio)
+        });
         for (s_i, node) in self.rig.nodes.iter_mut().enumerate() {
             let hit_r = (node.width * 0.55).max(16.0);
-            if node.pos.distance(mouse_c) < hit_r && node.excite < 0.45 {
+            if chamber_played != Some(s_i)
+                && node.pos.distance(mouse_c) < hit_r
+                && node.excite < 0.45
+            {
                 node.excite = 1.0;
                 node.pos += mouse_vel_c * 0.015;
                 let kind = if s_i == 0 {
@@ -452,6 +464,17 @@ impl Crawler {
                     limb.pitch_idx,
                     pan_mouse,
                     brush_intensity,
+                );
+            }
+            if micro.is_some() && limb.ankle_pos.distance(mouse_c) < 8.0 && limb.excite_ankle < 0.45
+            {
+                limb.excite_ankle = 1.0;
+                audio.play_genome_sound(
+                    NodeSoundKind::LegJoint,
+                    &self.genome.sonic,
+                    limb.pitch_idx + 11,
+                    pan_mouse,
+                    brush_intensity * 0.8,
                 );
             }
             if limb.foot_pos.distance(mouse_c) < 16.0 && limb.excite_foot < 0.45 {
@@ -484,6 +507,89 @@ impl Crawler {
 
         self.curiosity_flux = (self.phase * 0.25).sin() * 0.25 + 0.6;
         self.vitality_flux = (self.phase * 0.35 + 1.1).cos() * 0.25 + 0.65;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn play_resonators(
+        &mut self,
+        form: noema_core::microfauna::Form,
+        mouse: CoreVec2,
+        dt: f32,
+        pan: f32,
+        pressure: f32,
+        audio: &SoundEngine,
+    ) -> Option<usize> {
+        use noema_core::{morph::AppendageClass, resonance};
+        for level in self.organ_light.iter_mut().chain(&mut self.wing_light) {
+            *level = (*level - dt * 3.1).max(0.0);
+        }
+        let mut closest = None;
+        for (i, (node, gene)) in self
+            .rig
+            .nodes
+            .iter()
+            .zip(&self.genome.morph.segments)
+            .enumerate()
+        {
+            let (organs, count) = resonance::chambers(node, gene, i, self.phase);
+            if let Some(j) = resonance::chamber_hit(&organs[..count], mouse) {
+                let distance = mouse.distance(organs[j].at);
+                if closest.as_ref().is_none_or(|(_, _, _, d)| distance < *d) {
+                    closest = Some((i, j, organs[j], distance));
+                }
+            }
+        }
+        if let Some((i, j, note, _)) = closest {
+            let slot = i * resonance::MAX_ORGANS + j;
+            if self.organ_light[slot] < 0.40 {
+                self.organ_light[slot] = 1.0;
+                let sound = [
+                    NodeSoundKind::ResonantKey,
+                    NodeSoundKind::DigitalTick,
+                    NodeSoundKind::OcularCore,
+                ][note.voice];
+                audio.play_genome_sound(
+                    sound,
+                    &self.genome.sonic,
+                    note.pitch,
+                    pan,
+                    pressure * 0.72,
+                );
+            }
+        } else {
+            for (j, gene) in self
+                .genome
+                .morph
+                .appendages
+                .iter()
+                .filter(|g| g.class() == AppendageClass::Flap)
+                .take(4)
+                .enumerate()
+            {
+                let Some(node) = self.rig.nodes.get(gene.segment as usize) else {
+                    continue;
+                };
+                for left in [true, false] {
+                    let frame =
+                        resonance::foil(node, gene, self.phase, left, resonance::foil_aspect(form));
+                    for (k, at) in resonance::wing_notes(frame).into_iter().enumerate() {
+                        let id = j * 6 + usize::from(!left) * 3 + k;
+                        if self.wing_light[id] < 0.40 && at.distance(mouse) < 7.0 {
+                            self.wing_light[id] = 1.0;
+                            audio.play_genome_sound(
+                                NodeSoundKind::MembraneTone,
+                                &self.genome.sonic,
+                                (j * 7 + k * 5 + usize::from(!left) * 2) % 24,
+                                pan,
+                                pressure * 0.62,
+                            );
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        closest.map(|(node, _, _, _)| node)
     }
 
     fn update_capabilities(
