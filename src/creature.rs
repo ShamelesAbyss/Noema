@@ -1,4 +1,5 @@
 use crate::audio::{NodeSoundKind, SoundEngine};
+use crate::individual::IndividualId;
 use crate::lexicon::LexiconEngine;
 use crate::persistence::unix_timestamp_now;
 use crate::wayfinder::Lead;
@@ -105,6 +106,7 @@ pub struct Crawler {
     brain_tick: u64,
     pub(crate) thought: [f32; HIDDEN],
     voice_id: u64,
+    pub(crate) individual_id: IndividualId,
     ear_memory: EarMemory,
     last_speaker: Option<u64>,
     trust: VoiceTrust,
@@ -230,6 +232,18 @@ impl Crawler {
         Self::from_genome_and_profile(id, bundle.genome, bundle.profile, spawn_pos)
     }
 
+    pub fn from_active(active: crate::persistence::ActiveSpecimen, spawn_pos: MqVec2) -> Self {
+        let mut specimen = Self::from_bundle(active.bundle, spawn_pos);
+        if let Some(id) = active.individual_id {
+            specimen.individual_id = id;
+        }
+        specimen
+    }
+
+    pub fn to_active(&self) -> crate::persistence::ActiveSpecimen {
+        crate::persistence::ActiveSpecimen::new(self.to_bundle(), self.individual_id)
+    }
+
     pub fn from_genome_and_profile(
         instance_id: usize,
         genome: Genome,
@@ -247,6 +261,7 @@ impl Crawler {
             brain_tick: 0,
             thought: [0.; HIDDEN],
             voice_id: NEXT_VOICE_ID.fetch_add(1, Ordering::Relaxed),
+            individual_id: IndividualId::fresh(),
             ear_memory: EarMemory::default(),
             last_speaker: None,
             trust: VoiceTrust::default(),
@@ -2289,6 +2304,17 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) -> serde_json::Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_restore_keeps_identity_without_reusing_the_runtime_voice() {
+        let a = Crawler::from_seed(334, MqVec2::ZERO);
+        let clone = Crawler::from_seed(334, MqVec2::ZERO);
+        let again = Crawler::from_active(a.to_active(), MqVec2::ZERO);
+        assert_eq!(a.genome, clone.genome);
+        assert_eq!(a.individual_id, again.individual_id);
+        assert_ne!(a.individual_id, clone.individual_id);
+        assert_ne!(a.voice_id, again.voice_id);
+    }
 
     #[test]
     fn only_reciprocally_familiar_social_specimens_draw_each_other_closer() {

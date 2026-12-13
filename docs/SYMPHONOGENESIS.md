@@ -376,3 +376,18 @@ heritable memories, long-term pair bonding, or causal trust in a signal.
 The regression exercises asymmetric exposure, matched exposure, a third
 identical genome, manual guidance, and expiry through the actual movement
 entry point.
+
+### Signet · one genome, distinct individuals
+
+Active desktop Sanctuary records now carry an opaque individual identity
+separate from the genome seed and the live audio routing handle.
+Identical-genome specimens receive different IDs; a true Sanctuary
+restore keeps each ID, even after the records are reordered. The
+inspector displays a short label, not a unique lookup key.
+
+Legacy saves gain IDs in memory and keep their exact original bytes
+until the next successful save and backup. Duplicate or invalid IDs
+block automatic replacement rather than silently merging individuals.
+Portable DNA, browser genomes, and the 1,111 founding genomes are
+unchanged. Summoning a bare DNA bundle creates a new instance. Signet
+does not yet persist relationships or learned neural state.

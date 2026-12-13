@@ -1,3 +1,4 @@
+use crate::individual::IndividualId;
 use noema_core::{format_hex_seed, SpecimenBundle};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -83,7 +84,70 @@ impl Default for AppSettings {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SavedCollection {
     pub specimens: Vec<SpecimenBundle>,
-    pub active_sanctuary: Vec<SpecimenBundle>,
+    pub active_sanctuary: Vec<ActiveSpecimen>,
+}
+
+/// Flatten the historical bundle fields so older desktop builds can still
+/// recover the DNA/profile. The optional identity never travels in a DNA export.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActiveSpecimen {
+    #[serde(flatten)]
+    pub bundle: SpecimenBundle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub individual_id: Option<IndividualId>,
+}
+
+impl ActiveSpecimen {
+    pub fn new(bundle: SpecimenBundle, individual_id: IndividualId) -> Self {
+        Self {
+            bundle,
+            individual_id: Some(individual_id),
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<SpecimenBundle> for ActiveSpecimen {
+    fn from(bundle: SpecimenBundle) -> Self {
+        Self {
+            bundle,
+            individual_id: None,
+        }
+    }
+}
+
+impl SavedCollection {
+    fn validate_active_identities(
+        &self,
+    ) -> Result<std::collections::HashSet<IndividualId>, String> {
+        let mut seen = std::collections::HashSet::new();
+        for id in self
+            .active_sanctuary
+            .iter()
+            .filter_map(|entry| entry.individual_id)
+        {
+            if !id.valid() || !seen.insert(id) {
+                return Err("Invalid or duplicate individual identity".into());
+            }
+        }
+        Ok(seen)
+    }
+
+    fn assign_legacy_identities(&mut self) -> Result<(), String> {
+        let mut seen = self.validate_active_identities()?;
+        for entry in &mut self.active_sanctuary {
+            if entry.individual_id.is_none() {
+                loop {
+                    let id = IndividualId::fresh();
+                    if seen.insert(id) {
+                        entry.individual_id = Some(id);
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 pub struct PersistenceStore {
@@ -265,11 +329,12 @@ impl PersistenceStore {
                 self.collection_backup_path().display()
             )
         })?;
-        for bundle in collection
-            .specimens
-            .iter_mut()
-            .chain(&mut collection.active_sanctuary)
-        {
+        for bundle in collection.specimens.iter_mut().chain(
+            collection
+                .active_sanctuary
+                .iter_mut()
+                .map(|active| &mut active.bundle),
+        ) {
             bundle.validate_and_migrate().map_err(|error| {
                 format!(
                     "Collection {} left untouched: {error}",
@@ -277,6 +342,12 @@ impl PersistenceStore {
                 )
             })?;
         }
+        collection.assign_legacy_identities().map_err(|error| {
+            format!(
+                "Collection {} left untouched: {error}",
+                self.collection_path().display()
+            )
+        })?;
         Ok(collection)
     }
 
@@ -288,6 +359,7 @@ impl PersistenceStore {
     }
 
     pub fn save_collection(&self, collection: &SavedCollection) -> Result<(), String> {
+        collection.validate_active_identities()?;
         fs::create_dir_all(&self.root_dir)
             .map_err(|e| format!("Could not create data directory: {e}"))?;
         let json = serde_json::to_vec_pretty(collection)
@@ -735,6 +807,46 @@ mod tests {
     }
 
     #[test]
+    fn legacy_clone_identities_are_distinct_stable_and_not_in_dna_exports() {
+        let (store, dir) = isolated_store("identity-legacy");
+        let bundle = specimen(42);
+        let legacy = SavedCollection {
+            active_sanctuary: vec![bundle.clone().into(), bundle.clone().into()],
+            ..SavedCollection::default()
+        };
+        let raw = serde_json::to_vec_pretty(&legacy).unwrap();
+        fs::write(store.collection_path(), &raw).unwrap();
+        let mut loaded = store.load_collection().unwrap();
+        assert_eq!(fs::read(store.collection_path()).unwrap(), raw);
+        let first = loaded.active_sanctuary[0].individual_id.unwrap();
+        let second = loaded.active_sanctuary[1].individual_id.unwrap();
+        assert_ne!(first, second);
+        assert_eq!(loaded.active_sanctuary[0].bundle, bundle);
+        assert_eq!(loaded.active_sanctuary[1].bundle, bundle);
+        loaded.active_sanctuary.swap(0, 1);
+        store.save_collection(&loaded).unwrap();
+        assert_eq!(fs::read(store.collection_backup_path()).unwrap(), raw);
+        let reload = store.load_collection().unwrap();
+        assert_eq!(reload.active_sanctuary[0].individual_id, Some(second));
+        assert_eq!(reload.active_sanctuary[1].individual_id, Some(first));
+        assert!(!serde_json::to_string(&reload.active_sanctuary[1].bundle)
+            .unwrap()
+            .contains("individual_id"));
+        loaded.active_sanctuary[1].individual_id = Some(second);
+        assert!(store.save_collection(&loaded).is_err());
+        let invalid = serde_json::to_vec_pretty(&loaded).unwrap();
+        fs::write(store.collection_path(), &invalid).unwrap();
+        assert!(store
+            .load_collection()
+            .unwrap_err()
+            .contains("duplicate individual identity"));
+        assert!(store.save_collection(&SavedCollection::default()).is_err());
+        assert_eq!(fs::read(store.collection_path()).unwrap(), invalid);
+        assert_eq!(fs::read(store.collection_backup_path()).unwrap(), raw);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn future_dna_blocks_autosave_without_touching_the_original_or_rotating_backup() {
         let (store, dir) = isolated_store("future-collection");
         for (label, version) in [("schema", 3), ("generator", 99)] {
@@ -745,7 +857,7 @@ mod tests {
                 bundle.genome.generator_version = version;
             }
             let source = SavedCollection {
-                active_sanctuary: vec![bundle],
+                active_sanctuary: vec![bundle.into()],
                 ..SavedCollection::default()
             };
             let exact = serde_json::to_vec_pretty(&source).unwrap();
@@ -813,7 +925,7 @@ mod tests {
         let g = Genome::from_seed(137);
         let bundle = SpecimenBundle::new(g.clone(), OrganismProfile::new_for_genome(&g, 5));
         let mut state = SavedCollection::default();
-        state.active_sanctuary.push(bundle.clone());
+        state.active_sanctuary.push(bundle.clone().into());
         store.save_collection(&state).unwrap();
         let dna = store.export_bundle(&bundle).unwrap();
         let dna_name = dna.file_name().unwrap().to_owned();
@@ -823,7 +935,9 @@ mod tests {
             .unwrap();
         let archive = PersistenceStore::with_root(path.clone());
         assert_eq!(
-            archive.load_collection().unwrap().active_sanctuary[0].genome,
+            archive.load_collection().unwrap().active_sanctuary[0]
+                .bundle
+                .genome,
             bundle.genome
         );
         assert!(archive.load_settings().muted);
@@ -866,7 +980,7 @@ mod tests {
 
         let mut collection = SavedCollection::default();
         PersistenceStore::upsert_specimen(&mut collection, bundle.clone());
-        collection.active_sanctuary.push(bundle.clone());
+        collection.active_sanctuary.push(bundle.clone().into());
         store.save_collection(&collection).unwrap();
 
         let loaded = store.load_collection().unwrap();

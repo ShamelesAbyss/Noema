@@ -1216,6 +1216,7 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
             crawler.hex_seed(),
             crawler.genome.generator_version
         ),
+        format!("Individual: {}", crawler.individual_id.short()),
         origin_str,
         format!("Topology: {}", crawler.genome.topology.label()),
         format!(
@@ -1556,7 +1557,12 @@ pub fn draw_lineage_overlay(
                 collection
                     .specimens
                     .iter()
-                    .chain(collection.active_sanctuary.iter())
+                    .chain(
+                        collection
+                            .active_sanctuary
+                            .iter()
+                            .map(|active| &active.bundle),
+                    )
                     .find(|b| b.genome.seed == seed)
                     .map(|b| &b.genome)
             })

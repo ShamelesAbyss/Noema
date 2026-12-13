@@ -269,7 +269,12 @@ isolated = capture / "isolated-noema-data"
 assert not (isolated / "wikipedia-trail.json").exists(), "synthetic capture was persisted"
 exports = list((isolated / "exports").glob("*.noema.json"))
 assert len(exports) == 1
-assert json.loads(exports[0].read_bytes())["genome"]["generation"] == 1
+exported = json.loads(exports[0].read_bytes())
+assert exported["genome"]["generation"] == 1 and "individual_id" not in exported
+collection = json.loads((isolated / "collection.json").read_bytes())
+individual_ids = [bytes(a["individual_id"]) for a in collection["active_sanctuary"]]
+assert len(individual_ids) >= 2 and len(set(individual_ids)) == len(individual_ids)
+assert all(len(i) == 16 and any(i) for i in individual_ids)
 archives = list((isolated / "sanctuary-archives").glob("sanctuary-*/START-HERE.txt"))
 assert len(archives) == 1
 assert (archives[0].parent / "collection.json").read_bytes() == (isolated / "collection.json").read_bytes()

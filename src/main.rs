@@ -2,6 +2,7 @@ mod audio;
 mod chart;
 mod circuit_scope;
 mod creature;
+mod individual;
 mod lexicon;
 mod microfauna_view;
 mod motion_study;
@@ -225,9 +226,9 @@ async fn main() {
             .iter()
             .take(8)
             .enumerate()
-            .map(|(i, bundle)| {
+            .map(|(i, active)| {
                 let offset = Vec2::new(-120.0 + i as f32 * 140.0, -110.0 + (i % 2) as f32 * 70.0);
-                Crawler::from_bundle(bundle.clone(), offset)
+                Crawler::from_active(active.clone(), offset)
             })
             .collect()
     } else {
@@ -1548,7 +1549,7 @@ fn parse_capture_demo_arg() -> Option<String> {
 
 fn collection_with_active(collection: &SavedCollection, crawlers: &[Crawler]) -> SavedCollection {
     let mut updated = collection.clone();
-    updated.active_sanctuary = crawlers.iter().map(|c| c.to_bundle()).collect();
+    updated.active_sanctuary = crawlers.iter().map(Crawler::to_active).collect();
     updated
         .active_sanctuary
         .extend(collection.active_sanctuary.iter().skip(8).cloned());
