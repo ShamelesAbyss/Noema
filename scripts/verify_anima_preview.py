@@ -208,6 +208,10 @@ assert lab["signals_only"]["delayed_matches"] == lab["silent"]["delayed_matches"
 assert lab["delayed_signals_vs_silent"] == {"gains":0, "losses":0}
 assert (capture / "symphony-live-scope.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 assert (capture / "symphony-wayfinder.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+ear = json.loads((capture / "symphony-aural-field.json").read_bytes())
+assert ear["schema"] == "noema.ear-field.v1" and ear["probe_count"] == 32 and ear["distance"] == 165
+assert ear["strong_gain"] > ear["weak_gain"] + 0.10 and ear["chamber_level"] > 0 and ear["heard"] == "greet"
+assert (capture / "symphony-aural-field.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 motor = json.loads((capture / "symphony-motor-pulse.json").read_bytes())
 assert motor["schema"] == "noema.motor-pulse.v1" and motor["frames"] == 360
 assert [f["name"] for f in motor["forms"]] == ["Ant","Centipede","Dragonfly"]
@@ -336,7 +340,8 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-group-lab.json", capture / "symphony-palimpsest.json",
                 capture / "symphony-palimpsest.wav", capture / "symphony-rhythm.json", capture / "symphony-rhythm.wav",
                 capture / "symphony-multiverse.json", capture / "symphony-onset-study.json",
-                capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study", *portraits, *genomes, brush])
+                capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
+                capture / "symphony-aural-field.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

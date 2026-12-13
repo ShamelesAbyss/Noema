@@ -7,6 +7,7 @@ use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
 use noema_core::behavior::{approach_edge, Intent, Opportunity};
 use noema_core::dialogue::{EarMemory, Echo};
+use noema_core::ear_field::{self, Reception};
 use noema_core::experience::{Archive, Journal};
 use noema_core::motor_pulse::MotorPulse;
 use noema_core::nerve::ChamberNerve;
@@ -76,6 +77,15 @@ static NEXT_VOICE_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) type PeerPosition = (u64, MqVec2);
 
+#[derive(Clone, Copy)]
+struct PendingVoice {
+    speaker: u64,
+    phrase: phoneme::Phrase,
+    position: CoreVec2,
+    distance: f32,
+    remaining: f32,
+}
+
 pub struct Crawler {
     pub(crate) sensory_light: [f32; SENSORY_SLOTS],
     pub(crate) organ_light:
@@ -108,7 +118,8 @@ pub struct Crawler {
     pub(crate) used_lead: Option<(MqVec2, u64, f64)>,
     heard: Option<(Heard, f32)>,
     pending_chime: Option<ChimeVisual>,
-    pending_hear: Option<(u64, phoneme::Phrase, f32, f32)>,
+    pending_hear: Option<PendingVoice>,
+    pub(crate) last_reception: Option<(Reception, f32)>,
     pub(crate) last_call: Option<(Cue, f32)>,
     pub(crate) last_heard: Option<(Cue, f32)>,
     exchanges: u32,
@@ -250,6 +261,7 @@ impl Crawler {
             heard: None,
             pending_chime: None,
             pending_hear: None,
+            last_reception: None,
             last_call: None,
             last_heard: None,
             exchanges: 0,
@@ -386,7 +398,28 @@ impl Crawler {
     }
 
     fn hear(&mut self, speaker: u64, phrase: phoneme::Phrase, dist: f32) -> Option<(Heard, Echo)> {
-        let heard = Heard::from_notes(phrase.notes, dist)?;
+        self.hear_from(speaker, phrase, dist, None)
+    }
+
+    fn hear_from(
+        &mut self,
+        speaker: u64,
+        phrase: phoneme::Phrase,
+        dist: f32,
+        position: Option<CoreVec2>,
+    ) -> Option<(Heard, Echo)> {
+        let mut heard = Heard::from_notes(phrase.notes, dist)?;
+        let reception =
+            position.map_or_else(Reception::default, |p| ear_field::sample(&self.rig, p));
+        heard.strength = (heard.strength * reception.gain).min(1.);
+        self.last_reception = Some((reception, 2.8));
+        if let Some(tip) = reception
+            .chain
+            .and_then(|i| self.rig.tendrils.get_mut(i))
+            .and_then(|c| c.nodes.last_mut())
+        {
+            tip.excite = tip.excite.max(heard.strength);
+        }
         self.experience.heard(speaker, phrase);
         self.heard_cadence = rhythm::classify(phrase.gaps());
         self.pacing.observe(phrase.gaps(), heard.strength);
@@ -409,14 +442,7 @@ impl Crawler {
             }
         }
         self.thought = self.brain.listen(self.thought, heard, echo);
-        // A solved sensory chain supplies the first attachment, or fall
-        // back to the head for historical bodies without a chain.
-        let sensory = self
-            .rig
-            .tendrils
-            .first()
-            .map_or(0, |chain| chain.attach_node);
-        self.nerve.impulse(sensory, heard.strength * 0.78);
+        self.nerve.impulse(reception.chamber, heard.strength * 0.78);
         self.heard = Some((heard, 2.6));
         self.last_heard = Some((heard.cue, 3.0));
         if self.guided_for <= 0.0 {
@@ -440,12 +466,23 @@ impl Crawler {
                 self.heard = None;
             }
         }
-        if let Some((speaker, phrase, distance, remaining)) = self.pending_hear {
-            if remaining <= dt {
-                self.pending_hear = None;
-                self.hear(speaker, phrase, distance);
+        if let Some((_, ttl)) = &mut self.last_reception {
+            *ttl -= dt;
+            if *ttl <= 0. {
+                self.last_reception = None;
+            }
+        }
+        if let Some(mut call) = self.pending_hear.take() {
+            call.remaining -= dt;
+            if call.remaining <= 0. {
+                self.hear_from(
+                    call.speaker,
+                    call.phrase,
+                    call.distance,
+                    Some(call.position),
+                );
             } else {
-                self.pending_hear = Some((speaker, phrase, distance, remaining - dt));
+                self.pending_hear = Some(call);
             }
         }
         if let Some(mut pulse) = self.pending_chime.take() {
@@ -1534,7 +1571,7 @@ fn exchange_tones(
         .with_cadence(a.voice_cadence());
     a.pulse_phrase(cue, call, 0.0);
     let reply = b
-        .hear(a.voice_id, call, dist)
+        .hear_from(a.voice_id, call, dist, Some(to_core(a.head_pos())))
         .and_then(|(heard, echo)| {
             b.brain
                 .sing_back(heard, b.intent, b.thought, echo)
@@ -1547,12 +1584,13 @@ fn exchange_tones(
             // The answer is sampled by the first creature's listener, too.
             let starts = (call.offset_ms(2) + 225) as f32 / 1000.;
             b.pulse_phrase(cue, phrase, starts);
-            a.pending_hear = Some((
-                b.voice_id,
+            a.pending_hear = Some(PendingVoice {
+                speaker: b.voice_id,
                 phrase,
-                dist,
-                starts + f32::from(phrase.offset_ms(2)) * 0.001,
-            ));
+                position: to_core(b.head_pos()),
+                distance: dist,
+                remaining: starts + f32::from(phrase.offset_ms(2)) * 0.001,
+            });
             phrase
         });
     audio.tone_exchange(
@@ -1603,6 +1641,103 @@ fn wayfinder_fixture(page: &KnowledgeWeb) -> (Crawler, Crawler, MqVec2) {
         receiver.voice_evidence(0.1, &positions, Some(page.revision));
     }
     (receiver, sender, landmark)
+}
+
+pub(crate) fn capture_aural_field(out: &std::path::Path) {
+    use macroquad::prelude::*;
+    use noema_core::microfauna::Form;
+    let g = Form::Moth.generate(61);
+    let profile = OrganismProfile::new_for_genome(&g, 1);
+    let mut receiver = Crawler::from_genome_and_profile(1, g.clone(), profile, MqVec2::ZERO);
+    let origin = receiver.head_pos();
+    let probes: Vec<_> = (0..32)
+        .map(|i| {
+            let pos = origin + MqVec2::from_angle(i as f32 * std::f32::consts::TAU / 32.) * 165.;
+            (pos, ear_field::sample(&receiver.rig, to_core(pos)))
+        })
+        .collect();
+    let strong = probes
+        .iter()
+        .max_by(|a, b| a.1.gain.total_cmp(&b.1.gain))
+        .unwrap();
+    let weak = probes
+        .iter()
+        .min_by(|a, b| a.1.gain.total_cmp(&b.1.gain))
+        .unwrap();
+    assert!(strong.1.chain.is_some() && strong.1.gain > weak.1.gain + 0.10);
+    let source = phoneme::compose(&g, Cue::Greet, 0.);
+    let (heard, _) = receiver
+        .hear_from(391, source, 165., Some(to_core(strong.0)))
+        .unwrap();
+    receiver
+        .nerve
+        .advance(0.067, receiver.rig.nodes.len(), &receiver.rig.links, 0.);
+    assert!(receiver.nerve.level(strong.1.chamber) > 0.);
+    let mut lex = LexiconEngine::new();
+    let web = KnowledgeWeb::new(&mut lex);
+    let (w, h) = (screen_width(), screen_height());
+    clear_background(Color::new(0.013, 0.012, 0.025, 1.));
+    set_camera(&Camera2D {
+        target: origin + MqVec2::new(45., 0.),
+        zoom: MqVec2::new(0.0028, 0.0028 * w / h.max(1.)),
+        ..Default::default()
+    });
+    draw_circle_lines(
+        origin.x,
+        origin.y,
+        165.,
+        0.8,
+        Color::new(0.45, 0.46, 0.72, 0.38),
+    );
+    for &(pos, ear) in &probes {
+        let point = pos + (pos - origin).normalize_or_zero() * (ear.gain - 0.7) * 46.;
+        let shade = Color::new(0.49, 0.88, 1., ((ear.gain - 0.67) * 2.).clamp(0.15, 0.95));
+        draw_line(pos.x, pos.y, point.x, point.y, 1.4, shade);
+        draw_circle(point.x, point.y, 1.2, shade);
+    }
+    crate::render::draw_crawler(
+        &receiver,
+        &web,
+        &crate::persistence::AppSettings::default(),
+        true,
+    );
+    for (label, (xy, ear), ink) in [
+        ("STRONG", *strong, Color::new(0.48, 1., 0.8, 1.)),
+        ("WEAK", *weak, Color::new(0.83, 0.65, 1., 1.)),
+    ] {
+        draw_circle_lines(xy.x, xy.y, 8., 2., ink);
+        draw_text(
+            format!("{label} {:.3}", ear.gain),
+            xy.x + 12.,
+            xy.y - 9.,
+            12.,
+            ink,
+        );
+    }
+    set_default_camera();
+    draw_text(
+        "NOEMA  /  AURAL FIELD",
+        26.,
+        50.,
+        30.,
+        Color::new(0.76, 0.73, 1., 1.),
+    );
+    draw_text(
+        "32 EQUAL-DISTANCE SOURCES  /  SOLVED ANTENNA POSE",
+        27.,
+        77.,
+        16.,
+        Color::new(0.55, 0.94, 0.91, 1.),
+    );
+    get_screen_data().export_png(&out.join("symphony-aural-field.png").to_string_lossy());
+    let evidence = serde_json::json!({"schema":"noema.ear-field.v1","probe_count":32,"distance":165,
+        "strong_gain":strong.1.gain,"weak_gain":weak.1.gain,"strong_chain":strong.1.chain,
+        "injected_chamber":strong.1.chamber,"chamber_level":receiver.nerve.level(strong.1.chamber),"heard":heard.cue.label()});
+    std::fs::write(
+        out.join("symphony-aural-field.json"),
+        serde_json::to_vec_pretty(&evidence).unwrap(),
+    )
+    .unwrap();
 }
 
 pub(crate) fn capture_wayfinder(out: &std::path::Path) {

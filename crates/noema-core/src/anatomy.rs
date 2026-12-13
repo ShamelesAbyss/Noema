@@ -90,6 +90,7 @@ pub struct TendrilNode {
 
 #[derive(Clone, Debug)]
 pub struct TendrilChain {
+    pub is_antenna: bool,
     pub attach_node: usize,
     pub side_offset: Vec2,
     pub base_angle_offset: f32,
@@ -1259,6 +1260,8 @@ fn apply_morph_appendages(
                 AppendageClass::Chain => {
                     let mut chain = fallback_chains[0].clone();
                     chain.attach_node = node_idx;
+                    // The moth scaffold uses branched head antennae (kind 6).
+                    chain.is_antenna = gene.kind == 1 || (node_idx == 0 && gene.kind == 6);
                     chain.side_offset = Vec2::new(0., side * node.width * 0.25);
                     chain.base_angle_offset = direction.y.atan2(direction.x) - node.angle;
                     if microfauna.is_some() && gene.kind == 1 {
@@ -1405,6 +1408,7 @@ fn build_tendrils(
             });
         }
         tendrils.push(TendrilChain {
+            is_antenna: false,
             attach_node,
             side_offset,
             base_angle_offset,

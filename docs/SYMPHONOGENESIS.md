@@ -243,3 +243,20 @@ fails without publishing a partial destination. Frame lengths, a SHA-256
 digest and design consistency are verified at inspect time. The digest is
 an integrity check, not a signature. Archives contain scripted simulation
 data, not your Sanctuary, browser, or personal files.
+
+## Aural Field · the ear has a shape
+
+Live signal delivery now samples the listener's solved antenna axes and
+tip positions at the source bearing. Basic range rejection still happens
+before directional sensitivity. In-range reception varies with orientation
+and proximity; the strongest tip supplies the visible excitation, strength
+of the auditory input and the parent chamber receiving the impulse. Moth
+head branches count as antennae; bodies without physical antennae keep
+ordinary head reception. The underlying pitch meaning is not changed. The
+Inspector names the receiving chain and the measured gain.
+
+The native capture probes 32 equal-distance sources around the same
+moth and plots the actual response. A separate rotation test changes only
+tip geometry and reverses which source is stronger. This is a simulated
+directional sensor term, not microphone processing, real acoustic
+propagation or an inferred precise bearing for unobserved sources.

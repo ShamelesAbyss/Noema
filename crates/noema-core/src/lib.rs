@@ -3,6 +3,7 @@ pub mod behavior;
 pub mod circuit;
 pub mod conduction;
 pub mod dialogue;
+pub mod ear_field;
 pub mod experience;
 pub mod expression;
 mod gait;
