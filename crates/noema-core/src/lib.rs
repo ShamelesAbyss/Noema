@@ -7,6 +7,7 @@ pub mod dialogue;
 pub mod ear_field;
 pub mod experience;
 pub mod expression;
+pub mod fm_assay;
 mod gait;
 pub mod genome;
 pub mod group_lab;

@@ -288,3 +288,19 @@ median, isolated nerve+motor 0.61 µs, coupled body 46.7 µs per whole-world
 step (coupled p95 74.8 µs). With nine trials a nearest-rank p95 is the maximum;
 this is a small shared-host kernel baseline, not whole-app frame time,
 GPU performance, or a result from the owner's desktop.
+
+### Carrier assay · match the actual FM recording
+
+`noema-lab --match-fm RATE CLIP.pcm ONSET1 ONSET2 ONSET3` reads a bounded
+mono s16le excerpt and three onset *sample indices* supplied independently.
+It scores transposed pitch-interval candidates across short marked windows.
+This technique is distinct from the automatic isolated-pulse onset gate.
+
+With verified scheduler marks supplied, the corrected native recording
+decoded **all three outgoing calls and all three replies** in a controlled
+six-phrase excerpt. Moving the middle mark 45 ms later rejected every one
+of those six trials. The decoder received samples and times only, not
+speaker IDs or expected cue labels. The package contains the measurements.
+Separate deterministic controls reject tested competing voices, silence and
+unknown intervals. This is a known-onset research assay: it does not
+automatically separate arbitrary timbres or polyphonic mixes.

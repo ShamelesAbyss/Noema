@@ -16,6 +16,7 @@ import time
 import tomllib
 import wave
 from zipfile import ZIP_DEFLATED, ZipFile
+from probe_fm_capture import evaluate as evaluate_fm
 
 platform = sys.argv[1]
 assert platform in {"windows-x64", "linux-x64"}
@@ -343,6 +344,12 @@ for row in body_bench["results"]:
         assert k["witness"]["unchanged_scratch_capacity"]
     assert row["kernels"][2]["witness"]["injected_contact_impulses"] > 0
 (capture / "symphony-body-benchmark.json").write_bytes(body_bench_bytes)
+native_fm = evaluate_fm(staged / lab_executable, capture)
+assert len(native_fm["calls"]) == len(native_fm["replies"]) == 3
+for item in native_fm["calls"] + native_fm["replies"]:
+    assert item["measured"]["cue"] == item["expected"]
+    assert item["shifted_middle_45ms"] is None
+(capture / "symphony-fm-assay.json").write_text(json.dumps(native_fm, indent=2), encoding="utf-8")
 files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
@@ -351,7 +358,8 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-palimpsest.wav", capture / "symphony-rhythm.json", capture / "symphony-rhythm.wav",
                 capture / "symphony-multiverse.json", capture / "symphony-onset-study.json",
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
-                capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json", *portraits, *genomes, brush])
+                capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
+                capture / "symphony-fm-assay.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

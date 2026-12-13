@@ -189,6 +189,46 @@ fn run(config: Config) -> Result<Report, &'static str> {
     })
 }
 
+fn match_fm(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let usage = "usage: noema-lab --match-fm RATE CLIP.pcm ONSET1 ONSET2 ONSET3 (sample indices)";
+    let rate: u32 = args.next().ok_or(usage)?.to_str().ok_or(usage)?.parse()?;
+    if !(8_000..=96_000).contains(&rate) {
+        return Err("sample rate outside 8000–96000 Hz".into());
+    }
+    let path = args.next().ok_or(usage)?;
+    let mut marks = [0; 3];
+    for m in &mut marks {
+        *m = args.next().ok_or(usage)?.to_str().ok_or(usage)?.parse()?;
+    }
+    if args.next().is_some() {
+        return Err(usage.into());
+    }
+    let mut bytes = Vec::new();
+    let limit = u64::from(rate) * 4;
+    std::fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit || !bytes.len().is_multiple_of(2) {
+        return Err("expected at most two seconds of mono s16le PCM".into());
+    }
+    let samples: Vec<_> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| f32::from(i16::from_le_bytes(*p)) / 32768.)
+        .collect();
+    let result = match noema_core::fm_assay::match_call(&samples, rate, marks) {
+        Some(hit) => {
+            serde_json::json!({"cue":hit.cue.label(),"root_hz":hit.root_hz,"weakest_note":hit.weakest_note})
+        }
+        None => serde_json::json!({"cue":null}),
+    };
+    println!("{result}");
+    Ok(())
+}
+
 fn listen(
     mut args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -242,6 +282,9 @@ fn listen(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "--match-fm").is_some() {
+        return match_fm(args);
+    }
     if args.next_if(|arg| arg == "--listen").is_some() {
         return listen(args);
     }

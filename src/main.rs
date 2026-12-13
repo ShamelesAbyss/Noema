@@ -103,7 +103,11 @@ async fn main() {
     }
     if subcommand.as_deref() == Some("--capture-tone-exchange") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a WAV path"));
-        creature::capture_tone_exchange(&path);
+        let marks = creature::capture_tone_exchange(&path);
+        if let Some(mark_path) = args.next() {
+            std::fs::write(mark_path, serde_json::to_vec_pretty(&marks).unwrap())
+                .expect("Write native timing marks");
+        }
         return;
     }
     if subcommand.as_deref() == Some("--capture-minds") {
@@ -1419,9 +1423,14 @@ async fn main() {
                     creature::capture_rhythm(std::path::Path::new(out_dir));
                     creature::capture_palimpsest(std::path::Path::new(out_dir));
                     creature::capture_symphony(std::path::Path::new(out_dir));
-                    creature::capture_tone_exchange(
+                    let tone_marks = creature::capture_tone_exchange(
                         &std::path::Path::new(out_dir).join("anima-tone-exchange.wav"),
                     );
+                    std::fs::write(
+                        std::path::Path::new(out_dir).join("symphony-fm-marks.json"),
+                        serde_json::to_vec_pretty(&tone_marks).unwrap(),
+                    )
+                    .expect("Write independent native timing marks");
                     creature::capture_minds(
                         &std::path::Path::new(out_dir).join("anima-tiny-brain.png"),
                     );

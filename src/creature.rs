@@ -1563,7 +1563,7 @@ fn exchange_tones(
     pan_a: f32,
     pan_b: f32,
     audio: &SoundEngine,
-) {
+) -> (phoneme::Phrase, Option<phoneme::Phrase>) {
     let cue = a.brain.sound_cue(a.intent, a.thought);
     let partner = a.ear_memory.recall(b.voice_id, a.profile.age_seconds);
     let call = partner
@@ -1597,6 +1597,7 @@ fn exchange_tones(
         (&a.genome.sonic, pan_a, call),
         reply.map(|p| (&b.genome.sonic, pan_b, p)),
     );
+    (call, reply)
 }
 
 fn wayfinder_fixture(page: &KnowledgeWeb) -> (Crawler, Crawler, MqVec2) {
@@ -2049,7 +2050,7 @@ pub(crate) fn capture_palimpsest(out: &std::path::Path) {
     .unwrap();
 }
 
-pub(crate) fn capture_tone_exchange(path: &std::path::Path) {
+pub(crate) fn capture_tone_exchange(path: &std::path::Path) -> serde_json::Value {
     let mut a = Crawler::from_seed(711, MqVec2::new(-75., 0.));
     let mut b = Crawler::from_seed(142, MqVec2::new(66., 16.));
     let exchanges = [
@@ -2058,6 +2059,7 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) {
         (Intent::Rest, Intent::Rest),
     ];
     let mut calls = Vec::new();
+    let mut marks = Vec::new();
     crate::audio::capture_brush(path, |audio, frame, rate| {
         if frame.is_multiple_of(rate / 100) {
             for crawler in [&mut a, &mut b] {
@@ -2072,7 +2074,13 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) {
             if let Some(&(intent_a, intent_b)) = exchanges.get(i) {
                 a.intent = intent_a;
                 b.intent = intent_b;
-                exchange_tones(&mut a, &mut b, 134., -0.65, 0.63, audio);
+                let (outgoing, answer) = exchange_tones(&mut a, &mut b, 134., -0.65, 0.63, audio);
+                let onset = |phrase:phoneme::Phrase, delay:u16| [0,1,2].map(|note| frame + u32::from(phrase.offset_ms(note)+delay)*rate/1000);
+                marks.push(serde_json::json!({
+                    "call": {"cue":a.last_call.unwrap().0.label(), "start_frames":onset(outgoing,0)},
+                    "reply": answer.map(|p| serde_json::json!({"cue":b.pending_chime.as_ref().unwrap().cue.label(),
+                        "start_frames":onset(p,outgoing.response_start_ms())}))
+                }));
                 calls.push((
                     a.last_call.unwrap().0,
                     b.last_heard.unwrap().0,
@@ -2087,6 +2095,7 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) {
     assert_eq!(calls[2].2, Cue::Settle);
     assert_eq!(a.remembered_voice().meetings, 3);
     assert_eq!(b.remembered_voice().meetings, 3);
+    serde_json::json!({"sample_rate":44100,"exchanges":marks})
 }
 
 #[cfg(test)]
