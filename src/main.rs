@@ -1,5 +1,6 @@
 mod audio;
 mod chart;
+mod circuit_scope;
 mod creature;
 mod lexicon;
 mod microfauna_view;
@@ -56,6 +57,12 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-circuit-scope") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a scope capture directory"));
+        std::fs::create_dir_all(&path).expect("Set up circuit scope capture");
+        circuit_scope::capture(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-wireframe") {
         if let Some(path) = args.next() {
             microfauna_view::capture_prism(std::path::Path::new(&path)).await;
@@ -139,6 +146,7 @@ async fn main() {
     let mut breeding_parent: Option<Genome> = None;
 
     let mut navigation = Navigation::default();
+    let mut scope: Option<circuit_scope::Scope> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
     let mut habitat = if capture_demo_dir.is_some() {
@@ -173,6 +181,40 @@ async fn main() {
 
         if focal_idx >= crawlers.len() {
             focal_idx = 0;
+        }
+
+        // The microscope is an isolated inspection view: never move the
+        // Sanctuary camera or dispatch normal controls while examining a pose.
+        let exit_scope = is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::K);
+        let viewport = Vec2::new(sw, sh);
+        if let Some(view) = &mut scope {
+            if exit_scope {
+                view.draw(&crawlers[focal_idx], &web, &settings, viewport);
+                scope = None;
+                last_mouse_screen = Vec2::from(mouse_position());
+            } else {
+                view.input(&crawlers[focal_idx], viewport, dt);
+                view.draw(&crawlers[focal_idx], &web, &settings, viewport);
+            }
+            next_frame().await;
+            continue;
+        }
+        if capture_demo_dir.is_none()
+            && modal == ModalInput::None
+            && !show_chart
+            && !show_settings
+            && is_key_pressed(KeyCode::K)
+            && !crawlers[focal_idx].rig.nodes.is_empty()
+        {
+            let view = circuit_scope::Scope::new(
+                &crawlers[focal_idx],
+                viewport,
+                Vec2::from(mouse_position()),
+            );
+            view.draw(&crawlers[focal_idx], &web, &settings, viewport);
+            scope = Some(view);
+            next_frame().await;
+            continue;
         }
 
         if web.poll_bridge(&mut lexicon, &mut trail) {
@@ -1055,7 +1097,7 @@ async fn main() {
             for (row, text) in [
                 "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [B] Favorite | [F5] Save DNA",
                 "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line offspring",
-                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail | [F10] Pelagic | [F12] Chart",
+                "[N] Name | [V] Inspect | [K] Scope | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail | [F10] Pelagic | [F12] Chart",
             ].iter().enumerate() {
                 draw_text(text, 16.0, 42.0 + row as f32 * 18.0, 14.0, Color::new(0.76, 0.81, 0.95, 0.94));
             }
@@ -1245,6 +1287,7 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    circuit_scope::capture(std::path::Path::new(out_dir));
                     microfauna_view::capture_prism(
                         &std::path::Path::new(out_dir).join("open-circuits"),
                     )

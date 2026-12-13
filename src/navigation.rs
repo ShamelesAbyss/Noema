@@ -29,7 +29,7 @@ impl Default for Navigation {
     }
 }
 
-fn wheel_units(raw: f32, win32: bool) -> f32 {
+pub(crate) fn wheel_units(raw: f32, win32: bool) -> f32 {
     // Miniquad's Win32 backend passes the signed WM_MOUSEWHEEL delta as-is.
     // X11 already emits +/-1 per notch. Clamp other high-resolution input bursts.
     if !raw.is_finite() {

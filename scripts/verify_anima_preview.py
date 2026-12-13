@@ -164,9 +164,11 @@ if win:
 else:
     subprocess.run(cmd, check=True, timeout=75, env=env)
 assert (capture / "build-version.txt").read_text(encoding="utf-8") == version
-for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation", "anatomy", "microfauna"):
+for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation", "anatomy", "microfauna", "scope-whole", "scope-moth", "scope-beetle"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
+scope_shots = [capture / f"anima-scope-{name}.png" for name in ("whole", "moth", "beetle")]
+assert len({hashlib.sha256(p.read_bytes()).digest() for p in scope_shots}) == 3
 with wave.open(str(capture / "anima-encounter-duets.wav"), "rb") as audio:
     assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) == (2, 2, 44_100)
     assert audio.getnframes() == 7 * 44_100

@@ -125,3 +125,9 @@ Fast pointer strokes can now play small chamber and membrane contacts they pass 
 ## Anatomy workstream · Sensory Loom
 
 The antenna's inherited terminal scaffold is a playable extension of the same kinematic chain. Each terminal gets its own nested outline, independent rotation, complementary color, and genome-derived scale degree and FM voice. Rendering and brush hit testing share the exact branch endpoint; chamber and wing contacts keep priority, and tips have a per-node cooldown. Existing shaft sounds are preserved. No new genes or save-format fields are written. The native portrait capture's FM sample includes two live antenna contacts, with an assertion that an actual terminal fired.
+
+## Anatomy workstream · Circuit Scope
+
+Focus a companion and press **K** for an isolated inspection view. Use the wheel or **+ / −** to zoom, drag to pan, **Left / Right** to jump to neighboring chambers, **0** or **Home** to fit the full specimen, and **K** or **Esc** to return. The specimen's pose is held still while the circuit lights continue to move, and the Sanctuary camera is left where it was.
+
+The native scope derives ground traces, branch traces and the finest interconnections from existing segment DNA. A chamber can expose an orthogonal lattice, honeycomb, concentric buses, or branching traces. Trace coordinates are local to the articulated chamber, and deeper layers reveal themselves at higher magnification. These paths and pulses are visual only, not simulations of electronics, signaling behavior, or sound. The normal view, saves and DNA exchange are unchanged. Package smoke tests capture a full specimen and two close-ups from the real renderer.
