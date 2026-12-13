@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_DISCOVERIES: usize = 24;
 const MAX_EXTRACT_CHARS: usize = 24_000;
 const MAX_LINKS: usize = 64;
-const MAX_TITLE_CHARS: usize = 160;
+pub(crate) const MAX_TITLE_CHARS: usize = 160;
 const PROVIDER: &str = "en.wikipedia.org";
 const SCHEMA: u8 = 1;
 

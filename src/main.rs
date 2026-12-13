@@ -323,6 +323,9 @@ async fn main() {
     };
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
     let mut terrain = None;
+    let mut forest = aetherium::forest::Forest::from_trail(aetherium, &trail);
+    let mut stone_route: Option<(u64, Vec2, f32)> = None;
+    let mut stone_press = false;
 
     let mut demo_frame: u32 = 0;
     let mut demo_elapsed: f32 = 0.0;
@@ -398,6 +401,8 @@ async fn main() {
             trail_cursor = 0;
             chart_focus = 0;
             chart_edges = trail.connections();
+            forest = aetherium::forest::Forest::from_trail(aetherium, &trail);
+            stone_route = None;
             trail_warning = store.save_trail(&trail).err();
             let now = unix_timestamp_now();
             for c in &mut crawlers {
@@ -1005,6 +1010,8 @@ async fn main() {
             if is_key_pressed(KeyCode::F10) && (shift || world_mode) {
                 world_mode = !world_mode;
                 show_world_map = false;
+                stone_route = None;
+                forest.selected = None;
                 navigation.open_world = world_mode;
                 let around = crawlers[focal_idx].head_pos();
                 if world_mode {
@@ -1039,6 +1046,41 @@ async fn main() {
             }
             if world_mode && is_key_pressed(KeyCode::End) {
                 show_world_map = !show_world_map;
+            }
+            if world_mode && !show_world_map && is_key_pressed(KeyCode::PageDown) {
+                if let Some(site) = forest.next() {
+                    navigation.focus_region(site);
+                    stone_route = None;
+                }
+            }
+            if world_mode && !show_world_map && is_key_pressed(KeyCode::Escape) {
+                forest.selected = None;
+                stone_route = None;
+            }
+            if world_mode && !show_world_map && !shift && is_key_pressed(KeyCode::Enter) {
+                if let Some(stone) = forest.chosen() {
+                    if let Some(page) = forest
+                        .cached_entry(&trail)
+                        .filter(|_| world_memory.has_site(stone.id))
+                        .cloned()
+                    {
+                        if let Err(error) = store.save_aetherium(world_memory) {
+                            world_warning = Some(error);
+                        }
+                        world_mode = false;
+                        pelagic_view = false;
+                        navigation.open_world = false;
+                        navigation.chapter();
+                        stone_route = None;
+                        web.open_cached(page, &mut lexicon);
+                        toast_message =
+                            "Opened the waystone's cached Wikipedia extract; no network used."
+                                .into();
+                        toast_timer = 4.;
+                    } else {
+                        stone_route = Some((crawlers[focal_idx].voice_id(), stone.position, 24.));
+                    }
+                }
             }
             if is_key_pressed(KeyCode::F9) {
                 if let Some(page) = trail.entries().get(trail_cursor).cloned() {
@@ -1152,11 +1194,15 @@ async fn main() {
         last_mouse_screen = mouse_screen;
 
         let camera_half_w = 1.0 / cam_zoom;
+        if !is_mouse_button_down(MouseButton::Left) {
+            stone_press = false;
+        }
 
         if is_mouse_button_pressed(MouseButton::Left)
             && modal == ModalInput::None
             && !show_chart
             && !map_was_open
+            && !show_settings
             && (settings.minimal_hud || !text_habitat || mouse_screen.y > 106.0 * settings.ui_scale)
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
@@ -1169,6 +1215,7 @@ async fn main() {
                 })
                 .map(|(i, _)| i);
 
+            stone_route = None;
             if let Some(idx) = clicked_crawler {
                 focal_idx = idx;
                 toast_message = format!(
@@ -1177,6 +1224,12 @@ async fn main() {
                     crawlers[focal_idx].hex_seed()
                 );
                 toast_timer = 2.5;
+            } else if let Some(site) = world_mode
+                .then(|| forest.select_near(mouse_world, aetherium::forest::VISIT_RADIUS))
+                .flatten()
+            {
+                stone_route = Some((crawlers[focal_idx].voice_id(), site, 24.));
+                stone_press = true;
             } else if !text_habitat || !web.check_hyperlink_click(mouse_world, ctrl_held) {
                 crawlers[focal_idx].guide_to(mouse_world);
             }
@@ -1194,6 +1247,18 @@ async fn main() {
         if text_habitat {
             for (slot, crawler) in survey_claims.iter_mut().zip(&crawlers) {
                 *slot = crawler.survey_claim(&web);
+            }
+        }
+        if let Some((owner, site, left)) = stone_route.as_mut() {
+            *left -= dt;
+            if let Some(c) = crawlers.iter_mut().find(|c| c.voice_id() == *owner) {
+                if *left > 0. && c.head_pos().distance_squared(*site) > 24_f32.powi(2) {
+                    c.guide_to(*site);
+                } else {
+                    stone_route = None;
+                }
+            } else {
+                stone_route = None;
             }
         }
         for (i, crawler) in crawlers.iter_mut().enumerate() {
@@ -1219,7 +1284,7 @@ async fn main() {
                 dt,
                 mouse_world,
                 mouse_vel,
-                i == focal_idx && !map_was_open,
+                i == focal_idx && !map_was_open && !stone_press,
                 &mut web,
                 &mut lexicon,
                 &audio,
@@ -1239,8 +1304,19 @@ async fn main() {
             );
         }
         if world_mode {
-            for specimen in &crawlers {
-                world_memory.visit(aetherium::region(aetherium, specimen.head_pos()));
+            let mut heads = [Vec2::ZERO; 8];
+            for (slot, specimen) in heads.iter_mut().zip(&crawlers) {
+                *slot = specimen.head_pos();
+                world_memory.visit(aetherium::region(aetherium, *slot));
+            }
+            if forest.observe(
+                &heads[..crawlers.len().min(heads.len())],
+                dt,
+                &mut world_memory,
+            ) > 0
+            {
+                toast_message = "A companion surveyed a cached Wikipedia waystone.".into();
+                toast_timer = 3.;
             }
         }
         let accord = creature::advance_accord(&mut crawlers, dt);
@@ -1306,6 +1382,9 @@ async fn main() {
         } else {
             draw_current(habitat, habitat_time, Some(view));
         }
+        if world_mode {
+            forest.draw(view, world_memory.clock, &world_memory);
+        }
         if show_sound_scope {
             sound_scope::draw_world(&turn_floor, view);
             sound_scope::draw_accord(&accord, view);
@@ -1352,6 +1431,16 @@ async fn main() {
 
         if world_mode && !settings.minimal_hud {
             aetherium::hud(aetherium, cam_target, world_memory.clock, sw);
+            if !show_world_map
+                && !show_chart
+                && !show_settings
+                && !show_inspector
+                && !show_gallery
+                && !show_lineage
+                && modal == ModalInput::None
+            {
+                forest.card(Vec2::new(sw, sh), &world_memory);
+            }
         }
         if world_mode && show_world_map {
             aetherium::map(

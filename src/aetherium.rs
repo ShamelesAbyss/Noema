@@ -1,4 +1,6 @@
 //! Opt-in native world presentation. Live state is separate from companion DNA.
+pub mod forest;
+
 use crate::{creature::Crawler, persistence::AppSettings, visual::View, web::KnowledgeWeb};
 use macroquad::prelude::*;
 use noema_core::{
@@ -16,6 +18,8 @@ pub struct Memory {
     pub seed: u64,
     pub clock: f32,
     visited: u8,
+    #[serde(default)]
+    surveyed: [u64; 24],
 }
 impl Default for Memory {
     fn default() -> Self {
@@ -24,13 +28,38 @@ impl Default for Memory {
             seed: DEFAULT_SEED,
             clock: 0.,
             visited: 0,
+            surveyed: [0; 24],
         }
     }
 }
 impl Memory {
     pub fn valid(self) -> bool {
-        self.schema == 1 && (0. ..240.).contains(&self.clock) && self.visited < 32
+        self.schema == 1
+            && (0. ..240.).contains(&self.clock)
+            && self.visited < 32
+            && self
+                .surveyed
+                .iter()
+                .enumerate()
+                .all(|(i, id)| *id == 0 || !self.surveyed[..i].contains(id))
     }
+    pub fn has_site(&self, id: u64) -> bool {
+        id != 0 && self.surveyed.contains(&id)
+    }
+
+    pub fn record_site(&mut self, id: u64) -> bool {
+        if id == 0 || self.has_site(id) {
+            return false;
+        }
+        if let Some(empty) = self.surveyed.iter_mut().find(|site| **site == 0) {
+            *empty = id;
+        } else {
+            self.surveyed.rotate_left(1);
+            self.surveyed[23] = id;
+        }
+        true
+    }
+
     pub fn advance(&mut self, dt: f32) {
         self.clock = (self.clock + dt.clamp(0., 0.04)).rem_euclid(240.);
     }
@@ -513,7 +542,7 @@ pub fn hud(world: World, location: Vec2, clock: f32, width: f32) {
     } else {
         "Midnight"
     };
-    let w = width.min(365.);
+    let w = width.min(430.);
     draw_rectangle(
         15.,
         16.,
@@ -524,7 +553,7 @@ pub fn hud(world: World, location: Vec2, clock: f32, width: f32) {
     draw_line(17., 17., w - 5., 17., 1., pigment(r, 0.76));
     draw_text(r.name(), 27., 41., 23., WHITE);
     draw_text(
-        format!("{phase}  /  End Atlas  /  Shift+F10 Sanctuary"),
+        format!("{phase}  /  End Atlas  /  PgDn Waystones  /  F10 Back"),
         27.,
         62.,
         15.,
@@ -551,6 +580,8 @@ pub async fn capture(out: &std::path::Path) {
         Form::Centipede,
         Form::Beetle,
     ];
+    let grove = forest::Forest::capture_fixture(world);
+    let stone = grove.chosen().expect("capture stone").position;
     let scenes = [
         ("atlas-panorama", Vec2::ZERO, 0.00027, 25.),
         (
@@ -583,11 +614,16 @@ pub async fn capture(out: &std::path::Path) {
             0.00185,
             207.,
         ),
+        ("glass-index", stone + vec2(30., -18.), 0.00245, 90.),
     ];
     let mut memory = Memory::default();
     let mut evidence = Vec::new();
     for (i, (name, center, zoom, time)) in scenes.into_iter().enumerate() {
-        let offsets = [vec2(-234., 142.), vec2(218., 87.), vec2(-21., -136.)];
+        let offsets = if name == "glass-index" {
+            [vec2(-240., 108.), vec2(150., -92.), vec2(-50., 148.)]
+        } else {
+            [vec2(-234., 142.), vec2(218., 87.), vec2(-21., -136.)]
+        };
         let specimens: Vec<_> = offsets
             .into_iter()
             .enumerate()
@@ -608,6 +644,7 @@ pub async fn capture(out: &std::path::Path) {
         set_camera(&camera);
         let view = View::camera(&camera, width, height);
         terrain.draw(world, view, time, true);
+        grove.draw(view, time, &memory);
         for (j, c) in specimens.iter().enumerate() {
             crate::render::draw_crawler_view(c, &web, &settings, j == 0, Some(view));
             memory.visit(region(world, c.head_pos()));
@@ -628,11 +665,14 @@ pub async fn capture(out: &std::path::Path) {
             16.,
             Color::new(0.61, 0.73, 0.87, 1.),
         );
+        if name == "glass-index" {
+            grove.card(vec2(width, height), &memory);
+        }
         get_screen_data().export_png(&out.join(format!("{name}.png")).to_string_lossy());
         evidence.push(serde_json::json!({"capture":name,"clock":time,"camera":[center.x,center.y],"occupants":specimens.len()}));
         next_frame().await;
     }
-    let report = serde_json::json!({"schema":"noema.aetherium.riverglass.v1","seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false});
+    let report = serde_json::json!({"schema":"noema.aetherium.waystones.v1","seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false,"forest_sites":"illustrative waystones only; no user cache loaded"});
     std::fs::write(
         out.join("aetherium.json"),
         serde_json::to_vec_pretty(&report).unwrap(),
@@ -643,6 +683,19 @@ pub async fn capture(out: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_state_and_bounded_survey_history() {
+        let mut m: Memory =
+            serde_json::from_str(r#"{"schema":1,"seed":42,"clock":10,"visited":0}"#).unwrap();
+        assert!(m.valid() && !m.has_site(0));
+        for id in 1..=26 {
+            assert!(m.record_site(id));
+        }
+        assert!(!m.has_site(1) && !m.has_site(2) && m.has_site(3) && m.has_site(26));
+        assert!(!m.record_site(26) && m.valid());
+        m.surveyed[0] = 26;
+        assert!(!m.valid());
+    }
     #[test]
     fn aetherium_memory_roundtrips_and_rejects_future_schemas() {
         let mut m = Memory::default();
