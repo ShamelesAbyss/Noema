@@ -1315,6 +1315,24 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
         );
         cy += 15.0;
     }
+    if let Some([(invite, n_invite), (settle, n_settle)]) = crawler.heard_reliability() {
+        if cy + 14. < y + panel_h && (n_invite > 0 || n_settle > 0) {
+            draw_text(
+                format!(
+                    "EVIDENCE / invite {:.0}% ({})  settle {:.0}% ({})",
+                    invite * 100.,
+                    n_invite,
+                    settle * 100.,
+                    n_settle
+                ),
+                x + 14.,
+                cy + 2.,
+                12.,
+                Color::new(0.87, 0.80, 1., 1.),
+            );
+            cy += 15.;
+        }
+    }
     cy += 6.0;
     draw_text(
         "MODULAR CAPABILITIES:",

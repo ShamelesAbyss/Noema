@@ -202,6 +202,16 @@ lab = json.loads((capture / "symphony-signal-lab.json").read_bytes())
 assert lab["schema"] == "noema.signal-lab.v1" and lab["trials_per_arm"] == 288
 assert lab["signals_only"]["delayed_matches"] == lab["silent"]["delayed_matches"]
 assert lab["delayed_signals_vs_silent"] == {"gains":0, "losses":0}
+assert (capture / "symphony-live-scope.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+group = json.loads((capture / "symphony-group-lab.json").read_bytes())
+assert group["schema"] == "noema.spatial-stations.v1"
+assert [d["listeners"] for d in group["densities"]] == [4, 10]
+for d in group["densities"]:
+    assert d["paired_epochs"] == 48
+    assert d["signals_with_evidence"]["inspected_invites"] > 0
+    for arm in ("silent", "signals_only", "signals_with_memory", "signals_with_evidence"):
+        assert 0 <= d[arm]["arrivals"] <= d["listener_epochs_per_arm"]
+        assert 0 <= d[arm]["false_rendezvous"] <= d["listener_epochs_per_arm"]
 with wave.open(str(capture / "anima-tone-exchange.wav"), "rb") as tones:
     assert (tones.getnchannels(), tones.getsampwidth(), tones.getframerate(), tones.getnframes()) == (2,2,44100,220500)
     pcm = struct.unpack("<441000h", tones.readframes(220500))
@@ -245,7 +255,8 @@ with wave.open(str(brush), "rb") as sample:
 files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
-                capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json", *portraits, *genomes, brush])
+                capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json",
+                capture / "symphony-group-lab.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

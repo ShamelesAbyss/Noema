@@ -246,7 +246,7 @@ async fn main() {
                 scope = None;
                 last_mouse_screen = Vec2::from(mouse_position());
             } else {
-                view.input(&crawlers[focal_idx], viewport, dt, &audio, &store);
+                view.input(&mut crawlers[focal_idx], viewport, dt, &audio, &store);
                 view.draw(&crawlers[focal_idx], &web, &settings, viewport);
             }
             frame_meter.draw(viewport.x);
@@ -994,6 +994,7 @@ async fn main() {
                 noema_core::Vec2::new(habitat_sample.x, habitat_sample.y),
                 habitat_time,
             );
+            crawler.voice_evidence(dt.min(0.033), positions);
             let peer = crawler.preferred_peer(positions);
             crawler.update(
                 dt,

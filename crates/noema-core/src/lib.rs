@@ -6,6 +6,7 @@ pub mod dialogue;
 pub mod expression;
 mod gait;
 pub mod genome;
+pub mod group_lab;
 pub mod habitat;
 pub mod lineage;
 pub mod microfauna;
@@ -18,6 +19,7 @@ pub mod resonance;
 pub mod rng;
 pub mod signal_lab;
 pub mod temperament;
+pub mod trust;
 pub mod vec2;
 pub mod wave_language;
 

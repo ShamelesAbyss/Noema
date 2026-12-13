@@ -10,6 +10,7 @@ use noema_core::nerve::ChamberNerve;
 use noema_core::phoneme::{self, Cue, Heard};
 use noema_core::propulsion::Propulsion;
 use noema_core::temperament::{AuditoryContext, TinyBrain, HIDDEN};
+use noema_core::trust::{Claim, TrialStep, VoiceTrial, VoiceTrust};
 use noema_core::{
     BodyRig, CapabilityKind, Genome, OrganismProfile, SpecimenBundle, Vec2 as CoreVec2,
     FOUNDING_CATALOG_COUNT,
@@ -92,6 +93,8 @@ pub struct Crawler {
     voice_id: u64,
     ear_memory: EarMemory,
     last_speaker: Option<u64>,
+    trust: VoiceTrust,
+    voice_trials: [Option<VoiceTrial>; 3],
     heard: Option<(Heard, f32)>,
     pending_chime: Option<ChimeVisual>,
     pending_hear: Option<(u64, phoneme::Phrase, f32, f32)>,
@@ -224,6 +227,8 @@ impl Crawler {
             voice_id: NEXT_VOICE_ID.fetch_add(1, Ordering::Relaxed),
             ear_memory: EarMemory::default(),
             last_speaker: None,
+            trust: VoiceTrust::default(),
+            voice_trials: [None; 3],
             heard: None,
             pending_chime: None,
             pending_hear: None,
@@ -366,6 +371,18 @@ impl Crawler {
             self.ear_memory
                 .receive(speaker, heard, phrase.spacing_ms, self.profile.age_seconds);
         self.last_speaker = Some(speaker);
+        if let Some(claim) = Claim::from_cue(heard.cue) {
+            let duplicate = self
+                .voice_trials
+                .iter()
+                .flatten()
+                .any(|probe| probe.speaker == speaker && probe.claim == claim);
+            if !duplicate {
+                if let Some(slot) = self.voice_trials.iter_mut().find(|p| p.is_none()) {
+                    *slot = Some(VoiceTrial::new(speaker, claim));
+                }
+            }
+        }
         self.thought = self.brain.listen(self.thought, heard, echo);
         // A solved sensory chain supplies the first attachment, or fall
         // back to the head for historical bodies without a chain.
@@ -437,6 +454,38 @@ impl Crawler {
         })
     }
 
+    pub(crate) fn voice_evidence(&mut self, dt: f32, peers: &[PeerPosition]) {
+        for slot in &mut self.voice_trials {
+            let Some(mut trial) = slot.take() else {
+                continue;
+            };
+            let position = peers
+                .iter()
+                .find(|(id, _)| *id == trial.speaker)
+                .map(|(_, p)| to_core(*p));
+            match trial.advance(dt, position) {
+                TrialStep::Pending => *slot = Some(trial),
+                TrialStep::Cancelled => {}
+                TrialStep::Measured(result) => {
+                    self.trust.record(trial.speaker, trial.claim, result)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn heard_reliability(&self) -> Option<[(f32, u8); 2]> {
+        let id = self.last_speaker?;
+        Some(
+            [Claim::Invite, Claim::Settle]
+                .map(|key| (self.trust.estimate(id, key), self.trust.samples(id, key))),
+        )
+    }
+
+    fn choice_echo(&self, id: u64) -> Echo {
+        self.trust
+            .temper_echo(id, self.ear_memory.recall(id, self.profile.age_seconds))
+    }
+
     pub(crate) fn preferred_peer(&self, peers: &[PeerPosition]) -> Option<PeerPosition> {
         let origin = self.head_pos();
         peers
@@ -445,7 +494,7 @@ impl Crawler {
             .filter(|(id, p)| *id != self.voice_id && origin.distance(*p) <= 460.)
             .min_by(|a, b| {
                 let score = |&(id, pos): &PeerPosition| {
-                    let echo = self.ear_memory.recall(id, self.profile.age_seconds);
+                    let echo = self.choice_echo(id);
                     origin.distance(pos)
                         - 86. * echo.familiarity
                         - 24. * echo.channels[Cue::Invite.index()]
@@ -480,10 +529,10 @@ impl Crawler {
                         .iter()
                         .any(|name| name.eq_ignore_ascii_case(&word.clean_word))
             });
-        let echo = peer.map_or_else(
-            || self.remembered_voice(),
-            |(id, _)| self.ear_memory.recall(id, self.profile.age_seconds),
-        );
+        let echo = peer
+            .map(|(id, _)| id)
+            .or(self.last_speaker)
+            .map_or_else(Echo::default, |id| self.choice_echo(id));
         let choice = self.brain.choose_embodied(
             self.profile.age_seconds,
             self.profile.personality,
@@ -499,7 +548,8 @@ impl Crawler {
                 AuditoryContext {
                     heard: self.heard.map(|(mut cue, left)| {
                         cue.strength *= (left / 2.6).clamp(0.0, 1.0);
-                        cue
+                        self.last_speaker
+                            .map_or(cue, |id| self.trust.temper(id, cue))
                     }),
                     echo,
                 },
@@ -1568,6 +1618,12 @@ pub(crate) fn capture_symphony(out: &std::path::Path) {
         serde_json::to_vec_pretty(&report).unwrap(),
     )
     .unwrap();
+    let group = noema_core::group_lab::run(Default::default()).expect("Run the spatial assay");
+    std::fs::write(
+        out.join("symphony-group-lab.json"),
+        serde_json::to_vec_pretty(&group).unwrap(),
+    )
+    .unwrap();
 }
 
 pub(crate) fn capture_tone_exchange(path: &std::path::Path) {
@@ -1682,7 +1738,12 @@ mod tests {
         for t in [4., 8., 12., 16., 20.] {
             listener.profile.age_seconds = t;
             listener.hear(caller.voice_id, phrase, 90.).unwrap();
+            for _ in 0..20 {
+                listener.voice_evidence(0.1, &peer_positions);
+            }
         }
+        assert!(listener.trust.estimate(caller.voice_id, Claim::Invite) > 0.75);
+        assert_eq!(listener.trust.samples(stranger.voice_id, Claim::Invite), 0);
         let repeat = listener.remembered_voice();
         assert_eq!(repeat.meetings, 6);
         assert_eq!(
@@ -1706,5 +1767,26 @@ mod tests {
             listener.preferred_peer(&peer_positions).unwrap().0,
             stranger.voice_id
         );
+    }
+    #[test]
+    fn moving_caller_is_observed_even_when_listener_does_not_follow() {
+        let mut listener = Crawler::from_seed(142, MqVec2::ZERO);
+        let caller = Crawler::from_seed(711, MqVec2::ZERO);
+        let phrase = phoneme::compose(&caller.genome, Cue::Invite, 0.3);
+        listener.guide_to(MqVec2::new(-70., 25.));
+        for _ in 0..4 {
+            listener.hear(caller.voice_id, phrase, 90.).unwrap();
+            for tick in 0..20 {
+                listener.voice_evidence(
+                    0.1,
+                    &[(caller.voice_id, MqVec2::new(100. + 6. * tick as f32, 0.))],
+                );
+            }
+        }
+        assert_eq!(listener.intent, Intent::Guided);
+        assert_eq!(listener.trust.samples(caller.voice_id, Claim::Invite), 4);
+        assert!(listener.trust.estimate(caller.voice_id, Claim::Invite) < 0.25);
+        assert!(listener.trust.estimate(caller.voice_id, Claim::Settle) == 0.5);
+        assert_eq!(listener.last_heard.unwrap().0, Cue::Invite);
     }
 }

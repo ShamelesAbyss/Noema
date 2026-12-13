@@ -63,3 +63,51 @@ Background references: [Ijspeert's survey on rhythmic motor control](https://doi
 and the [ggwave design notes](https://github.com/ggerganov/ggwave).
 NOEMA uses its own circuit and relative-pitch language, not a port of those
 systems. Artistic inspiration remains **Crawlers by Slava Rybin**.
+
+## Selective Chorus · observation before trust
+
+Hearing a familiar voice is not evidence that staying with it is useful.
+Each receiver now estimates the reliability of **invite** and **settle**
+separately for up to eight nearby voices over a session. For two seconds
+after valid decoding, an observer tracks that speaker's displacement from
+the initial observed position. Invite predicts the singer remains within
+95 world units; settle predicts the smaller 38-unit excursion. These are
+operational movement proxies, not intentions or a promise of collaboration.
+
+A bounded, recency-weighted Beta-style estimate starts at 0.5, updates only
+from completed observations, and can recover from historical failures when
+a speaker changes its behavior. Missing or grossly invalid observations
+are discarded. No result uses the listener's own compliance as the target.
+Repeated copies of the same pending claim cannot count twice. New evidence
+tempers only decision weight and peer selection: a familiar creature's
+pitch, recognition and musical timing retain the existing behavior. There
+is no inheritance or disk persistence of these observations.
+
+**V** shows the last voice's separate estimates and sample counts. **K**
+opens a frozen-pose scope with a running 30 Hz chamber circuit. Play a
+contact with **Enter** or **Shift-click** to supply a real chamber impulse.
+Mint arrows show the latest potential gradients on anatomical links.
+The existing manual trace traversal remains a separate topology animation,
+not a record of the physical current. A frozen body does not move,
+socialize, or perform network actions while the scope is open.
+
+### Spatial Counterpoint · realized coordination
+
+`cargo run --locked -p noema-core --example group_lab` (optional bounded JSON
+config: seed, repeats, epochs) compares four arms in paired scripted
+five-second epochs: silence, signals alone, auditory memory, and memory
+filtered by evidence. Production propulsion advances actual listener
+positions with local avoidance; arrival means 15 consecutive in-zone steps.
+The two stations alternate whether they can host rendezvous. In this assay
+an agent learns the inviting station's availability only after inspecting it
+physically. This is the same trust model as the Sanctuary, **not** the same
+observation target (fixed-site outcome versus moving-speaker excursion).
+
+In the default 48 paired epochs, four listeners recorded **47/51/75/70**
+valid arrivals and **51/50/77/68** false arrivals in arm order. Ten listeners
+recorded **136/149/186/181** valid arrivals and **134/135/176/164** false
+arrivals. Evidence cut false arrivals against unfiltered memory by 9 and 12
+respectively, at the cost of five true arrivals in each density and slightly
+longer paths. It did not restore the lower false-arrival counts of plain
+signals. These are descriptive counts from a scripted task, not a generalized
+improvement claim or evidence for a population-wide dialect.

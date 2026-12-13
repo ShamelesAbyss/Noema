@@ -153,13 +153,17 @@ impl Scope {
 
     pub fn input(
         &mut self,
-        c: &Crawler,
+        c: &mut Crawler,
         size: Vec2,
         dt: f32,
         audio: &SoundEngine,
         store: &PersistenceStore,
     ) {
         self.age += dt;
+        // Hold the specimen's pose, not its chamber circuit. Scope pulses run
+        // the same recurrence without steering, encounters or website actions.
+        c.nerve
+            .advance(dt.min(0.033), c.rig.nodes.len(), &c.rig.links, 0.);
         if self.wave.as_ref().is_some_and(|(t, _)| self.age - t > 4.5) {
             self.wave = None;
         }
@@ -197,6 +201,7 @@ impl Scope {
                         self.network
                             .nearest(&c.rig, crate::creature::to_core(p), Some(i))
                     {
+                        c.nerve.impulse(self.network.contacts[port].chamber, 0.88);
                         self.excite(
                             c,
                             port,
@@ -220,6 +225,7 @@ impl Scope {
             let selected = self.selected.unwrap_or(0);
             if let Some(node) = c.rig.nodes.get(selected) {
                 if let Some(port) = self.network.nearest(&c.rig, node.pos, Some(selected)) {
+                    c.nerve.impulse(self.network.contacts[port].chamber, 0.88);
                     self.excite(c, port, 0.0, Some(audio));
                 }
             }
@@ -368,6 +374,30 @@ impl Scope {
                 }
             }
         }
+        if self.bridges && !self.solo {
+            for link in &c.rig.links {
+                let current = c.nerve.route(link.a, link.b);
+                let magnitude = current.abs();
+                if magnitude < 0.02 {
+                    continue;
+                }
+                let Some((from, to)) = c.rig.nodes.get(link.a).zip(c.rig.nodes.get(link.b)) else {
+                    continue;
+                };
+                let (source, sink) = if current > 0. { (from, to) } else { (to, from) };
+                let a = to_mq(source.pos.lerp(sink.pos, 0.12));
+                let b = to_mq(source.pos.lerp(sink.pos, 0.88));
+                let ink = Color::new(0.27, 1., 0.67, (magnitude * 2.5).clamp(0.1, 1.));
+                draw_line(a.x, a.y, b.x, b.y, (1.9 + 3. * magnitude) / self.scale, ink);
+                let direction = (b - a).normalize_or_zero();
+                let perp = direction.perp();
+                let tail = b - direction * (9. / self.scale);
+                for wing in [-1., 1.] {
+                    let tip = tail + perp * (wing * 4. / self.scale);
+                    draw_line(b.x, b.y, tip.x, tip.y, 1.4 / self.scale, ink);
+                }
+            }
+        }
         if let Some(node) = self.selected.and_then(|i| c.rig.nodes.get(i)) {
             let center = to_mq(node.pos);
             let outline = self
@@ -501,6 +531,40 @@ impl Scope {
         if let Some(message) = &self.message {
             draw_text(message, width * 0.54, 25.0, 15.0, cyan);
         }
+        if width >= 740.0 && height >= 380.0 {
+            let x = 16.;
+            let y = height - 124.;
+            let mint = Color::new(0.27, 1., 0.67, 1.);
+            draw_rectangle(x - 6., y - 19., 296., 63., bar);
+            draw_text("MEASURED CHAMBER POTENTIAL  /  30 Hz", x, y, 14., mint);
+            let count = c.rig.nodes.len().min(noema_core::morph::MAX_SEGMENTS);
+            for i in 0..count {
+                let value = c.nerve.level(i);
+                let y0 = y + 35.;
+                let col = self.selected == Some(i);
+                let x0 = x + i as f32 * 15.;
+                draw_rectangle(x0, y0 - 28., 9., 28., Color::new(0.18, 0.27, 0.33, 0.7));
+                draw_rectangle(
+                    x0,
+                    y0 - 28. * value,
+                    9.,
+                    28. * value,
+                    if col { paper } else { mint },
+                );
+                if col {
+                    draw_rectangle_lines(x0, y0 - 28., 9., 28., 1., paper);
+                }
+            }
+            if let Some(i) = self.selected {
+                draw_text(
+                    format!("{:.0}%", c.nerve.level(i) * 100.),
+                    x + 238.,
+                    y,
+                    13.,
+                    paper,
+                );
+            }
+        }
         draw_rectangle(0.0, height - 49.0, width, 49.0, bar);
         draw_text(
             "Wheel / +/-: zoom   Drag: pan   Click / arrows: chamber   I: isolate   0: fit   Esc: return",
@@ -510,7 +574,7 @@ impl Scope {
             paper,
         );
         draw_text(
-            "Shift-click / Enter: play pulse   B: bridge routes   E: export atlas",
+            "Shift-click / Enter: play and stimulate   B: bridge routes   E: export atlas",
             16.0,
             height - 10.0,
             15.0,
@@ -596,6 +660,13 @@ pub fn capture(path: &std::path::Path) {
         if form == Form::Moth {
             view.draw(&c, &web, &settings, size);
             get_screen_data().export_png(&path.join("anima-scope-whole.png").to_string_lossy());
+            let source = c.rig.nodes.len().saturating_sub(1);
+            assert!(source > 1);
+            c.nerve.impulse(source, 1.);
+            c.nerve.advance(0.067, c.rig.nodes.len(), &c.rig.links, 0.);
+            assert!(c.nerve.level(source) > 0.04);
+            view.draw(&c, &web, &settings, size);
+            get_screen_data().export_png(&path.join("symphony-live-scope.png").to_string_lossy());
             let temporary = PersistenceStore::with_root(path.join("isolated-circuit-data"));
             let atlas = temporary
                 .export_circuit(c.genome.seed, &view.register(&c))
