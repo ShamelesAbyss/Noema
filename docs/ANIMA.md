@@ -26,3 +26,7 @@ Source: `d51ef6b8b47bcabe2ca0cd2aca6c155013883d38`, the Metamorphosis 0.5.0 tree
 2. Build a provenance-preserving knowledge trail with bounded offline caching and a visible distinction between source links and artistic associations.
 3. Extend gallery into lineage, snapshots, and portable backups; harden browser field exclusions and migration.
 4. Measure motion, rendering, and scaling on reproducible workloads; benchmark changes, collect real screenshots, inspect both platform packages. Prepare stable review notes and wait for explicit authorization before any stable tag or publication.
+
+## Second workstream · Memory Reef
+
+Authorized Wikipedia fetches now retain up to 24 distinct retrieved extracts in a versioned local file. F9 reopens cached discoveries without network access and labels them as cached Wikipedia extracts. The prior visited article is recorded as a journey step, not a verified source relationship. API-returned links remain separate and explicit clicks still fetch. Startup contact is disabled, O opens an original article only if one was loaded, and malformed cache files are not overwritten. Unit tests cover bounded replay, Unicode truncation, provenance and refusing unsupported versions. Next: make the archive a spatial graph, add attribution and build out browser visibility regression coverage.

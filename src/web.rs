@@ -1,4 +1,5 @@
 use crate::lexicon::LexiconEngine;
+use crate::trail::{Discovery, Trail};
 use ::rand::Rng;
 use macroquad::prelude::{
     draw_circle, draw_circle_lines, draw_line, draw_rectangle, draw_rectangle_lines, draw_text,
@@ -304,6 +305,7 @@ pub fn open_url_in_browser(title: &str) {
 
 pub struct KnowledgeWeb {
     pub current_title: String,
+    pub has_article: bool,
     pub words: Vec<WordToken>,
     pub divider_lines: Vec<(Vec2, Vec2)>,
     pub particles: Vec<PageParticle>,
@@ -333,6 +335,7 @@ impl KnowledgeWeb {
     pub fn new(lexicon: &mut LexiconEngine) -> Self {
         let mut web = Self {
             current_title: "NOEMA // Awaiting signal".to_string(),
+            has_article: false,
             words: Vec::new(),
             divider_lines: Vec::new(),
             particles: Vec::with_capacity(350),
@@ -555,6 +558,7 @@ impl KnowledgeWeb {
     pub fn load_full_wiki_article(&mut self, page: FetchedWikiPage, lexicon: &mut LexiconEngine) {
         self.load_full_wiki_text(&page.title, &page.extract, page.linked_titles, lexicon);
         self.source_label = "WIKIPEDIA API EXTRACT".to_string();
+        self.has_article = true;
     }
 
     fn push_list_item(
@@ -701,7 +705,21 @@ impl KnowledgeWeb {
         width
     }
 
-    pub fn poll_bridge(&mut self, lexicon: &mut LexiconEngine) -> bool {
+    pub fn open_cached(&mut self, page: Discovery, lexicon: &mut LexiconEngine) {
+        self.load_full_wiki_article(
+            FetchedWikiPage {
+                title: page.title,
+                extract: page.extract,
+                linked_titles: page.linked_titles,
+            },
+            lexicon,
+        );
+        self.source_label = "CACHED WIKIPEDIA EXTRACT".into();
+        self.bridge.last_status =
+            "Offline replay of a cached extract. O opens the source page.".into();
+    }
+
+    pub fn poll_bridge(&mut self, lexicon: &mut LexiconEngine, trail: &mut Trail) -> bool {
         let mut loaded_new = false;
         while let Ok((request_id, result)) = self.bridge.res_rx.try_recv() {
             if request_id != self.bridge.latest_request_id {
@@ -709,6 +727,14 @@ impl KnowledgeWeb {
             }
             match result {
                 Ok(page) => {
+                    let arrived_from = self.has_article.then(|| self.current_title.clone());
+                    trail.record(Discovery {
+                        title: page.title.clone(),
+                        extract: page.extract.clone(),
+                        linked_titles: page.linked_titles.clone(),
+                        retrieved_unix: crate::persistence::unix_timestamp_now(),
+                        arrived_from,
+                    });
                     self.bridge.last_status = format!(
                         "Active Wikipedia article: '{}' | O opens the source page",
                         page.title

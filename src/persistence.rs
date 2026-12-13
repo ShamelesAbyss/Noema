@@ -101,6 +101,28 @@ impl PersistenceStore {
         Self { root_dir }
     }
 
+    pub fn load_trail(&self) -> Result<crate::trail::Trail, String> {
+        let path = self.root_dir.join("wikipedia-trail.json");
+        if let Ok(meta) = fs::metadata(&path) {
+            if meta.len() > 8 * 1024 * 1024 {
+                return Err("Wikipedia trail exceeds the local file budget.".into());
+            }
+        }
+        match read_optional(&path)? {
+            Some(bytes) => crate::trail::Trail::decode(&bytes),
+            None => Ok(crate::trail::Trail::default()),
+        }
+    }
+
+    pub fn save_trail(&self, trail: &crate::trail::Trail) -> Result<(), String> {
+        self.load_trail()?;
+        fs::create_dir_all(&self.root_dir)
+            .map_err(|e| format!("Could not create data directory: {e}"))?;
+        let json = serde_json::to_vec(trail)
+            .map_err(|e| format!("Could not serialize Wikipedia trail: {e}"))?;
+        write_staged(&self.root_dir.join("wikipedia-trail.json"), &json, false)
+    }
+
     pub fn exports_dir(&self) -> PathBuf {
         self.root_dir.join("exports")
     }

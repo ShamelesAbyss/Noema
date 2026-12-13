@@ -3,6 +3,7 @@ mod creature;
 mod lexicon;
 mod persistence;
 mod render;
+mod trail;
 mod web;
 
 use ::rand::Rng;
@@ -64,6 +65,14 @@ async fn main() {
     };
     let _ = quality_preset_names_used();
 
+    let (mut trail, mut trail_warning) = match store.load_trail() {
+        Ok(trail) => (trail, None),
+        Err(error) => {
+            eprintln!("NOEMA Wikipedia trail: {error}");
+            (trail::Trail::default(), Some(error))
+        }
+    };
+    let mut trail_cursor = 0;
     let mut lexicon = LexiconEngine::new();
     let mut web = KnowledgeWeb::new(&mut lexicon);
     let mut audio = SoundEngine::new(settings.master_volume, settings.muted);
@@ -128,7 +137,9 @@ async fn main() {
             focal_idx = 0;
         }
 
-        if web.poll_bridge(&mut lexicon) {
+        if web.poll_bridge(&mut lexicon, &mut trail) {
+            trail_cursor = 0;
+            trail_warning = store.save_trail(&trail).err();
             let now = unix_timestamp_now();
             for c in &mut crawlers {
                 c.release_all_tethers(&mut web);
@@ -601,7 +612,23 @@ async fn main() {
                 }
                 web.cycle_preset_article(&mut lexicon);
             }
-            if is_key_pressed(KeyCode::O) {
+            if is_key_pressed(KeyCode::F9) {
+                if let Some(page) = trail.entries().get(trail_cursor).cloned() {
+                    trail_cursor = (trail_cursor + 1) % trail.entries().len();
+                    for c in &mut crawlers {
+                        c.release_all_tethers(&mut web);
+                    }
+                    let origin = page.arrived_from.as_deref().unwrap_or("first discovery");
+                    toast_message = format!("Offline trail: {} | from {origin}", page.title);
+                    web.open_cached(page, &mut lexicon);
+                    cam_target = Vec2::new(0.0, -100.0);
+                } else {
+                    toast_message =
+                        "No offline discoveries yet. Try a Wikipedia search with Tab.".into();
+                }
+                toast_timer = 5.0;
+            }
+            if is_key_pressed(KeyCode::O) && web.has_article {
                 open_url_in_browser(&web.current_title);
             }
             if is_key_pressed(KeyCode::M) {
@@ -839,7 +866,7 @@ async fn main() {
             for (row, text) in [
                 "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [B] Favorite | [F5] Save DNA",
                 "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line offspring",
-                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats",
+                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail",
             ].iter().enumerate() {
                 draw_text(text, 16.0, 42.0 + row as f32 * 18.0, 14.0, Color::new(0.76, 0.81, 0.95, 0.94));
             }
@@ -861,6 +888,8 @@ async fn main() {
             draw_text(&mate_status, 16.0, 96.0, 13.5, Color::new(ar, ag, ab, 0.95));
 
             let bottom_status = if let Some(error) = &storage_warning {
+                error
+            } else if let Some(error) = &trail_warning {
                 error
             } else if toast_timer > 0.0 {
                 &toast_message
