@@ -341,6 +341,7 @@ async fn main() {
     let mut autosave_timer: f32 = 0.0;
 
     loop {
+        let mut capture_requested = false;
         let frame_time = get_frame_time();
         frame_meter.observe(frame_time);
         let dt = frame_time.min(0.04);
@@ -958,13 +959,7 @@ async fn main() {
                 toast_timer = 3.0;
             }
             if shift && is_key_pressed(KeyCode::F12) {
-                let dir = store.screenshots_dir();
-                if std::fs::create_dir_all(&dir).is_ok() {
-                    let path = dir.join(format!("noema-{}.png", unix_timestamp_now()));
-                    get_screen_data().export_png(&path.to_string_lossy());
-                    toast_message = format!("Saved screenshot {}", path.display());
-                    toast_timer = 4.0;
-                }
+                capture_requested = true;
             }
             if is_key_pressed(KeyCode::Q) && show_settings {
                 settings.quality = settings.quality.next();
@@ -1692,6 +1687,20 @@ async fn main() {
             }
         }
 
+        // The back buffer does not contain a rendered frame during input.
+        if capture_requested {
+            let dir = store.screenshots_dir();
+            if std::fs::create_dir_all(&dir).is_ok() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis();
+                let path = dir.join(format!("noema-{now}.png"));
+                get_screen_data().export_png(&path.to_string_lossy());
+                toast_message = format!("Saved screenshot {}", path.display());
+                toast_timer = 4.0;
+            }
+        }
         next_frame().await;
     }
 }
