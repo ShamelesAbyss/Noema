@@ -54,14 +54,15 @@ impl Propulsion {
         }
         let norm = total.max(1.0);
         let mut wings = [None; 4];
-        if crate::microfauna::Form::identify(genome).is_some_and(crate::microfauna::Form::airborne)
+        if crate::gait::Gait::from_genome(genome, crate::microfauna::Form::identify(genome))
+            == crate::gait::Gait::Airborne
         {
             for (slot, gene) in wings.iter_mut().zip(
                 genome
                     .morph
                     .appendages
                     .iter()
-                    .filter(|a| a.class() == AppendageClass::Flap),
+                    .filter(|a| a.class() == AppendageClass::Flap && a.kind == 10),
             ) {
                 *slot = Some(*gene);
             }
@@ -94,7 +95,7 @@ impl Propulsion {
                     let area = gene.length_px() * gene.physical_count() as f32;
                     let stroke = crate::resonance::wing_stroke(gene, phase);
                     (
-                        drive + area * (0.74 + 0.47 * (-stroke).max(0.0)),
+                        drive + area * (1.0 + 0.33 * (-stroke).max(0.0)),
                         mass + area,
                     )
                 });

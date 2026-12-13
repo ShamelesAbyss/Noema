@@ -3,6 +3,7 @@ pub mod behavior;
 pub mod circuit;
 pub mod conduction;
 pub mod expression;
+mod gait;
 pub mod genome;
 pub mod habitat;
 pub mod lineage;

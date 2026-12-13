@@ -115,7 +115,7 @@ pub struct BodyRig {
     birth_scale: f32,
     development_enabled: bool,
     coherent_chain: bool,
-    microfauna: Option<crate::microfauna::Form>,
+    gait: crate::gait::Gait,
     gait_phase: f32,
 }
 
@@ -195,7 +195,7 @@ impl BodyRig {
             birth_scale: scale,
             development_enabled: false,
             coherent_chain,
-            microfauna,
+            gait: crate::gait::Gait::from_genome(genome, microfauna),
             gait_phase: 0.0,
         }
     }
@@ -347,7 +347,7 @@ impl BodyRig {
             limb.excite_ankle = (limb.excite_ankle - dt_c * 2.5).max(0.0);
             limb.excite_foot = (limb.excite_foot - dt_c * 2.5).max(0.0);
 
-            if let Some(form) = self.microfauna {
+            if self.gait != crate::gait::Gait::Retained {
                 let side = usize::from(limb.side > 0.0);
                 let rank = leg_ordinals[side];
                 leg_ordinals[side] += 1;
@@ -356,7 +356,7 @@ impl BodyRig {
                 // pair shares the exact same inherited segment.
                 let fan = (limb.rest_forward / limb.rest_reach.max(1.0)).clamp(-0.9, 0.9);
                 limb.hip_pos += forward * (seg.length * fan * 0.23);
-                if form.airborne() {
+                if self.gait == crate::gait::Gait::Airborne {
                     let tremor = (phase * 1.9 + rank as f32 * 0.34).sin() * 0.045;
                     let tucked = limb.hip_pos + right * (limb.side * reach * (0.43 + tremor))
                         - forward * (reach * (0.73 + rank as f32 * 0.04));
@@ -364,7 +364,7 @@ impl BodyRig {
                     limb.is_stepping = false;
                     limb.step_prog = 1.0;
                 } else {
-                    let offset = if form == crate::microfauna::Form::Centipede {
+                    let offset = if self.gait == crate::gait::Gait::Traveling {
                         rank as f32 * 0.145 + side as f32 * 0.42
                     } else {
                         ((rank + side) % 2) as f32 * 0.5
@@ -445,6 +445,10 @@ impl BodyRig {
                 }
             }
 
+            if limb.three_segment {
+                solve_arthropod(limb, reach.max(1.0), right);
+                continue;
+            }
             let span = (limb.foot_pos + limb.touch_offset) - limb.hip_pos;
             let span_len = span.length().max(1.0);
             let span_dir = span / span_len;
