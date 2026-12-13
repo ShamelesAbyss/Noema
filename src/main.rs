@@ -10,12 +10,13 @@ use audio::SoundEngine;
 use creature::{interact_with_peers, Crawler, TOTAL_CATALOG_SPECIMENS};
 use lexicon::LexiconEngine;
 use macroquad::prelude::{
-    clear_background, draw_circle, draw_rectangle, draw_rectangle_lines, draw_text,
+    clear_background, draw_circle, draw_line, draw_rectangle, draw_rectangle_lines, draw_text,
     get_char_pressed, get_frame_time, get_screen_data, is_key_down, is_key_pressed,
     is_mouse_button_down, is_mouse_button_pressed, mouse_position, mouse_wheel, next_frame,
     screen_height, screen_width, set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode,
     MouseButton, Vec2,
 };
+use noema_core::habitat::Habitat;
 use noema_core::{parse_seed_input, Genome, OrganismProfile, SeedSpec, FOUNDING_CATALOG_COUNT};
 use persistence::{
     copy_to_clipboard, read_from_clipboard, unix_timestamp_now, PersistenceStore, SavedCollection,
@@ -36,7 +37,7 @@ enum ModalInput {
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: "NOEMA // Metamorphosis".to_owned(),
+        window_title: "NOEMA // Anima".to_owned(),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,
@@ -47,23 +48,33 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let store = PersistenceStore::new();
+    let capture_demo_dir = parse_capture_demo_arg();
+    let store = capture_demo_dir
+        .as_ref()
+        .map_or_else(PersistenceStore::new, |dir| {
+            PersistenceStore::with_root(std::path::Path::new(dir).join("isolated-noema-data"))
+        });
     let mut settings = store.load_settings();
-    let mut collection = store.load_collection();
+    let (mut collection, mut storage_warning) = match store.load_collection() {
+        Ok(collection) => (collection, None),
+        Err(error) => {
+            eprintln!("NOEMA collection: {error}");
+            (SavedCollection::default(), Some(error))
+        }
+    };
     let _ = quality_preset_names_used();
 
     let mut lexicon = LexiconEngine::new();
     let mut web = KnowledgeWeb::new(&mut lexicon);
     let mut audio = SoundEngine::new(settings.master_volume, settings.muted);
 
-    let capture_demo_dir = parse_capture_demo_arg();
     let mut crawlers: Vec<Crawler> = if capture_demo_dir.is_none()
         && !collection.active_sanctuary.is_empty()
     {
         collection
             .active_sanctuary
             .iter()
-            .take(settings.max_organisms)
+            .take(8)
             .enumerate()
             .map(|(i, bundle)| {
                 let offset = Vec2::new(-120.0 + i as f32 * 140.0, -110.0 + (i % 2) as f32 * 70.0);
@@ -86,6 +97,12 @@ async fn main() {
     let mut prev_mouse_world: Option<Vec2> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
+    let mut habitat = if capture_demo_dir.is_some() {
+        Habitat::VesperGyre
+    } else {
+        Habitat::default()
+    };
+    let mut habitat_time = 0.0_f32;
     let mut demo_frame: u32 = 0;
     let mut demo_elapsed: f32 = 0.0;
 
@@ -105,6 +122,7 @@ async fn main() {
         let aspect = sw / sh.max(1.0);
         toast_timer = (toast_timer - dt).max(0.0);
         autosave_timer += dt;
+        habitat_time += dt;
 
         if focal_idx >= crawlers.len() {
             focal_idx = 0;
@@ -188,7 +206,13 @@ async fn main() {
                                 &mut collection,
                                 crawlers[focal_idx].to_bundle(),
                             );
-                            persist_now(&store, &crawlers, &collection, &settings);
+                            persist_now(
+                                &store,
+                                &crawlers,
+                                &collection,
+                                &settings,
+                                &mut storage_warning,
+                            );
                             toast_message = format!("Named companion '{trimmed}'");
                             toast_timer = 3.5;
                         }
@@ -333,7 +357,13 @@ async fn main() {
                         crawlers[focal_idx].display_name(),
                         crawlers[focal_idx].hex_seed()
                     );
-                    persist_now(&store, &crawlers, &collection, &settings);
+                    persist_now(
+                        &store,
+                        &crawlers,
+                        &collection,
+                        &settings,
+                        &mut storage_warning,
+                    );
                 }
                 toast_timer = 4.0;
             }
@@ -376,7 +406,13 @@ async fn main() {
                         crawlers[focal_idx].hex_seed(),
                         parent_ids
                     );
-                    persist_now(&store, &crawlers, &collection, &settings);
+                    persist_now(
+                        &store,
+                        &crawlers,
+                        &collection,
+                        &settings,
+                        &mut storage_warning,
+                    );
                 } else {
                     toast_message =
                         "F4 selects parent DNA; click mate then X. Shift+X: same-line offspring."
@@ -389,7 +425,13 @@ async fn main() {
                 crawlers[focal_idx].profile.favorite = !crawlers[focal_idx].profile.favorite;
                 let bundle = crawlers[focal_idx].to_bundle();
                 PersistenceStore::upsert_specimen(&mut collection, bundle);
-                persist_now(&store, &crawlers, &collection, &settings);
+                persist_now(
+                    &store,
+                    &crawlers,
+                    &collection,
+                    &settings,
+                    &mut storage_warning,
+                );
                 toast_message = if crawlers[focal_idx].profile.favorite {
                     format!(
                         "Saved {} to personal collection",
@@ -409,7 +451,13 @@ async fn main() {
                 match store.export_bundle(&bundle) {
                     Ok(path) => {
                         PersistenceStore::upsert_specimen(&mut collection, bundle);
-                        persist_now(&store, &crawlers, &collection, &settings);
+                        persist_now(
+                            &store,
+                            &crawlers,
+                            &collection,
+                            &settings,
+                            &mut storage_warning,
+                        );
                         toast_message = format!("Saved DNA {}", path.display());
                     }
                     Err(e) => toast_message = e,
@@ -421,16 +469,37 @@ async fn main() {
                 match store.import_latest_export() {
                     Ok(bundle) => {
                         let pos = crawlers[focal_idx].head_pos() + Vec2::new(70.0, 40.0);
-                        PersistenceStore::upsert_specimen(&mut collection, bundle.clone());
-                        if crawlers.len() < settings.max_organisms {
+                        if let Some((index, active)) = crawlers
+                            .iter()
+                            .enumerate()
+                            .find(|(_, c)| c.genome.seed == bundle.genome.seed)
+                        {
+                            if active.genome == bundle.genome {
+                                focal_idx = index;
+                                toast_message = "Companion is already in Sanctuary. Its current profile was kept.".into();
+                            } else {
+                                toast_message = "Imported DNA conflicts with an active companion. Neither copy was touched.".into();
+                            }
+                        } else if crawlers.len() >= settings.max_organisms {
+                            toast_message = "Sanctuary is full. No companion was replaced and the export remains intact.".into();
+                        } else if let Err(error) = PersistenceStore::insert_imported_specimen(
+                            &mut collection,
+                            bundle.clone(),
+                        ) {
+                            toast_message = error;
+                        } else {
                             crawlers.push(Crawler::from_bundle(bundle, pos));
                             focal_idx = crawlers.len() - 1;
-                        } else {
-                            crawlers[focal_idx].release_all_tethers(&mut web);
-                            crawlers[focal_idx] = Crawler::from_bundle(bundle, pos);
+                            persist_now(
+                                &store,
+                                &crawlers,
+                                &collection,
+                                &settings,
+                                &mut storage_warning,
+                            );
+                            toast_message =
+                                format!("Imported {}", crawlers[focal_idx].display_name());
                         }
-                        persist_now(&store, &crawlers, &collection, &settings);
-                        toast_message = format!("Imported {}", crawlers[focal_idx].display_name());
                     }
                     Err(e) => toast_message = e,
                 }
@@ -521,6 +590,11 @@ async fn main() {
                 toast_timer = 2.0;
             }
 
+            if is_key_pressed(KeyCode::F8) {
+                habitat = habitat.next();
+                toast_message = format!("Habitat: {}", habitat.label());
+                toast_timer = 4.0;
+            }
             if is_key_pressed(KeyCode::P) {
                 for c in &mut crawlers {
                     c.release_all_tethers(&mut web);
@@ -616,6 +690,11 @@ async fn main() {
                 );
             }
 
+            let habitat_sample = crawler.head_pos();
+            let drift = habitat.flow(
+                noema_core::Vec2::new(habitat_sample.x, habitat_sample.y),
+                habitat_time,
+            );
             crawler.update(
                 dt,
                 mouse_world,
@@ -626,6 +705,7 @@ async fn main() {
                 &audio,
                 cam_target,
                 camera_half_w,
+                Vec2::new(drift.x, drift.y),
             );
         }
         interact_with_peers(&mut crawlers, &audio, cam_target, camera_half_w);
@@ -638,7 +718,13 @@ async fn main() {
 
         if autosave_timer >= 12.0 {
             autosave_timer = 0.0;
-            persist_now(&store, &crawlers, &collection, &settings);
+            persist_now(
+                &store,
+                &crawlers,
+                &collection,
+                &settings,
+                &mut storage_warning,
+            );
         }
 
         // =====================================================================
@@ -647,6 +733,7 @@ async fn main() {
         clear_background(Color::new(0.020, 0.018, 0.030, 1.0));
         set_camera(&camera);
 
+        draw_current(habitat, habitat_time);
         web.draw(&lexicon, crawlers[focal_idx].primary_rgb());
 
         for (i, crawler) in crawlers.iter().enumerate() {
@@ -752,7 +839,7 @@ async fn main() {
             for (row, text) in [
                 "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [B] Favorite | [F5] Save DNA",
                 "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line offspring",
-                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F6/F7] UI scale",
+                "[N] Name | [V] Inspect | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats",
             ].iter().enumerate() {
                 draw_text(text, 16.0, 42.0 + row as f32 * 18.0, 14.0, Color::new(0.76, 0.81, 0.95, 0.94));
             }
@@ -773,7 +860,9 @@ async fn main() {
                 });
             draw_text(&mate_status, 16.0, 96.0, 13.5, Color::new(ar, ag, ab, 0.95));
 
-            let bottom_status = if toast_timer > 0.0 {
+            let bottom_status = if let Some(error) = &storage_warning {
+                error
+            } else if toast_timer > 0.0 {
                 &toast_message
             } else {
                 &web.bridge.last_status
@@ -849,18 +938,18 @@ async fn main() {
                 0 if demo_elapsed >= 4.0 => {
                     demo_frame = 1;
                     let _ = std::fs::create_dir_all(out_dir);
-                    get_screen_data().export_png(&format!("{out_dir}/v0.5.0-sanctuary.png"));
+                    get_screen_data().export_png(&format!("{out_dir}/anima-sanctuary.png"));
                     show_inspector = true;
                 }
                 1 if demo_elapsed >= 6.0 => {
                     demo_frame = 2;
-                    get_screen_data().export_png(&format!("{out_dir}/v0.5.0-inspector.png"));
+                    get_screen_data().export_png(&format!("{out_dir}/anima-inspector.png"));
                     show_inspector = false;
                     show_gallery = true;
                 }
                 2 if demo_elapsed >= 8.0 => {
                     demo_frame = 3;
-                    get_screen_data().export_png(&format!("{out_dir}/v0.5.0-gallery.png"));
+                    get_screen_data().export_png(&format!("{out_dir}/anima-gallery.png"));
                     show_gallery = false;
                     let extra_seeds = [0x9A3F_22B1_774C_10E9_u64, 0x3D18_C409_E5A2_6F11_u64];
                     for (idx, seed) in extra_seeds.into_iter().enumerate() {
@@ -873,12 +962,18 @@ async fn main() {
                     focal_idx = crawlers.len().saturating_sub(1);
                 }
                 3 if demo_elapsed >= 11.0 => {
-                    get_screen_data().export_png(&format!("{out_dir}/v0.5.0-emergence.png"));
+                    get_screen_data().export_png(&format!("{out_dir}/anima-emergence.png"));
                     let bundle = crawlers[focal_idx].to_bundle();
                     if let Err(error) = store.export_bundle(&bundle) {
                         panic!("Capture DNA export failed: {error}");
                     }
-                    persist_now(&store, &crawlers, &collection, &settings);
+                    persist_now(
+                        &store,
+                        &crawlers,
+                        &collection,
+                        &settings,
+                        &mut storage_warning,
+                    );
                     break;
                 }
                 _ => {}
@@ -886,6 +981,27 @@ async fn main() {
         }
 
         next_frame().await;
+    }
+}
+
+fn draw_current(habitat: Habitat, time: f32) {
+    let pigment = match habitat {
+        Habitat::Glass => return,
+        Habitat::VesperGyre => Color::new(0.55, 0.35, 1.0, 0.19),
+        Habitat::LanternTide => Color::new(0.37, 0.85, 0.86, 0.18),
+    };
+    for row in 0..10 {
+        for col in 0..15 {
+            let mut point = noema_core::Vec2::new(
+                -735.0 + col as f32 * 105.0 + (row % 2) as f32 * 44.0,
+                -520.0 + row as f32 * 92.0,
+            );
+            for _ in 0..3 {
+                let next = point + habitat.flow(point, time) * 0.39;
+                draw_line(point.x, point.y, next.x, next.y, 1.2, pigment);
+                point = next;
+            }
+        }
     }
 }
 
@@ -904,9 +1020,22 @@ fn persist_now(
     crawlers: &[Crawler],
     collection: &SavedCollection,
     settings: &persistence::AppSettings,
+    warning: &mut Option<String>,
 ) {
     let mut updated = collection.clone();
     updated.active_sanctuary = crawlers.iter().map(|c| c.to_bundle()).collect();
-    let _ = store.save_collection(&updated);
-    let _ = store.save_settings(settings);
+    updated
+        .active_sanctuary
+        .extend(collection.active_sanctuary.iter().skip(8).cloned());
+    if let Err(error) = store
+        .save_collection(&updated)
+        .and_then(|()| store.save_settings(settings))
+    {
+        if warning.as_ref() != Some(&error) {
+            eprintln!("NOEMA storage: {error}");
+        }
+        *warning = Some(error);
+    } else {
+        *warning = None;
+    }
 }

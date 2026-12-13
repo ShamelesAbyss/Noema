@@ -1,9 +1,10 @@
 use noema_core::{format_hex_seed, SpecimenBundle};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +97,6 @@ impl PersistenceStore {
         }
     }
 
-    #[cfg(test)]
     pub fn with_root(root_dir: PathBuf) -> Self {
         Self { root_dir }
     }
@@ -131,16 +131,62 @@ impl PersistenceStore {
             .map_err(|e| format!("Could not create settings directory: {e}"))?;
         let json = serde_json::to_string_pretty(settings)
             .map_err(|e| format!("Could not serialize settings: {e}"))?;
-        fs::write(self.root_dir.join("settings.json"), json)
-            .map_err(|e| format!("Could not write settings.json: {e}"))
+        let path = self.root_dir.join("settings.json");
+        if let Some(old) = read_optional(&path)? {
+            serde_json::from_slice::<AppSettings>(&old)
+                .map_err(|e| format!("Existing settings are unreadable; not overwritten: {e}"))?;
+        }
+        write_staged(&path, json.as_bytes(), false)
     }
 
-    pub fn load_collection(&self) -> SavedCollection {
-        let path = self.root_dir.join("collection.json");
-        let Ok(raw) = fs::read_to_string(path) else {
-            return SavedCollection::default();
+    fn collection_path(&self) -> PathBuf {
+        self.root_dir.join("collection.json")
+    }
+
+    fn collection_backup_path(&self) -> PathBuf {
+        self.root_dir.join("collection.json.bak")
+    }
+
+    fn read_collection_file(&self) -> Result<Option<Vec<u8>>, String> {
+        let primary = self.collection_path();
+        let backup = self.collection_backup_path();
+        let raw = read_optional(&primary)
+            .map_err(|e| format!("{e}. Collection left untouched; check {}", backup.display()))?;
+        if raw.is_none() {
+            match fs::symlink_metadata(&backup) {
+                Ok(_) => {
+                    return Err(format!(
+                        "Collection file missing; backup retained at {}. Restore it before saving.",
+                        backup.display()
+                    ))
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(e) => {
+                    return Err(format!(
+                        "Cannot check collection backup {}: {e}",
+                        backup.display()
+                    ))
+                }
+            }
+        }
+        Ok(raw)
+    }
+
+    fn decode_collection(&self, raw: &[u8]) -> Result<SavedCollection, String> {
+        serde_json::from_slice(raw).map_err(|e| {
+            format!(
+                "Invalid collection {}; left untouched. Check backup {}: {e}",
+                self.collection_path().display(),
+                self.collection_backup_path().display()
+            )
+        })
+    }
+
+    pub fn load_collection(&self) -> Result<SavedCollection, String> {
+        let Some(raw) = self.read_collection_file()? else {
+            return Ok(SavedCollection::default());
         };
-        let mut col: SavedCollection = serde_json::from_str(&raw).unwrap_or_default();
+        let mut col = self.decode_collection(&raw)?;
         for b in col
             .specimens
             .iter_mut()
@@ -149,16 +195,22 @@ impl PersistenceStore {
             b.genome.migrate();
             b.genome.validate_bounds();
         }
-        col
+        Ok(col)
     }
 
     pub fn save_collection(&self, collection: &SavedCollection) -> Result<(), String> {
         fs::create_dir_all(&self.root_dir)
             .map_err(|e| format!("Could not create data directory: {e}"))?;
-        let json = serde_json::to_string_pretty(collection)
+        let json = serde_json::to_vec_pretty(collection)
             .map_err(|e| format!("Could not serialize collection: {e}"))?;
-        fs::write(self.root_dir.join("collection.json"), json)
-            .map_err(|e| format!("Could not write collection.json: {e}"))
+        if let Some(previous) = self.read_collection_file()? {
+            self.decode_collection(&previous)?;
+            if json == previous {
+                return Ok(());
+            }
+            write_staged(&self.collection_backup_path(), &previous, false)?;
+        }
+        write_staged(&self.collection_path(), &json, false)
     }
 
     pub fn upsert_specimen(collection: &mut SavedCollection, bundle: SpecimenBundle) {
@@ -170,20 +222,50 @@ impl PersistenceStore {
             *existing = bundle;
         } else {
             collection.specimens.insert(0, bundle);
-            if collection.specimens.len() > 256 {
-                collection.specimens.truncate(256);
-            }
         }
+    }
+
+    pub fn insert_imported_specimen(
+        collection: &mut SavedCollection,
+        bundle: SpecimenBundle,
+    ) -> Result<(), String> {
+        if let Some(existing) = collection
+            .specimens
+            .iter()
+            .find(|b| b.genome.seed == bundle.genome.seed)
+        {
+            if existing.genome == bundle.genome && existing.profile == bundle.profile {
+                return Ok(());
+            }
+            return Err(format!(
+                "DNA {} conflicts with a saved companion. Neither copy was overwritten.",
+                bundle.seed_hex
+            ));
+        }
+        collection.specimens.insert(0, bundle);
+        Ok(())
     }
 
     pub fn export_bundle(&self, bundle: &SpecimenBundle) -> Result<PathBuf, String> {
         let dir = self.exports_dir();
         fs::create_dir_all(&dir).map_err(|e| format!("Could not create exports dir: {e}"))?;
-        let filename = format!("{}.noema.json", format_hex_seed(bundle.genome.seed));
-        let path = dir.join(filename);
+        let stem = format_hex_seed(bundle.genome.seed);
         let json = bundle.to_json_pretty()?;
-        fs::write(&path, json).map_err(|e| format!("Failed to write export file: {e}"))?;
-        Ok(path)
+        for version in 0..=9999 {
+            let filename = if version == 0 {
+                format!("{stem}.noema.json")
+            } else {
+                format!("{stem}-{version}.noema.json")
+            };
+            let path = dir.join(filename);
+            if path.exists() {
+                continue;
+            }
+            return write_staged(&path, json.as_bytes(), true).map(|()| path);
+        }
+        Err(format!(
+            "Too many exports for seed {stem}; existing files were kept."
+        ))
     }
 
     pub fn import_latest_export(&self) -> Result<SpecimenBundle, String> {
@@ -198,11 +280,17 @@ impl PersistenceStore {
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.ends_with(".noema.json"))
             {
+                if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                    continue;
+                }
                 let modified = entry
                     .metadata()
                     .and_then(|m| m.modified())
                     .unwrap_or(UNIX_EPOCH);
-                if newest.as_ref().is_none_or(|(t, _)| modified > *t) {
+                if newest
+                    .as_ref()
+                    .is_none_or(|(t, picked)| modified > *t || (modified == *t && path > *picked))
+                {
                     newest = Some((modified, path));
                 }
             }
@@ -213,6 +301,60 @@ impl PersistenceStore {
             .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
         SpecimenBundle::from_json_str(&raw)
     }
+}
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() => Err(format!("{} is not a regular file", path.display())),
+        Ok(_) => fs::read(path)
+            .map(Some)
+            .map_err(|e| format!("Could not read {}: {e}", path.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Could not inspect {}: {e}", path.display())),
+    }
+}
+
+fn write_staged(path: &Path, bytes: &[u8], never_replace: bool) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("Invalid output path {}", path.display()))?;
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let staged = path.with_file_name(format!(
+        ".{}.{}.{}.{sequence}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&staged)
+        .map_err(|e| format!("Cannot stage {}: {e}", path.display()))?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let installed = written.and_then(|()| {
+        if never_replace {
+            // A hard link makes publication atomic even when other processes export concurrently.
+            // Unsupported filesystems fail closed instead of falling back to an overwriting rename.
+            fs::hard_link(&staged, path)
+        } else {
+            fs::rename(&staged, path)
+        }
+    });
+    let _ = fs::remove_file(&staged);
+    installed.map_err(|e| format!("Could not commit {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        fs::File::open(parent)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| format!("{} written, but directory sync failed: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 pub fn unix_timestamp_now() -> u64 {
@@ -375,6 +517,96 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    fn isolated_store(label: &str) -> (PersistenceStore, PathBuf) {
+        let seq = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("noema-test-{label}-{}-{seq}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        (PersistenceStore::with_root(dir.clone()), dir)
+    }
+
+    fn specimen(seed: u64) -> SpecimenBundle {
+        let genome = Genome::from_seed(seed);
+        let profile = OrganismProfile::new_for_genome(&genome, 1);
+        SpecimenBundle::new(genome, profile)
+    }
+
+    #[test]
+    fn corrupted_or_missing_primary_is_not_replaced_when_backup_exists() {
+        let (store, dir) = isolated_store("collection-backup");
+        let primary = store.collection_path();
+        let backup = store.collection_backup_path();
+        assert!(store.load_collection().unwrap().specimens.is_empty());
+
+        let mut collection = SavedCollection::default();
+        collection.specimens.push(specimen(4));
+        store.save_collection(&collection).unwrap();
+        assert!(!backup.exists());
+        let original = fs::read(&primary).unwrap();
+        // A no-op write must not rotate a useful backup.
+        store.save_collection(&collection).unwrap();
+        assert!(!backup.exists());
+
+        collection.specimens.push(specimen(9));
+        store.save_collection(&collection).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert_eq!(store.load_collection().unwrap().specimens.len(), 2);
+
+        let corrupt = b"{\"specimens\":";
+        fs::write(&primary, corrupt).unwrap();
+        assert!(store.load_collection().is_err());
+        assert!(store.save_collection(&SavedCollection::default()).is_err());
+        assert_eq!(fs::read(&primary).unwrap(), corrupt);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        fs::remove_file(&primary).unwrap();
+        assert!(store.load_collection().is_err());
+        assert!(store.save_collection(&SavedCollection::default()).is_err());
+        assert!(!primary.exists());
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn read_failures_do_not_override_the_collection_or_settings() {
+        let (store, dir) = isolated_store("collection-read-failure");
+        let primary = store.collection_path();
+        fs::create_dir(&primary).unwrap();
+        assert!(store.load_collection().is_err());
+        assert!(store.save_collection(&SavedCollection::default()).is_err());
+        assert!(primary.is_dir());
+        let settings = dir.join("settings.json");
+        fs::write(&settings, b"broken").unwrap();
+        assert!(store.save_settings(&AppSettings::default()).is_err());
+        assert_eq!(fs::read(&settings).unwrap(), b"broken");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn same_seed_exports_and_collection_imports_do_not_overwrite() {
+        let (store, dir) = isolated_store("specimen-collision");
+        let a = specimen(0xE011_FFFF_6FFF_E312);
+        let mut b = a.clone();
+        b.profile.custom_name = Some("An alternate profile".to_owned());
+        let first_file = store.export_bundle(&a).unwrap();
+        let second_file = store.export_bundle(&b).unwrap();
+        assert_ne!(first_file, second_file);
+        assert_eq!(
+            SpecimenBundle::from_json_str(&fs::read_to_string(first_file).unwrap()).unwrap(),
+            a
+        );
+        assert_eq!(
+            SpecimenBundle::from_json_str(&fs::read_to_string(second_file).unwrap()).unwrap(),
+            b
+        );
+
+        let mut collection = SavedCollection::default();
+        PersistenceStore::insert_imported_specimen(&mut collection, a.clone()).unwrap();
+        PersistenceStore::insert_imported_specimen(&mut collection, a.clone()).unwrap();
+        assert!(PersistenceStore::insert_imported_specimen(&mut collection, b).is_err());
+        assert_eq!(collection.specimens, vec![a]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn persistence_roundtrips_settings_collection_and_exports() {
         let dir = std::env::temp_dir().join(format!("noema_test_persist_{}", unix_timestamp_now()));
@@ -402,7 +634,7 @@ mod tests {
         collection.active_sanctuary.push(bundle.clone());
         store.save_collection(&collection).unwrap();
 
-        let loaded = store.load_collection();
+        let loaded = store.load_collection().unwrap();
         assert_eq!(loaded.specimens.len(), 1);
         assert_eq!(loaded.specimens[0].genome.seed, genome.seed);
         assert_eq!(loaded.active_sanctuary.len(), 1);

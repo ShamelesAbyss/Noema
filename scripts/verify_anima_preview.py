@@ -1,0 +1,50 @@
+"""CI-only package verification; NOEMA has no Python runtime dependency."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from zipfile import ZipFile
+
+platform = sys.argv[1]
+assert platform in {"windows-x64", "linux-x64"}
+win = platform == "windows-x64"
+executable = "noema.exe" if win else "noema"
+review = Path("review").resolve()
+review.mkdir()
+archive = review / f"NOEMA-Anima-{platform}.zip"
+with ZipFile(archive, "w") as package:
+    for path in [Path("target/release") / executable, Path("README.md"), Path("LICENSE"), Path("docs/ANIMA.md")]:
+        package.write(path, path.name)
+staged = review / "extracted"
+with ZipFile(archive) as package:
+    assert package.testzip() is None
+    package.extractall(staged)
+app = staged / executable
+b = app.read_bytes()
+if win:
+    offset = int.from_bytes(b[60:64], "little")
+    assert b[:2] == b"MZ" and b[offset:offset + 6] == b"PE\0\0\x64\x86"
+    shutil.copyfile(app, review / "NOEMA-Anima-windows-x64.exe")
+else:
+    assert b[:5] == b"\x7fELF\x02" and b[18:20] == b"\x3e\0"
+    app.chmod(0o755)
+capture = review / "capture"
+cmd = [str(app), "--capture-demo", str(capture)]
+env = dict(os.environ)
+if not win:
+    cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *cmd]
+    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+subprocess.run(cmd, check=True, timeout=75, env=env)
+for scene in ("sanctuary", "inspector", "gallery", "emergence"):
+    shot = (capture / f"anima-{scene}.png").read_bytes()
+    assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
+assert list((capture / "isolated-noema-data" / "exports").glob("*.noema.json"))
+checksums = "".join(
+    f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}\n"
+    for f in sorted(review.glob("NOEMA-Anima-*"))
+)
+(review / "preview-sha256.txt").write_text(checksums, encoding="ascii")
+print(f"ANIMA_PACKAGE_NATIVE_CAPTURE_OK={platform}")

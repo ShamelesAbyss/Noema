@@ -1,7 +1,9 @@
 pub mod anatomy;
 pub mod genome;
+pub mod habitat;
 pub mod morph;
 pub mod profile;
+pub mod propulsion;
 pub mod rng;
 pub mod vec2;
 

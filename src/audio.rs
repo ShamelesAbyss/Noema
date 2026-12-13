@@ -1,6 +1,6 @@
 use noema_core::{SonicGenome, TimbreFamily};
 use rodio::{OutputStream, OutputStreamHandle, Source};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
@@ -17,7 +17,7 @@ pub enum NodeSoundKind {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum AudioEvent {
+enum AudioEvent {
     TriggerVoice {
         freq: f32,
         freq_end: f32,
@@ -36,6 +36,17 @@ pub enum AudioEvent {
         muted: bool,
         master_volume: f32,
     },
+}
+
+const MAX_QUEUED_VOICES: usize = 64;
+const VOICE_EVENTS_PER_FRAME: usize = 8;
+
+fn finite_clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
 }
 
 const SCALES: [[f32; 8]; 12] = [
@@ -161,6 +172,42 @@ const SCALES: [[f32; 8]; 12] = [
     ],
 ];
 
+// Quarter-note-like gait cells are voiced by actual limb contacts, not by a timer.
+const GAIT_CELLS: [[usize; 4]; 6] = [
+    [0, 2, 4, 2],
+    [0, 0, 3, 1],
+    [0, 4, 6, 4],
+    [0, 3, 1, 5],
+    [0, 1, 0, 4],
+    [0, 5, 3, 2],
+];
+
+fn gait_voice(sonic: &SonicGenome, joint: usize, pan: f32, intensity: f32) -> AudioEvent {
+    let (instrument, decay, index) = match sonic.timbre {
+        TimbreFamily::GlassBell => (0, 0.36, 0.64),
+        TimbreFamily::ChitinPercussion => (1, 0.20, 1.45),
+        TimbreFamily::HarmonicPad => (2, 0.50, 0.48),
+        TimbreFamily::CrystallinePluck => (3, 0.24, 1.10),
+        TimbreFamily::SubResonator => (4, 0.38, 0.52),
+        TimbreFamily::WindFilament => (5, 0.45, 0.82),
+    };
+    let scale = &SCALES[usize::from(sonic.scale_id) % SCALES.len()];
+    let degree = GAIT_CELLS[instrument][joint % 4];
+    let freq = finite_clamp(sonic.root_freq, 65.0, 440.0, 146.83) * scale[degree];
+    let velocity = finite_clamp(intensity, 0.15, 1.5, 0.45);
+    let density = finite_clamp(sonic.rhythm_density, 0.0, 1.0, 0.5);
+    AudioEvent::TriggerVoice {
+        freq,
+        freq_end: freq,
+        pan,
+        amplitude: (0.014 + density * 0.009) * velocity,
+        decay_sec: decay * (1.10 - 0.30 * density),
+        fm_index: index * finite_clamp(sonic.fm_brightness, 0.0, 3.0, 1.0),
+        fm_ratio: finite_clamp(sonic.fm_ratio, 0.5, 4.0, 1.5),
+        noise_mix: 0.015,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Voice {
     active: bool,
@@ -204,6 +251,7 @@ impl Default for Voice {
 
 struct TactileSynthSource {
     rx: Receiver<AudioEvent>,
+    mood_rx: Receiver<AudioEvent>,
     sample_rate: u32,
     voices: [Voice; 48],
     next_voice: usize,
@@ -224,9 +272,15 @@ struct TactileSynthSource {
 }
 
 impl TactileSynthSource {
-    fn new(rx: Receiver<AudioEvent>) -> Self {
+    fn new(
+        rx: Receiver<AudioEvent>,
+        mood_rx: Receiver<AudioEvent>,
+        muted: bool,
+        master_volume: f32,
+    ) -> Self {
         Self {
             rx,
+            mood_rx,
             sample_rate: 44100,
             voices: [Voice::default(); 48],
             next_voice: 0,
@@ -237,8 +291,8 @@ impl TactileSynthSource {
             drone_ratio: 1.5,
             drone_shimmer: 0.25,
             drone_warmth: 0.4,
-            muted: false,
-            master_volume: 0.78,
+            muted,
+            master_volume: finite_clamp(master_volume, 0.0, 1.0, 0.0),
             delay_l: vec![0.0; 14112],
             delay_r: vec![0.0; 19845],
             delay_idx_l: 0,
@@ -248,7 +302,14 @@ impl TactileSynthSource {
     }
 
     fn process_events(&mut self) {
-        while let Ok(evt) = self.rx.try_recv() {
+        // A busy Sanctuary must not grow memory without bound or starve the callback.
+        // The independent one-slot mood queue lets mute through even during a touch burst.
+        for evt in self
+            .mood_rx
+            .try_iter()
+            .take(1)
+            .chain(self.rx.try_iter().take(VOICE_EVENTS_PER_FRAME))
+        {
             match evt {
                 AudioEvent::TriggerVoice {
                     freq,
@@ -267,17 +328,18 @@ impl TactileSynthSource {
                     v.active = true;
                     v.phase = 0.0;
                     v.mod_phase = 0.0;
-                    v.freq_start = freq.clamp(38.0, 5200.0);
-                    v.freq_end = freq_end.clamp(32.0, 5200.0);
-                    v.pan = pan.clamp(-0.95, 0.95);
-                    v.amp = amplitude.clamp(0.004, 0.28);
+                    v.freq_start = finite_clamp(freq, 38.0, 5200.0, 220.0);
+                    v.freq_end = finite_clamp(freq_end, 32.0, 5200.0, v.freq_start);
+                    v.pan = finite_clamp(pan, -0.95, 0.95, 0.0);
+                    v.amp = finite_clamp(amplitude, 0.0, 0.28, 0.0);
                     v.env = 0.001;
                     v.attacking = true;
                     v.attack_inc = 1.0 / (0.0025 * sr);
-                    v.decay_mul = 0.001_f32.powf(1.0 / (decay_sec.max(0.025) * sr).max(60.0));
-                    v.fm_index = fm_index.clamp(0.0, 7.0);
-                    v.fm_ratio = fm_ratio.clamp(0.25, 11.0);
-                    v.noise_mix = noise_mix.clamp(0.0, 0.92);
+                    v.decay_mul = 0.001_f32
+                        .powf(1.0 / (finite_clamp(decay_sec, 0.025, 2.0, 0.2) * sr).max(60.0));
+                    v.fm_index = finite_clamp(fm_index, 0.0, 7.0, 0.0);
+                    v.fm_ratio = finite_clamp(fm_ratio, 0.25, 11.0, 1.0);
+                    v.noise_mix = finite_clamp(noise_mix, 0.0, 0.92, 0.0);
                     v.rng_state = v.rng_state.wrapping_add((freq as u32).wrapping_mul(7919));
                 }
                 AudioEvent::SetDroneMood {
@@ -288,12 +350,12 @@ impl TactileSynthSource {
                     muted,
                     master_volume,
                 } => {
-                    self.drone_root = root_freq.clamp(42.0, 220.0);
-                    self.drone_ratio = fm_ratio.clamp(0.5, 4.0);
-                    self.drone_shimmer = shimmer.clamp(0.0, 1.0);
-                    self.drone_warmth = warmth.clamp(0.0, 1.0);
+                    self.drone_root = finite_clamp(root_freq, 42.0, 220.0, 73.42);
+                    self.drone_ratio = finite_clamp(fm_ratio, 0.5, 4.0, 1.5);
+                    self.drone_shimmer = finite_clamp(shimmer, 0.0, 1.0, 0.0);
+                    self.drone_warmth = finite_clamp(warmth, 0.0, 1.0, 0.0);
                     self.muted = muted;
-                    self.master_volume = master_volume.clamp(0.0, 1.0);
+                    self.master_volume = finite_clamp(master_volume, 0.0, 1.0, 0.0);
                 }
             }
         }
@@ -314,8 +376,11 @@ impl TactileSynthSource {
         self.drone_phase_b =
             (self.drone_phase_b + (self.drone_root * self.drone_ratio) / sr).fract();
 
-        let drone = (self.drone_phase_a * tau).sin() * 0.52
-            + (self.drone_phase_b * tau).sin() * (0.24 * self.drone_warmth);
+        let overtone = (self.drone_phase_b * tau).sin();
+        let drone =
+            (self.drone_phase_a * tau + overtone * self.drone_shimmer * (0.15 + 0.22 * lfo)).sin()
+                * 0.52
+                + overtone * (0.24 * self.drone_warmth);
         let drone_amp = 0.015 * (0.65 + 0.35 * lfo);
         mix_l += drone * drone_amp;
         mix_r += drone * drone_amp;
@@ -403,31 +468,39 @@ impl Source for TactileSynthSource {
 pub struct SoundEngine {
     _stream: Option<OutputStream>,
     _handle: Option<OutputStreamHandle>,
-    tx: Option<Sender<AudioEvent>>,
+    tx: Option<SyncSender<AudioEvent>>,
+    mood_tx: Option<SyncSender<AudioEvent>>,
     pub muted: bool,
     pub master_volume: f32,
 }
 
 impl SoundEngine {
     pub fn new(master_volume: f32, muted: bool) -> Self {
-        let (tx, rx) = mpsc::channel();
+        let master_volume = finite_clamp(master_volume, 0.0, 1.0, 0.0);
+        let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+        let (mood_tx, mood_rx) = mpsc::sync_channel(1);
         if let Ok((stream, handle)) = OutputStream::try_default() {
-            let _ = handle.play_raw(TactileSynthSource::new(rx));
-            Self {
-                _stream: Some(stream),
-                _handle: Some(handle),
-                tx: Some(tx),
-                muted,
-                master_volume: master_volume.clamp(0.0, 1.0),
+            if handle
+                .play_raw(TactileSynthSource::new(rx, mood_rx, muted, master_volume))
+                .is_ok()
+            {
+                return Self {
+                    _stream: Some(stream),
+                    _handle: Some(handle),
+                    tx: Some(tx),
+                    mood_tx: Some(mood_tx),
+                    muted,
+                    master_volume,
+                };
             }
-        } else {
-            Self {
-                _stream: None,
-                _handle: None,
-                tx: None,
-                muted: true,
-                master_volume: master_volume.clamp(0.0, 1.0),
-            }
+        }
+        Self {
+            _stream: None,
+            _handle: None,
+            tx: None,
+            mood_tx: None,
+            muted,
+            master_volume,
         }
     }
 
@@ -546,7 +619,7 @@ impl SoundEngine {
         };
 
         if let Some(tx) = &self.tx {
-            let _ = tx.send(AudioEvent::TriggerVoice {
+            let submitted = tx.try_send(AudioEvent::TriggerVoice {
                 freq: f_start,
                 freq_end: f_end,
                 pan,
@@ -556,12 +629,16 @@ impl SoundEngine {
                 fm_ratio: mod_ratio,
                 noise_mix: noise,
             });
+            // Keep the original contact percussion even if the softer pitched voice is dropped.
+            if submitted.is_ok() && matches!(kind, NodeSoundKind::Footstep) {
+                let _ = tx.try_send(gait_voice(sonic, pitch_idx, pan, intensity));
+            }
         }
     }
 
     pub fn update_drone(&self, sonic: &SonicGenome, curiosity: f32, vitality: f32) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(AudioEvent::SetDroneMood {
+        if let Some(tx) = &self.mood_tx {
+            let _ = tx.try_send(AudioEvent::SetDroneMood {
                 root_freq: sonic.root_freq * 0.5,
                 fm_ratio: sonic.fm_ratio,
                 shimmer: curiosity,
@@ -577,10 +654,161 @@ impl SoundEngine {
 mod tests {
     use super::*;
 
+    fn signature() -> SonicGenome {
+        SonicGenome {
+            root_freq: 110.0,
+            scale_id: 0,
+            fm_ratio: 1.5,
+            fm_brightness: 1.0,
+            timbre: TimbreFamily::GlassBell,
+            rhythm_density: 0.5,
+            chord_interval: 1.5,
+        }
+    }
+
+    fn voice_freq(event: AudioEvent) -> f32 {
+        match event {
+            AudioEvent::TriggerVoice { freq, .. } => freq,
+            _ => panic!("expected a pitched voice"),
+        }
+    }
+
+    #[test]
+    fn inherited_gait_cells_are_deterministic_quantized_and_timbre_specific() {
+        let sonic = signature();
+        let score = |sonic: &SonicGenome| {
+            std::array::from_fn::<_, 4, _>(|joint| voice_freq(gait_voice(sonic, joint, 0.0, 0.45)))
+        };
+        assert_eq!(score(&sonic), [110.0, 137.5, 165.0, 137.5]);
+        assert_eq!(
+            voice_freq(gait_voice(&sonic, 5, -0.9, 1.5)),
+            score(&sonic)[1]
+        );
+        assert_ne!(
+            score(&SonicGenome {
+                timbre: TimbreFamily::WindFilament,
+                ..sonic
+            }),
+            score(&sonic)
+        );
+        assert_ne!(
+            score(&SonicGenome {
+                scale_id: 1,
+                ..sonic
+            }),
+            score(&sonic)
+        );
+    }
+
+    #[test]
+    fn locomotion_adds_a_quiet_pitched_voice_without_replacing_the_contact() {
+        let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+        let engine = SoundEngine {
+            _stream: None,
+            _handle: None,
+            tx: Some(tx),
+            mood_tx: None,
+            muted: false,
+            master_volume: 0.78,
+        };
+        engine.play_genome_sound(NodeSoundKind::Footstep, &signature(), 2, -0.4, 0.45);
+        match (rx.try_recv().unwrap(), rx.try_recv().unwrap()) {
+            (
+                AudioEvent::TriggerVoice {
+                    freq: contact,
+                    freq_end: tail,
+                    ..
+                },
+                AudioEvent::TriggerVoice {
+                    freq,
+                    freq_end,
+                    pan,
+                    amplitude,
+                    ..
+                },
+            ) => {
+                assert!(contact > tail);
+                assert_eq!(freq, 165.0);
+                assert_eq!(freq, freq_end);
+                assert_eq!(pan, -0.4);
+                assert!((0.0..0.02).contains(&amplitude));
+            }
+            _ => panic!("expected original contact and pitched gait voices"),
+        }
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn voice_flood_is_bounded_and_does_not_delay_mute() {
+        let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+        let (mood_tx, mood_rx) = mpsc::sync_channel(1);
+        let mut source = TactileSynthSource::new(rx, mood_rx, false, 0.78);
+        let note = gait_voice(&signature(), 0, 0.0, 0.45);
+        for _ in 0..MAX_QUEUED_VOICES {
+            tx.try_send(note).unwrap();
+        }
+        assert!(matches!(
+            tx.try_send(note),
+            Err(mpsc::TrySendError::Full(_))
+        ));
+        mood_tx
+            .try_send(AudioEvent::SetDroneMood {
+                root_freq: 70.0,
+                fm_ratio: 1.5,
+                shimmer: 0.0,
+                warmth: 0.0,
+                muted: true,
+                master_volume: 0.8,
+            })
+            .unwrap();
+        assert_eq!(source.synthesize_stereo_frame(), (0.0, 0.0));
+        assert_eq!(
+            source.voices.iter().filter(|voice| voice.active).count(),
+            VOICE_EVENTS_PER_FRAME
+        );
+    }
+
+    #[test]
+    fn saved_mute_applies_to_first_frame_and_invalid_audio_parameters_cannot_poison_delay() {
+        let (tx, rx) = mpsc::channel();
+        let (mood_tx, mood_rx) = mpsc::channel();
+        let mut source = TactileSynthSource::new(rx, mood_rx, true, 0.78);
+        tx.send(AudioEvent::TriggerVoice {
+            freq: f32::NAN,
+            freq_end: f32::INFINITY,
+            pan: f32::NAN,
+            amplitude: 0.25,
+            decay_sec: f32::NEG_INFINITY,
+            fm_index: f32::NAN,
+            fm_ratio: f32::NAN,
+            noise_mix: f32::NAN,
+        })
+        .unwrap();
+        assert_eq!(source.synthesize_stereo_frame(), (0.0, 0.0));
+        mood_tx
+            .send(AudioEvent::SetDroneMood {
+                root_freq: f32::NAN,
+                fm_ratio: f32::NAN,
+                shimmer: f32::NAN,
+                warmth: f32::NAN,
+                muted: false,
+                master_volume: 0.5,
+            })
+            .unwrap();
+        let mut audible = false;
+        for _ in 0..22_050 {
+            let (l, r) = source.synthesize_stereo_frame();
+            assert!(l.is_finite() && r.is_finite() && l.abs() <= 0.425 && r.abs() <= 0.425);
+            audible |= l.abs() > 0.01 && r.abs() > 0.01;
+        }
+        assert!(audible);
+    }
+
     #[test]
     fn muted_synth_outputs_silence_while_voice_envelopes_continue() {
         let (tx, rx) = mpsc::channel();
-        let mut source = TactileSynthSource::new(rx);
+        let (mood_tx, mood_rx) = mpsc::channel();
+        let mut source = TactileSynthSource::new(rx, mood_rx, false, 0.78);
         tx.send(AudioEvent::TriggerVoice {
             freq: 440.0,
             freq_end: 220.0,
@@ -592,15 +820,16 @@ mod tests {
             noise_mix: 0.0,
         })
         .unwrap();
-        tx.send(AudioEvent::SetDroneMood {
-            root_freq: 73.0,
-            fm_ratio: 1.5,
-            shimmer: 0.2,
-            warmth: 0.5,
-            muted: true,
-            master_volume: 0.8,
-        })
-        .unwrap();
+        mood_tx
+            .send(AudioEvent::SetDroneMood {
+                root_freq: 73.0,
+                fm_ratio: 1.5,
+                shimmer: 0.2,
+                warmth: 0.5,
+                muted: true,
+                master_volume: 0.8,
+            })
+            .unwrap();
 
         assert_eq!(source.synthesize_stereo_frame(), (0.0, 0.0));
         assert!(source.voices[0].env > 0.001);
@@ -610,16 +839,18 @@ mod tests {
     #[test]
     fn active_synth_stays_finite_and_respects_volume() {
         let (tx, rx) = mpsc::channel();
-        let mut source = TactileSynthSource::new(rx);
-        tx.send(AudioEvent::SetDroneMood {
-            root_freq: 110.0,
-            fm_ratio: 1.5,
-            shimmer: 0.4,
-            warmth: 0.6,
-            muted: false,
-            master_volume: 0.25,
-        })
-        .unwrap();
+        let (mood_tx, mood_rx) = mpsc::channel();
+        let mut source = TactileSynthSource::new(rx, mood_rx, false, 0.78);
+        mood_tx
+            .send(AudioEvent::SetDroneMood {
+                root_freq: 110.0,
+                fm_ratio: 1.5,
+                shimmer: 0.4,
+                warmth: 0.6,
+                muted: false,
+                master_volume: 0.25,
+            })
+            .unwrap();
         tx.send(AudioEvent::TriggerVoice {
             freq: 880.0,
             freq_end: 110.0,

@@ -260,7 +260,8 @@ impl WikiBridge {
             req_tx,
             res_rx,
             latest_request_id: 0,
-            last_status: "Loading the first Wikipedia article…".to_string(),
+            last_status: "Offline habitat. Tab searches Wikipedia; P opens a featured topic."
+                .to_string(),
         }
     }
 
@@ -359,11 +360,10 @@ impl KnowledgeWeb {
 
         web.load_full_wiki_text(
             "NOEMA // Awaiting signal",
-            "A small synthetic seed keeps the canvas alive while NOEMA contacts Wikipedia. This text is not sourced and is not an article. Use the search key to explore a topic; retrieved article extracts will replace this seed and be labeled by source.",
+            "A synthetic habitat keeps the canvas alive without a network connection. These words are generated for NOEMA; they are not a Wikipedia article. Press Tab to search Wikipedia or P to select a featured topic. Retrieved extracts are labeled by source.",
             Vec::new(),
             lexicon,
         );
-        web.bridge.request_topic(FEATURED_TOPICS[0]);
         web
     }
 
@@ -400,9 +400,9 @@ impl KnowledgeWeb {
     }
 
     pub fn cycle_preset_article(&mut self, _lexicon: &mut LexiconEngine) {
-        self.preset_index = (self.preset_index + 1) % FEATURED_TOPICS.len();
         self.bridge
             .request_topic(FEATURED_TOPICS[self.preset_index]);
+        self.preset_index = (self.preset_index + 1) % FEATURED_TOPICS.len();
     }
 
     fn populate_infobox_metadata(&mut self, title: &str, linked_titles: &[String]) {

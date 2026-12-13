@@ -1,0 +1,28 @@
+# Operation Anima · Development ledger
+
+## Baseline
+
+Source: `d51ef6b8b47bcabe2ca0cd2aca6c155013883d38`, the Metamorphosis 0.5.0 tree. The local Git tag inventory ends at v0.4.0; artwork and screenshots found in 0.5.0 are not evidence that a v0.5.0 stable release was published. All 26 locked Rust tests, Rust formatting, and strict Clippy passed on the x86-64 Debian cloud baseline. Extension bundle checks passed; Rust/JavaScript parity checked 20 seeded genomes and a descendant transfer. This is not a physical Windows or GPU baseline.
+
+- **Genome and anatomy:** eight topology builders already exist, with quantized segment and appendage traits and real recombination; save/import relies on generator v3 and a v2 JSON envelope. Avoid schema changes until tested in both languages.
+- **Mechanics and behavior:** IK and Verlet act on the rig. Before Anima all topologies shared one desktop steering law; the body's main translation could not distinguish a pulse swimmer from a jointed walker. Existing profile journals, touch, word harvesting, and social encounters remain in place.
+- **Rendering and scaling:** Macroquad draws per-specimen layers and per-frame world widgets. Word-shadow interaction performs a body-node by word scan; several paths allocate per frame. Profile real frame/workload data before replacing the renderer or introducing a GPU solver.
+- **Sound:** a 48-voice synth was already present. Gait sounds relied on a percussion-heavy transient path, mood shimmer had no synthesis effect, and an unbounded event channel fed the audio callback.
+- **Knowledge:** legacy startup made a Wikipedia request without user action. This branch starts from labeled local text; deliberate Tab, P or wiki-link actions still retrieve actual Wikipedia content. The article links map does not yet build a persistent graph.
+- **Preservation:** the legacy main path could replace a focal companion on full import, silently ignore bad collection files, truncate a collection or overwrite same-seed exports. App/browser bundle semantics are not always identical; the browser page sampler also needs ancestor-sensitive visibility verification.
+- **Distribution:** tag-only stable publishing remains unchanged. Anima work is staged separately for approval; branch CI and temporary build artifacts are not a release.
+
+## First workstream · Tidal Anatomy
+
+- Eight actuators apply different phase envelopes. Stored segment area, flex and density derive normalized inertia, while inherited foot/chain/flap reach changes force coefficients. The browser wire format and genome math remain unchanged.
+- Still Glass, Vesper Gyre and Lantern Tide are selectable with F8. The same bounded field gives both world-line curvature and body advection. The gyre uses v = 76 Jd / (1 + |d|²) with d in normalized coordinates; peak drift occurs at |d| = 1.
+- Actual foot contacts trigger inherited scale signatures alongside the original FM percussion; the audio queue is bounded.
+- Collection intake and export aim for non-clobber behavior, with a sibling exact-byte recovery backup for the previous collection. A review capture uses its own directory.
+- Gate: locked Ubuntu and Windows build and executable capture, extension parity, byte-exact README dedication, and branch artifacts with verified SHA-256. Record actual results here as they come in.
+
+## Continue after this checkpoint
+
+1. Grow persistent organs (articulated structure and membranes that affect both movement and silhouette); test sampled developmental trajectories and inheritance across topologies.
+2. Build a provenance-preserving knowledge trail with bounded offline caching and a visible distinction between source links and artistic associations.
+3. Extend gallery into lineage, snapshots, and portable backups; harden browser field exclusions and migration.
+4. Measure motion, rendering, and scaling on reproducible workloads; benchmark changes, collect real screenshots, inspect both platform packages. Prepare stable review notes and wait for explicit authorization before any stable tag or publication.

@@ -4,6 +4,7 @@ use crate::persistence::unix_timestamp_now;
 use crate::web::{KnowledgeWeb, WordState, WordStyle};
 use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
+use noema_core::propulsion::Propulsion;
 use noema_core::{
     BodyRig, CapabilityKind, Genome, OrganismProfile, SpecimenBundle, Vec2 as CoreVec2,
     FOUNDING_CATALOG_COUNT,
@@ -54,6 +55,7 @@ pub struct Crawler {
     pub genome: Genome,
     pub profile: OrganismProfile,
     pub rig: BodyRig,
+    pub propulsion: Propulsion,
     pub vel: MqVec2,
     pub target_pos: MqVec2,
     pub phase: f32,
@@ -96,11 +98,13 @@ impl Crawler {
         spawn_pos: MqVec2,
     ) -> Self {
         let rig = BodyRig::from_genome(&genome, to_core(spawn_pos), profile.growth_stage);
+        let propulsion = Propulsion::from_genome(&genome);
         Self {
             instance_id,
             genome,
             profile,
             rig,
+            propulsion,
             vel: MqVec2::ZERO,
             target_pos: spawn_pos + MqVec2::new(-80.0, 20.0),
             phase: 0.0,
@@ -195,6 +199,7 @@ impl Crawler {
         audio: &SoundEngine,
         camera_center: MqVec2,
         camera_half_width: f32,
+        ambient_flow: MqVec2,
     ) {
         let dt_c = dt.min(0.033);
         let now_unix = unix_timestamp_now();
@@ -244,26 +249,19 @@ impl Crawler {
             self.target_pos = mouse_world;
         }
 
-        let to_target = self.target_pos - h_pos;
-        let dist = to_target.length();
-        if dist > 16.0 {
-            let dir = to_target / dist;
-            let perp = MqVec2::new(-dir.y, dir.x);
-            let slither = (self.phase * 1.35).sin() * (dist.min(140.0) * 0.22);
-            let max_spd = 215.0 * self.genome.speed_mul;
-            let desired =
-                dir * (dist * 1.9 * self.genome.speed_mul).clamp(30.0, max_spd) + perp * slither;
-            self.vel = self.vel.lerp(desired, (dt_c * 5.8).min(1.0));
-        } else {
-            let idle = MqVec2::new((self.phase * 0.7).cos(), (self.phase * 0.9).sin()) * 14.0;
-            self.vel = self.vel.lerp(idle, (dt_c * 4.0).min(1.0));
-        }
+        self.vel = to_mq(self.propulsion.steer(
+            to_core(self.vel),
+            to_core(self.target_pos - h_pos),
+            self.phase,
+            self.genome.speed_mul,
+            dt_c,
+        ));
 
         let landed = self.rig.update_kinematics(
             &self.genome,
             dt_c,
             self.phase,
-            to_core(self.vel),
+            to_core(self.vel + ambient_flow),
             self.profile.growth_stage,
         );
 
@@ -278,7 +276,7 @@ impl Crawler {
                 &self.genome.sonic,
                 limb.pitch_idx,
                 pan,
-                0.45,
+                (0.27 + self.vel.length() * 0.002).clamp(0.27, 0.72),
             );
             if self
                 .genome

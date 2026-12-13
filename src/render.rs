@@ -992,7 +992,11 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
             crawler.genome.morph.pattern + 1,
             crawler.genome.morph.physical_appendages()
         ),
-        format!("Locomotion: {}", crawler.genome.locomotion.label()),
+        format!(
+            "Drive: {} | inertia {:.2}",
+            crawler.genome.locomotion.label(),
+            crawler.propulsion.inertia()
+        ),
         format!("Material: {}", crawler.genome.material.label()),
         format!(
             "Nodes: {} | Limbs: {} | Tendrils: {}",
