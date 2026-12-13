@@ -123,6 +123,69 @@ impl PersistenceStore {
         write_staged(&self.root_dir.join("wikipedia-trail.json"), &json, false)
     }
 
+    /// Create a fresh portable data folder; it is never applied to the running Sanctuary.
+    pub fn snapshot(
+        &self,
+        settings: &AppSettings,
+        collection: &SavedCollection,
+        trail: &crate::trail::Trail,
+    ) -> Result<PathBuf, String> {
+        self.load_collection()?;
+        self.load_trail()?;
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let stem = format!(
+            "sanctuary-{}-{}-{sequence}",
+            unix_timestamp_now(),
+            std::process::id()
+        );
+        let parent = self.root_dir.join("sanctuary-archives");
+        fs::create_dir_all(&parent)
+            .map_err(|e| format!("Could not create archive directory: {e}"))?;
+        let staged = parent.join(format!("{stem}.partial"));
+        let output = parent.join(stem);
+        fs::create_dir(&staged).map_err(|e| format!("Could not reserve archive directory: {e}"))?;
+        let snapshot = Self::with_root(staged.clone());
+        snapshot.save_collection(collection)?;
+        snapshot.save_settings(settings)?;
+        snapshot.save_trail(trail)?;
+        let exports = self.exports_dir();
+        let mut export_count = 0;
+        let mut export_bytes = 0;
+        if exports.is_dir() {
+            fs::create_dir(snapshot.exports_dir())
+                .map_err(|e| format!("Could not stage DNA exports: {e}"))?;
+            for entry in
+                fs::read_dir(&exports).map_err(|e| format!("Could not list DNA exports: {e}"))?
+            {
+                let entry = entry.map_err(|e| format!("Could not read DNA export listing: {e}"))?;
+                let name = entry.file_name();
+                if !name.to_string_lossy().ends_with(".noema.json") {
+                    continue;
+                }
+                let metadata = fs::symlink_metadata(entry.path())
+                    .map_err(|e| format!("Could not verify DNA export: {e}"))?;
+                if !metadata.is_file() {
+                    return Err("A DNA export isn't a regular file; archive left incomplete, original data kept.".into());
+                }
+                export_count += 1;
+                export_bytes += metadata.len().min(128 * 1024 * 1024 + 1);
+                if export_count > 4096 || export_bytes > 128 * 1024 * 1024 {
+                    return Err("DNA exports exceed the archive budget; original data kept.".into());
+                }
+                fs::copy(entry.path(), snapshot.exports_dir().join(name))
+                    .map_err(|e| format!("Could not copy a DNA export: {e}"))?;
+            }
+        }
+        let marker = format!("NOEMA Sanctuary snapshot v1\nOpen a second NOEMA session with --data-dir pointing at this folder.\nDNA export count: {export_count}\n");
+        write_staged(&staged.join("START-HERE.txt"), marker.as_bytes(), false)?;
+        if output.exists() {
+            return Err("An existing archive uses that name; original data kept.".into());
+        }
+        fs::rename(&staged, &output)
+            .map_err(|e| format!("Could not finalize archive; original data kept: {e}"))?;
+        Ok(output)
+    }
+
     pub fn exports_dir(&self) -> PathBuf {
         self.root_dir.join("exports")
     }
@@ -627,6 +690,45 @@ mod tests {
         assert!(PersistenceStore::insert_imported_specimen(&mut collection, b).is_err());
         assert_eq!(collection.specimens, vec![a]);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn portable_snapshot_reopens_without_changing_original_files() {
+        let (store, root) = isolated_store("portable-snapshot");
+        let settings = AppSettings {
+            muted: true,
+            ..AppSettings::default()
+        };
+        let g = Genome::from_seed(137);
+        let bundle = SpecimenBundle::new(g.clone(), OrganismProfile::new_for_genome(&g, 5));
+        let mut state = SavedCollection::default();
+        state.active_sanctuary.push(bundle.clone());
+        store.save_collection(&state).unwrap();
+        let dna = store.export_bundle(&bundle).unwrap();
+        let dna_name = dna.file_name().unwrap().to_owned();
+        let original_bytes = fs::read(store.collection_path()).unwrap();
+        let path = store
+            .snapshot(&settings, &state, &crate::trail::Trail::default())
+            .unwrap();
+        let archive = PersistenceStore::with_root(path.clone());
+        assert_eq!(
+            archive.load_collection().unwrap().active_sanctuary[0].genome,
+            bundle.genome
+        );
+        assert!(archive.load_settings().muted);
+        assert_eq!(
+            fs::read(dna).unwrap(),
+            fs::read(archive.exports_dir().join(dna_name)).unwrap()
+        );
+        assert!(path.join("START-HERE.txt").exists());
+        assert_eq!(fs::read(store.collection_path()).unwrap(), original_bytes);
+        assert_ne!(
+            store
+                .snapshot(&settings, &state, &crate::trail::Trail::default())
+                .unwrap(),
+            path
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

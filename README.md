@@ -1,4 +1,4 @@
-# NOEMA // METAMORPHOSIS
+# NOEMA // ANIMA
 
 ![NOEMA Metamorphosis](assets/noema-metamorphosis.svg)
 
@@ -6,7 +6,7 @@
 
 Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanctuary with a Chromium browser habitat: geometric companions explore words, respond to touch, and turn movement into generative FM sound.
 
-**Metamorphosis v0.5.0** adds inherited segment anatomy, varied appendages, deliberate breeding, portable DNA saves, and a larger adjustable HUD. [Published builds and checksums](https://github.com/ShamelesAbyss/Noema/releases) · [Version-specific notes](.github/releases/v0.5.0.md) · [Development progress](METAMORPHOSIS_PROGRESS.md)
+**Anima development branch.** Creatures swim, glide, step, and reach differently. Their inherited proportions shape movement, their limbs sound individual motifs, and Sanctuary currents move both the organisms and the visible flow tracers. [Development ledger](docs/ANIMA.md) · [Earlier builds](https://github.com/ShamelesAbyss/Noema/releases)
 
 ## A living genome
 
@@ -20,7 +20,7 @@ Morphology is bounded to 18 segments, 16 appendage genes, and 22 expanded physic
 
 ## Desktop: enter the Sanctuary
 
-Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Each archive has a SHA-256 sidecar. A standalone `NOEMA-0.5.0-windows-x64.exe` and matching checksum are also published.
+Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Each archive has a SHA-256 sidecar. Branch review builds are available separately through GitHub Actions once their checks finish. They are not official releases.
 
 Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA runtime support (`libasound2`, or the distribution's replacement package), a graphical session, and working OpenGL drivers. Source builds also need the development packages listed below.
 
@@ -41,12 +41,19 @@ Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA 
 | 1–6 / 7–9 | Summon signature founders / first three saved companions |
 | V / L / H | Inspector / Gallery / Pure Observation |
 | F2 / F6 / F7 / F12 | Settings / smaller UI / larger UI / screenshot |
+| F8 / F10 | Cycle currents / enter or leave the text-free Pelagic view |
+| F9 | Revisit a locally cached Wikipedia discovery without a network request |
+| F3 | Save an independent, portable Sanctuary snapshot |
 | Tab / P / O | Search Wikipedia / featured topic / open article in browser |
 | M / [ / ] | Mute / decrease or increase volume |
 
 Breeding adds a child and preserves its parents. If the Sanctuary is full, raise the limit in **F2** or remove a companion first. The UI defaults to 120% and saves adjustments from 80–180%. The selected F4 parent is a DNA snapshot retained for the current session. Mutation also preserves its parent and requires an available slot.
 
 Collections, settings, and DNA exports stay in `%APPDATA%\NOEMA` on Windows or `~/.local/share/noema` on Linux. Exports are in the `exports` subdirectory. Use `--data-dir <directory>` to carry settings and companions in a chosen portable directory. F5 also adds the saved DNA to your collection; entering a known saved seed restores its inherited genome. **A copied seed is not a substitute for an inherited companion's DNA file.**
+
+The desktop starts offline. Tab searches Wikipedia, P fetches a selected topic, and the source links work when clicked. F9 reopens up to 24 previously retrieved extracts; they are labeled as cached Wikipedia content. Word mutations and handmade habitats are not facts or source excerpts.
+
+**Take your Sanctuary with you.** F3 makes a fresh folder under `sanctuary-archives` with your live collection, settings, cached discoveries, and DNA exports. Open the folder as a separate session with `--data-dir <archive-folder>`. A snapshot never restores over your current Sanctuary.
 
 ## Browser: inhabit a webpage
 

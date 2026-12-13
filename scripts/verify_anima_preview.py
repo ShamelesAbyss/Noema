@@ -49,7 +49,11 @@ subprocess.run(cmd, check=True, timeout=75, env=env)
 for scene in ("sanctuary", "inspector", "gallery", "emergence"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
-assert list((capture / "isolated-noema-data" / "exports").glob("*.noema.json"))
+isolated = capture / "isolated-noema-data"
+assert list((isolated / "exports").glob("*.noema.json"))
+archives = list((isolated / "sanctuary-archives").glob("sanctuary-*/START-HERE.txt"))
+assert len(archives) == 1
+assert (archives[0].parent / "collection.json").read_bytes() == (isolated / "collection.json").read_bytes()
 checksums = "".join(
     f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}\n"
     for f in sorted(review.glob("NOEMA-Anima-*"))

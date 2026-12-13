@@ -380,6 +380,18 @@ async fn main() {
                 toast_timer = 4.0;
             }
 
+            if is_key_pressed(KeyCode::F3) {
+                toast_message = match store.snapshot(
+                    &settings,
+                    &collection_with_active(&collection, &crawlers),
+                    &trail,
+                ) {
+                    Ok(path) => format!("Sanctuary copied: {}", path.display()),
+                    Err(error) => error,
+                };
+                toast_timer = 8.0;
+            }
+
             if is_key_pressed(KeyCode::F4) {
                 breeding_parent = Some(crawlers[focal_idx].genome.clone());
                 toast_message = format!(
@@ -1020,6 +1032,13 @@ async fn main() {
                         &settings,
                         &mut storage_warning,
                     );
+                    store
+                        .snapshot(
+                            &settings,
+                            &collection_with_active(&collection, &crawlers),
+                            &trail,
+                        )
+                        .expect("Capture Sanctuary snapshot failed");
                     break;
                 }
                 _ => {}
@@ -1061,6 +1080,15 @@ fn parse_capture_demo_arg() -> Option<String> {
     None
 }
 
+fn collection_with_active(collection: &SavedCollection, crawlers: &[Crawler]) -> SavedCollection {
+    let mut updated = collection.clone();
+    updated.active_sanctuary = crawlers.iter().map(|c| c.to_bundle()).collect();
+    updated
+        .active_sanctuary
+        .extend(collection.active_sanctuary.iter().skip(8).cloned());
+    updated
+}
+
 fn persist_now(
     store: &PersistenceStore,
     crawlers: &[Crawler],
@@ -1068,11 +1096,7 @@ fn persist_now(
     settings: &persistence::AppSettings,
     warning: &mut Option<String>,
 ) {
-    let mut updated = collection.clone();
-    updated.active_sanctuary = crawlers.iter().map(|c| c.to_bundle()).collect();
-    updated
-        .active_sanctuary
-        .extend(collection.active_sanctuary.iter().skip(8).cloned());
+    let updated = collection_with_active(collection, crawlers);
     if let Err(error) = store
         .save_collection(&updated)
         .and_then(|()| store.save_settings(settings))
