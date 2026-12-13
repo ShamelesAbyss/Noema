@@ -10,6 +10,7 @@
     collection: [],
     volume: 0.45,
     muted: false,
+    storageLocked: false,
   };
   state.currentProfile = G.createDefaultProfile(state.currentGenome);
 
@@ -30,8 +31,10 @@
   };
 
   function setStatus(msg, isError) {
-    el.statusBar.textContent = msg;
-    el.statusBar.style.color = isError ? "#ff9fb0" : "#8b98b8";
+    el.statusBar.textContent = state.storageLocked
+      ? `Saved data kept unchanged. This session is not saving. ${msg}`
+      : msg;
+    el.statusBar.style.color = isError || state.storageLocked ? "#ff9fb0" : "#8b98b8";
   }
 
   function rgbStr(c, a) {
@@ -172,12 +175,16 @@
       const main = document.createElement("div");
       main.className = "col-main";
       main.addEventListener("click", () => {
-        const parsed = G.parseBundleJson(item.rawJson);
-        state.currentGenome = parsed.genome;
-        state.currentProfile = parsed.profile;
-        renderUI();
-        saveStorage();
-        setStatus(`Loaded companion ${parsed.profile.custom_name || parsed.genome.species_name}`);
+        try {
+          const parsed = G.parseBundleJson(item.rawJson);
+          state.currentGenome = parsed.genome;
+          state.currentProfile = parsed.profile;
+          renderUI();
+          saveStorage();
+          setStatus(`Loaded companion ${parsed.profile.custom_name || parsed.genome.species_name}`);
+        } catch (err) {
+          setStatus(err.message, true);
+        }
       });
 
       const title = document.createElement("div");
@@ -206,7 +213,7 @@
   }
 
   function saveStorage() {
-    if (!chrome || !chrome.storage || !chrome.storage.local) return;
+    if (state.storageLocked || !chrome || !chrome.storage || !chrome.storage.local) return;
     const activeBundle = G.createSpecimenBundle(state.currentGenome, state.currentProfile);
     chrome.storage.local.set({
       [STORAGE_KEY]: {
@@ -225,19 +232,24 @@
     }
     chrome.storage.local.get([STORAGE_KEY], (res) => {
       const saved = res && res[STORAGE_KEY];
+      let storageError;
       if (saved) {
         if (saved.activeJson) {
           try {
             const parsed = G.parseBundleJson(saved.activeJson);
             state.currentGenome = parsed.genome;
             state.currentProfile = parsed.profile;
-          } catch (_) {}
+          } catch (err) {
+            state.storageLocked = true;
+            storageError = err.message;
+          }
         }
         if (Array.isArray(saved.collection)) state.collection = saved.collection;
         if (typeof saved.volume === "number") state.volume = saved.volume;
         if (typeof saved.muted === "boolean") state.muted = saved.muted;
       }
       renderUI();
+      if (storageError) setStatus(storageError, true);
     });
   }
 
@@ -322,7 +334,12 @@
     let mate = null;
     if (state.collection.length > 0) {
       const pick = state.collection.find((c) => c.seedHex !== state.currentGenome.seed_u64_hex) || state.collection[0];
-      mate = G.parseBundleJson(pick.rawJson).genome;
+      try {
+        mate = G.parseBundleJson(pick.rawJson).genome;
+      } catch (err) {
+        setStatus(err.message, true);
+        return;
+      }
     } else {
       mate = G.generateGenomeFromSeed(G.randomSeed64());
     }

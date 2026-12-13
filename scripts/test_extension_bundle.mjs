@@ -74,6 +74,7 @@ assert.equal(appendages.size,12);
 // Legacy bundles retain inherited traits when deterministic morphology is added.
 const legacyBundle = G.createSpecimenBundle(mutant);
 delete legacyBundle.genome.morph;
+legacyBundle.generator_version = 2;
 legacyBundle.genome.generator_version = 2;
 legacyBundle.genome.palette.primary = [0.2,0.3,0.4];
 const migrated = G.parseBundleJson(G.stringifyBundle(legacyBundle)).genome;
@@ -81,6 +82,28 @@ assert.deepEqual(migrated.palette.primary,[0.2,0.3,0.4]);
 assert.equal(migrated.generator_version,3);
 assert.equal(migrated.legacy_version,2);
 assert.ok(migrated.morph.segments.length>=2);
+
+// Real v0.4.0 browser-exported descendant, also used by the desktop migration test.
+const historical=fs.readFileSync(path.join(repoRoot,"crates/noema-core/tests/fixtures/habitat-v0.4.0.noema.json"),"utf8");
+const legacyRestored=G.parseBundleJson(historical);
+assert.equal(legacyRestored.genome.seed_u64_hex,"0xBA9876543210FEDC");
+assert.equal(legacyRestored.genome.origin.Mutated.parent_seed,"18364758544493064721");
+assert.equal(legacyRestored.genome.species_name,"Mycellattice");
+assert.equal(legacyRestored.genome.legacy_version,2);
+assert.equal(legacyRestored.profile.custom_name,"Archive fixture");
+assert.equal(legacyRestored.profile.memories[0].timestamp_unix,1765000000);
+assert.equal(legacyRestored.profile.favorite,true);
+
+// Unknown schemas and generators must not silently downconvert on import.
+for (const edit of [
+  (b)=>b.schema="noema.specimen.v3",
+  (b)=>b.generator_version=99,
+  (b)=>b.genome.generator_version=99,
+]) {
+  const future=structuredClone(bundle);
+  edit(future);
+  assert.throws(()=>G.parseBundleJson(G.stringifyBundle(future)),/Unsupported NOEMA specimen/);
+}
 
 // 6. Rust numeric lineage seeds remain exact when larger than JS safe integers.
 const rawLineage = G.stringifyBundle(G.createSpecimenBundle(mutant)).replace('"parent_seed": "9223372036854775809"','"parent_seed": 9223372036854775809');
@@ -166,5 +189,32 @@ for(const expected of [activeSnapshot,collectionSnapshot]) {
   assert.deepEqual(G.createSpecimenBundle(recalled.genome,recalled.profile),expected);
   assert.match(popupElements.get("status-bar").textContent,/Restored saved DNA/);
 }
+
+// Opening an older popup must not autosave a fallback over newer browser DNA.
+const future=structuredClone(activeSnapshot);
+future.schema="noema.specimen.v3";
+const futureStorage={activeJson:G.stringifyBundle(future),collection:[],muted:true,volume:0.3};
+const originalStorage=JSON.stringify(futureStorage);
+let futureWrites=0;
+const safeElements=new Map();
+const futurePopup={
+  window:{NoemaGenome:G},
+  document:{
+    getElementById(id){if(!safeElements.has(id))safeElements.set(id,popupElement());return safeElements.get(id);},
+    createElement:popupElement,
+  },
+  chrome:{storage:{local:{
+    get(_keys, callback){callback({noema_habitat_state_v2:futureStorage});},
+    set(){futureWrites++;},
+  }}},
+};
+vm.createContext(futurePopup);
+vm.runInContext(fs.readFileSync(path.join(repoRoot,"extension/popup.js"),"utf8"),futurePopup);
+assert.match(safeElements.get("status-bar").textContent,/Saved data kept unchanged.*Unsupported/);
+safeElements.get("name-input").value="Temporary name";
+safeElements.get("btn-rename").listeners.click();
+assert.equal(futureWrites,0);
+assert.equal(JSON.stringify(futureStorage),originalStorage);
+assert.match(safeElements.get("status-bar").textContent,/This session is not saving/);
 
 console.log("PASS: Extension genome bundle, seed parsing, mutation, and crossbreeding tests passed.");

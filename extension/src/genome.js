@@ -794,8 +794,13 @@
     // Preserve 64-bit integer seed precision by quoting large `"seed": 12345...` numbers before JSON.parse
     const safeText = String(jsonText).replace(/"(seed|parent_seed|parent_a|parent_b)"\s*:\s*(\d+)/g, '"$1":"$2"');
     const obj = JSON.parse(safeText);
-    if (!obj || !obj.schema || !String(obj.schema).startsWith("noema.specimen.")) {
-      throw new Error("Unsupported NOEMA specimen schema");
+    if (!obj || obj.schema !== SPECIMEN_BUNDLE_SCHEMA) {
+      throw new Error("Unsupported NOEMA specimen schema; DNA was not opened");
+    }
+    for (const version of [obj.generator_version, obj.genome?.generator_version]) {
+      if (!Number.isInteger(version) || version < 1 || version > GENOME_VERSION) {
+        throw new Error("Unsupported NOEMA specimen generator; DNA was not opened");
+      }
     }
     let seedBig;
     if (obj.seed_hex) {
@@ -833,8 +838,8 @@
     if (needsMorph) {
       regen.morph = generateMorphology(seedBig, regen.topology, regen.symmetry);
       regen.legacy_version = regen.generator_version || 1;
-      regen.generator_version = GENOME_VERSION;
     }
+    regen.generator_version = GENOME_VERSION;
     validateMorphology(regen.morph);
     const profile = obj.profile || createDefaultProfile(regen);
     return { genome: regen, profile };

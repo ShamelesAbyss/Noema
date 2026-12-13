@@ -213,15 +213,33 @@ impl SpecimenBundle {
     pub fn from_json_str(json: &str) -> Result<Self, String> {
         let mut bundle: Self =
             serde_json::from_str(json).map_err(|e| format!("Invalid specimen JSON: {e}"))?;
-        if !bundle.schema.starts_with("noema.specimen.") {
-            return Err("Unsupported specimen schema".to_string());
+        bundle.validate_and_migrate()?;
+        Ok(bundle)
+    }
+
+    /// Accept the historical v2 envelope, but never reinterpret data from a
+    /// future generator as if it had this version's semantics.
+    pub fn validate_and_migrate(&mut self) -> Result<(), String> {
+        if self.schema != SPECIMEN_BUNDLE_SCHEMA {
+            return Err(format!(
+                "Unsupported specimen schema {:?}; DNA was not opened",
+                self.schema
+            ));
         }
-        if bundle.seed_hex != format_hex_seed(bundle.genome.seed) {
+        for version in [self.generator_version, self.genome.generator_version] {
+            if !(1..=GENOME_VERSION).contains(&version) {
+                return Err(format!(
+                    "Unsupported specimen generator {version}; DNA was not opened"
+                ));
+            }
+        }
+        if self.seed_hex != format_hex_seed(self.genome.seed) {
             return Err("Specimen seed_hex does not match genome seed".to_string());
         }
-        bundle.genome.migrate();
-        bundle.genome.validate_bounds();
-        Ok(bundle)
+        self.genome.migrate();
+        self.genome.validate_bounds();
+        self.generator_version = self.genome.generator_version;
+        Ok(())
     }
 
     pub fn to_json_pretty(&self) -> Result<String, String> {

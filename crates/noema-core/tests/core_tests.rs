@@ -133,3 +133,39 @@ fn specimen_bundle_roundtrip_preserves_identity_and_memories() {
     let restored_from_hex = SpecimenBundle::from_json_str(&hex_seed_json).unwrap();
     assert_eq!(restored_from_hex.genome, genome);
 }
+
+#[test]
+fn published_habitat_browser_dna_migrates_without_losing_identity() {
+    // Original tag v0.4.0 browser exporter, with fixed test profile timestamps.
+    let raw = include_str!("fixtures/habitat-v0.4.0.noema.json");
+    let raw_fields: serde_json::Value = serde_json::from_str(raw).unwrap();
+    let restored = SpecimenBundle::from_json_str(raw).unwrap();
+    assert_eq!(restored.genome.seed, 0xBA9876543210FEDC);
+    assert_eq!(
+        restored.genome.generator_version,
+        noema_core::GENOME_VERSION
+    );
+    assert_eq!(restored.genome.legacy_version, 2);
+    assert!(!restored.genome.morph.segments.is_empty());
+    assert_eq!(
+        restored.profile.custom_name.as_deref(),
+        Some("Archive fixture")
+    );
+    assert!(restored.profile.favorite);
+    assert_eq!(restored.profile.memories[0].timestamp_unix, 1_765_000_000);
+    assert_eq!(restored.genome.species_name, "Mycellattice");
+    let GenomeOrigin::Mutated { parent_seed, .. } = restored.genome.origin else {
+        panic!("Original parent was lost");
+    };
+    assert_eq!(parent_seed, 0xFEDCBA9876543211);
+    let pretty = restored.to_json_pretty().unwrap();
+    assert_eq!(SpecimenBundle::from_json_str(&pretty).unwrap(), restored);
+    for (field, value) in [
+        ("schema", serde_json::json!("noema.specimen.v3")),
+        ("generator_version", serde_json::json!(99)),
+    ] {
+        let mut candidate = raw_fields.clone();
+        candidate[field] = value;
+        assert!(SpecimenBundle::from_json_str(&candidate.to_string()).is_err());
+    }
+}

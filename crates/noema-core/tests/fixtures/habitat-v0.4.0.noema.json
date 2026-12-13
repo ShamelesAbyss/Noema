@@ -1,0 +1,115 @@
+{
+  "schema": "noema.specimen.v2",
+  "seed_hex": "0xBA9876543210FEDC",
+  "generator_version": 2,
+  "genome": {
+    "generator_version": 2,
+    "seed": 13445626791503920860,
+    "origin": {
+      "Mutated": {
+        "parent_seed": "18364758544493064721",
+        "rate": 0.44999998807907104
+      }
+    },
+    "species_name": "Mycellattice",
+    "glyph_tag": "~*ORPHIC*~",
+    "topology": "AsymmetricAutomaton",
+    "symmetry": "Asymmetric",
+    "primary_chamber": "HexFrame",
+    "secondary_chamber": "VesicleCluster",
+    "head_morphology": "CyclopsLens",
+    "dorsal_structure": "DorsalSpikes",
+    "material": "TranslucentGlass",
+    "locomotion": "ArticulatedGait",
+    "speed_mul": 1.4344350099563599,
+    "anatomy": {
+      "segment_count": 3,
+      "base_scale": 0.9403177499771118,
+      "taper_profile": 1,
+      "limb_pairs": 1,
+      "limb_reach": 49.836082458496094,
+      "limb_segments": 2,
+      "tendril_count": 2,
+      "tendril_nodes": 6,
+      "branch_depth": 2,
+      "colony_cores": 4,
+      "asymmetry_bias": -0.42550694942474365,
+      "oscillation_freq": 1.2543890476226807,
+      "bioluminescence": 0.8590790629386902
+    },
+    "palette": {
+      "primary": [
+        0.8825133442878723,
+        0.34536269307136536,
+        0.4169856905937195
+      ],
+      "secondary": [
+        0.5544958114624023,
+        0.7067296504974365,
+        0.6510929465293884
+      ],
+      "accent": [
+        0.5718523859977722,
+        0.2074877917766571,
+        0.9800000190734863
+      ],
+      "glow": [
+        1,
+        0.7398828268051147,
+        0.6638160347938538
+      ]
+    },
+    "capabilities": [
+      {
+        "kind": "SymbioticCommunicator",
+        "affinity": 0.8218895196914673
+      },
+      {
+        "kind": "WordPlucker",
+        "affinity": 0.7063151597976685
+      },
+      {
+        "kind": "CymaticSculptor",
+        "affinity": 0.7694351077079773
+      },
+      {
+        "kind": "ArcResonator",
+        "affinity": 0.7908472418785095
+      }
+    ],
+    "sonic": {
+      "root_freq": 134.56748962402344,
+      "scale_id": 5,
+      "fm_ratio": 2.7182817459106445,
+      "fm_brightness": 0.49664875864982605,
+      "timbre": "GlassBell",
+      "rhythm_density": 0.7442943453788757,
+      "chord_interval": 1.3333333730697632
+    }
+  },
+  "profile": {
+    "custom_name": "Archive fixture",
+    "favorite": true,
+    "created_at_unix": 1765000000,
+    "last_seen_unix": 1765000000,
+    "age_seconds": 0,
+    "growth_stage": 1,
+    "words_harvested": 0,
+    "habitats_visited": [],
+    "favorite_words": [],
+    "personality": {
+      "curiosity": 0.65,
+      "boldness": 0.5,
+      "sociability": 0.55,
+      "playfulness": 0.6,
+      "contemplation": 0.5
+    },
+    "memories": [
+      {
+        "timestamp_unix": 1765000000,
+        "kind": "genesis",
+        "detail": "Emergence of Mycellattice (Asymmetric Automaton) from 0xBA9876543210FEDC"
+      }
+    ]
+  }
+}

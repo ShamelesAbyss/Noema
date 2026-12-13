@@ -258,29 +258,33 @@ impl PersistenceStore {
     }
 
     fn decode_collection(&self, raw: &[u8]) -> Result<SavedCollection, String> {
-        serde_json::from_slice(raw).map_err(|e| {
+        let mut collection: SavedCollection = serde_json::from_slice(raw).map_err(|e| {
             format!(
                 "Invalid collection {}; left untouched. Check backup {}: {e}",
                 self.collection_path().display(),
                 self.collection_backup_path().display()
             )
-        })
+        })?;
+        for bundle in collection
+            .specimens
+            .iter_mut()
+            .chain(&mut collection.active_sanctuary)
+        {
+            bundle.validate_and_migrate().map_err(|error| {
+                format!(
+                    "Collection {} left untouched: {error}",
+                    self.collection_path().display()
+                )
+            })?;
+        }
+        Ok(collection)
     }
 
     pub fn load_collection(&self) -> Result<SavedCollection, String> {
         let Some(raw) = self.read_collection_file()? else {
             return Ok(SavedCollection::default());
         };
-        let mut col = self.decode_collection(&raw)?;
-        for b in col
-            .specimens
-            .iter_mut()
-            .chain(col.active_sanctuary.iter_mut())
-        {
-            b.genome.migrate();
-            b.genome.validate_bounds();
-        }
-        Ok(col)
+        self.decode_collection(&raw)
     }
 
     pub fn save_collection(&self, collection: &SavedCollection) -> Result<(), String> {
@@ -648,6 +652,34 @@ mod tests {
         assert!(store.save_collection(&SavedCollection::default()).is_err());
         assert!(!primary.exists());
         assert_eq!(fs::read(&backup).unwrap(), original);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn future_dna_blocks_autosave_without_touching_the_original_or_rotating_backup() {
+        let (store, dir) = isolated_store("future-collection");
+        for (label, version) in [("schema", 3), ("generator", 99)] {
+            let mut bundle = specimen(42);
+            if label == "schema" {
+                bundle.schema = format!("noema.specimen.v{version}");
+            } else {
+                bundle.genome.generator_version = version;
+            }
+            let source = SavedCollection {
+                active_sanctuary: vec![bundle],
+                ..SavedCollection::default()
+            };
+            let exact = serde_json::to_vec_pretty(&source).unwrap();
+            fs::write(store.collection_path(), &exact).unwrap();
+            assert!(store
+                .load_collection()
+                .err()
+                .unwrap()
+                .contains("Unsupported specimen"));
+            assert!(store.save_collection(&SavedCollection::default()).is_err());
+            assert_eq!(fs::read(store.collection_path()).unwrap(), exact);
+            assert!(!store.collection_backup_path().exists());
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
