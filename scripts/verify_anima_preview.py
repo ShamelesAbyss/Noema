@@ -344,6 +344,15 @@ for row in body_bench["results"]:
         assert k["witness"]["unchanged_scratch_capacity"]
     assert row["kernels"][2]["witness"]["injected_contact_impulses"] > 0
 (capture / "symphony-body-benchmark.json").write_bytes(body_bench_bytes)
+silence = json.loads((capture / "symphony-local-turns.json").read_bytes())
+assert silence["schema"] == "noema.turn-floor.v1" and silence["snapshot_count"] == 3
+t0, t1, t2 = silence["snapshots"]
+assert t0["playing_zones"] == 3 and sum(t0["served"]) == 6 and t0["served"] == t1["served"]
+assert all(t2["served"]) and t2["playing_zones"] == 1
+with wave.open(str(capture / "symphony-local-turns.wav"), "rb") as mix:
+    assert (mix.getnchannels(), mix.getsampwidth(), mix.getframerate(), mix.getnframes()) == (2,2,44100,220500)
+    pcm = struct.unpack("<441000h", mix.readframes(220500))
+    assert 400 < max(map(abs,pcm)) < 24000 and sum(abs(l-r)>80 for l,r in zip(pcm[::2],pcm[1::2])) > 1000
 pressure = json.loads((capture / "symphony-countervoice.json").read_bytes())
 assert pressure["schema"] == "noema.countervoice.v1" and pressure["transient_events"] > 500
 assert pressure["protected_voice_limit"] == 18 and pressure["pool_size"] == 48
@@ -364,7 +373,8 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-multiverse.json", capture / "symphony-onset-study.json",
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
                 capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
-                capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", *portraits, *genomes, brush])
+                capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", capture / "symphony-local-turns.json",
+                capture / "symphony-local-turns.wav", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

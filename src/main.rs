@@ -66,6 +66,12 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-local-turns") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
+        std::fs::create_dir_all(&path).expect("Create output directory");
+        creature::capture_turn_floor(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--audit-voice-pressure") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a JSON output path"));
         audio::capture_voice_pressure(&path);
@@ -250,6 +256,7 @@ async fn main() {
     let mut modal = ModalInput::None;
     let mut modal_buffer = String::new();
     let mut show_inspector = false;
+    let mut turn_floor = noema_core::turn_floor::TurnFloor::default();
     let mut show_gallery = false;
     let mut show_lineage = false;
     let mut show_settings = false;
@@ -1083,7 +1090,14 @@ async fn main() {
                 peer,
             );
         }
-        interact_with_peers(&mut crawlers, &audio, cam_target, camera_half_w);
+        turn_floor.advance(dt.min(0.033));
+        interact_with_peers(
+            &mut crawlers,
+            &mut turn_floor,
+            &audio,
+            cam_target,
+            camera_half_w,
+        );
 
         audio.update_drone(
             &crawlers[focal_idx].genome.sonic,
@@ -1428,6 +1442,7 @@ async fn main() {
                     creature::capture_rhythm(std::path::Path::new(out_dir));
                     creature::capture_palimpsest(std::path::Path::new(out_dir));
                     creature::capture_symphony(std::path::Path::new(out_dir));
+                    creature::capture_turn_floor(std::path::Path::new(out_dir));
                     audio::capture_voice_pressure(
                         &std::path::Path::new(out_dir).join("symphony-countervoice.json"),
                     );

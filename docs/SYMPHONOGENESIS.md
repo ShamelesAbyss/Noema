@@ -320,3 +320,19 @@ actual renderer synth and verifies six individually measured onsets
 through 961 ms. A separate regression verifies the complete-turn
 rejection rule and the independent one-slot mute/update lane. No synth
 polyphony, queue, or audio gain limits increased.
+
+### Negative Space · one conversation per nearby zone
+
+The Sanctuary now lends an encounter a short local quiet interval. A
+neighboring pair waits instead of talking over it, while up to three
+distant zones may still sound at once. Contacts and ordinary habitat music
+continue. A waiting pair does not spend its encounter cooldown until it
+gets a turn; the floor has a fixed three-slot budget and never queues up
+past calls. This deliberately conservative geometry is not an optimal or
+fair global scheduler.
+
+The native proof places eight specimens in matched pairs: three disjoint
+pairs play first, while the near fourth pair waits until the first floor
+expires. The WAV is the real peer mixer output. Timeout and range tests
+keep the rule from permanently blocking either case; the 1.02 s hold is
+slightly longer than the longest scheduled two-party exchange.

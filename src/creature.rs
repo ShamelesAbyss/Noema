@@ -16,6 +16,7 @@ use noema_core::propulsion::Propulsion;
 use noema_core::rhythm::{self, Cadence, Listening};
 use noema_core::temperament::{AuditoryContext, TinyBrain, HIDDEN};
 use noema_core::trust::{Claim, TrialStep, VoiceTrial, VoiceTrust};
+use noema_core::turn_floor::TurnFloor;
 use noema_core::{
     BodyRig, CapabilityKind, Genome, OrganismProfile, SpecimenBundle, Vec2 as CoreVec2,
     FOUNDING_CATALOG_COUNT,
@@ -1476,6 +1477,7 @@ impl Crawler {
 /// Coordinates peer-to-peer spatial awareness, harmonic encounters, and symbiotic filaments.
 pub fn interact_with_peers(
     crawlers: &mut [Crawler],
+    floor: &mut TurnFloor,
     audio: &SoundEngine,
     cam_center: MqVec2,
     cam_half_w: f32,
@@ -1513,7 +1515,9 @@ pub fn interact_with_peers(
                     .has_capability(CapabilityKind::SymbioticCommunicator)
                     .is_some();
 
-                if a_comm || b_comm || dist < 140.0 {
+                if (a_comm || b_comm || dist < 140.0)
+                    && floor.admit(to_core(pos_a.lerp(pos_b, 0.5)))
+                {
                     let (ar, ag, ab) = crawlers[i].glow_rgb();
                     let (br, bg, bb) = crawlers[j].glow_rgb();
                     let col = ((ar + br) * 0.5, (ag + bg) * 0.5, (ab + bb) * 0.5);
@@ -1642,6 +1646,55 @@ fn wayfinder_fixture(page: &KnowledgeWeb) -> (Crawler, Crawler, MqVec2) {
         receiver.voice_evidence(0.1, &positions, Some(page.revision));
     }
     (receiver, sender, landmark)
+}
+
+pub(crate) fn capture_turn_floor(out: &std::path::Path) {
+    let mut crawlers = [0., 44., 104., 148., -550., -505., 560., 604.]
+        .into_iter()
+        .map(|x| Crawler::from_seed(334, MqVec2::new(x, 0.)))
+        .collect::<Vec<_>>();
+    let mut floor = TurnFloor::default();
+    let mut snapshots = Vec::new();
+    crate::audio::capture_brush(
+        &out.join("symphony-local-turns.wav"),
+        |audio, frame, rate| {
+            if frame == rate / 4 || frame == rate * 3 / 4 || frame == rate * 3 / 2 {
+                interact_with_peers(&mut crawlers, &mut floor, audio, MqVec2::ZERO, 780.);
+                snapshots.push(
+                    serde_json::json!({"frame":frame,"playing_zones":floor.occupancy(),
+                "served":crawlers.iter().map(|c| c.encounter_cooldown>0.).collect::<Vec<_>>() }),
+                );
+            }
+            if frame.is_multiple_of(rate / 100) {
+                floor.advance(0.01);
+            }
+        },
+    )
+    .expect("Render actual peer calls under the local turn budget");
+    assert_eq!(snapshots.len(), 3);
+    assert_eq!(snapshots[0]["playing_zones"], 3);
+    assert_eq!(
+        snapshots[0]["served"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v.as_bool() == Some(true))
+            .count(),
+        6
+    );
+    assert_eq!(snapshots[1]["served"], snapshots[0]["served"]);
+    assert!(snapshots[2]["served"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v.as_bool() == Some(true)));
+    let report = serde_json::json!({"schema":"noema.turn-floor.v1","snapshot_count":3,
+        "snapshots":snapshots,"policy":"nearby callers wait without acquiring their cooldown; disjoint distant zones may overlap"});
+    std::fs::write(
+        out.join("symphony-local-turns.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
 }
 
 pub(crate) fn capture_aural_field(out: &std::path::Path) {

@@ -26,6 +26,7 @@ pub mod rng;
 pub mod signal_lab;
 pub mod temperament;
 pub mod trust;
+pub mod turn_floor;
 pub mod vec2;
 pub mod wave_language;
 pub mod wave_onset;
