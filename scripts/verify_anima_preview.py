@@ -186,6 +186,13 @@ with wave.open(str(capture / "anima-contact-choir.wav"), "rb") as choir:
     pcm = struct.unpack("<441000h", choir.readframes(220500))
     assert 400 < max(map(abs,pcm)) < 24000
     assert sum(abs(l-r)>120 for l,r in zip(pcm[::2],pcm[1::2])) > 1500
+with wave.open(str(capture / "anima-tone-exchange.wav"), "rb") as tones:
+    assert (tones.getnchannels(), tones.getsampwidth(), tones.getframerate(), tones.getnframes()) == (2,2,44100,220500)
+    pcm = struct.unpack("<441000h", tones.readframes(220500))
+    assert 400 < max(map(abs,pcm)) < 20000
+    assert sum(abs(l-r)>120 for l,r in zip(pcm[::2],pcm[1::2])) > 1800
+    first = pcm[44100:49000]
+    assert sum(abs(p) for p in first[::2]) > sum(abs(p) for p in first[1::2])
 with wave.open(str(capture / "anima-encounter-duets.wav"), "rb") as audio:
     assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) == (2, 2, 44_100)
     assert audio.getnframes() == 7 * 44_100
@@ -220,7 +227,7 @@ with wave.open(str(brush), "rb") as sample:
     assert 850 < max(map(abs, pcm)) < 24_000
     assert sum(abs(l-r) > 170 for l,r in zip(pcm[::2],pcm[1::2])) > 2000
 files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
-                capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav",
+                capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,

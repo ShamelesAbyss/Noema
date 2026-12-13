@@ -2,6 +2,7 @@
 //! It is not trained, has no external inputs, and writes no new save fields.
 use crate::{
     behavior::{choose_shaped, Intent, Opportunity},
+    phoneme::{Cue, Heard},
     rng::SplitMix64,
     Genome, PersonalityVector, Vec2,
 };
@@ -15,6 +16,8 @@ pub struct TinyBrain {
     key: u64,
     sensors: [[f32; INPUTS + 1]; HIDDEN],
     projections: [[f32; HIDDEN + 1]; OUTPUTS],
+    ear: [[f32; 3]; HIDDEN],
+    voice: [[f32; HIDDEN + 1]; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,10 +68,18 @@ impl TinyBrain {
         let projections = std::array::from_fn(|i| {
             std::array::from_fn(|j| coefficient(193 + i * (HIDDEN + 1) + j, &mut seed))
         });
+        let ear = std::array::from_fn(|i| {
+            std::array::from_fn(|j| coefficient(319 + i * 3 + j, &mut seed))
+        });
+        let voice = std::array::from_fn(|i| {
+            std::array::from_fn(|j| coefficient(421 + i * (HIDDEN + 1) + j, &mut seed))
+        });
         Self {
             key: g.seed,
             sensors,
             projections,
+            ear,
+            voice,
         }
     }
 
@@ -92,6 +103,46 @@ impl TinyBrain {
         prior: Intent,
         ordinal: u64,
     ) -> Choice {
+        self.choose_heard(age, p, env, prior, ordinal, None)
+    }
+
+    pub fn sound_cue(&self, intent: Intent, hidden: [f32; HIDDEN]) -> Cue {
+        let anchor = match intent {
+            Intent::Rest => Cue::Settle,
+            Intent::Explore | Intent::Revisit => Cue::Invite,
+            _ => Cue::Greet,
+        };
+        Cue::ALL
+            .into_iter()
+            .max_by(|&a, &b| {
+                let score = |cue: Cue| {
+                    let weights = self.voice[cue.index()];
+                    let learned = squash(
+                        hidden
+                            .into_iter()
+                            .zip(weights)
+                            .map(|(v, w)| if v.is_finite() { v * w } else { 0. })
+                            .sum::<f32>()
+                            + weights[HIDDEN],
+                    );
+                    learned * 0.53 + if cue == anchor { 0.42 } else { 0. }
+                };
+                score(a).total_cmp(&score(b))
+            })
+            .unwrap_or(anchor)
+    }
+
+    pub fn choose_heard(
+        &self,
+        age: f64,
+        p: PersonalityVector,
+        env: Opportunity,
+        prior: Intent,
+        ordinal: u64,
+        heard: Option<Heard>,
+    ) -> Choice {
+        let channels = heard.map_or([0.; 3], Heard::channels);
+        let lexical_bias = heard.map_or([0.; 5], Heard::biases);
         let age = if age.is_finite() { age.max(0.) } else { 0. };
         let phase = (age / (19.0 + (self.key & 15) as f64)).fract() as f32;
         let peer = env
@@ -119,7 +170,13 @@ impl TinyBrain {
                     .zip(self.sensors[i])
                     .map(|(x, w)| (2. * x - 1.) * w)
                     .sum::<f32>()
-                    + self.sensors[i][INPUTS],
+                    + self.sensors[i][INPUTS]
+                    + channels
+                        .into_iter()
+                        .zip(self.ear[i])
+                        .map(|(x, w)| x * w)
+                        .sum::<f32>()
+                        * 0.76,
             )
         });
         let values: [f32; OUTPUTS] = std::array::from_fn(|i| {
@@ -132,7 +189,7 @@ impl TinyBrain {
                     + self.projections[i][HIDDEN],
             )
         });
-        let bias = std::array::from_fn(|i| values[i] * 0.28);
+        let bias = std::array::from_fn(|i| values[i] * 0.28 + lexical_bias[i]);
         let turn = (values[5] + values[6] * 0.34) * 2.8;
         let base = (SplitMix64::mix_u64(self.key ^ ordinal.wrapping_mul(0xc32d_0e9a_76b8_cd43))
             >> 40) as f32
@@ -228,5 +285,22 @@ mod tests {
             }
         }
         assert!(intents.len() >= 3, "same scene choices {intents:?}");
+    }
+
+    #[test]
+    fn heard_pitch_channels_change_hidden_state_without_inventing_targets() {
+        let g = Form::Mantis.generate(93);
+        let brain = TinyBrain::from_genome(&g);
+        let p = OrganismProfile::new_for_genome(&g, 1).personality;
+        let env = Opportunity::default();
+        let initial = brain.choose(7., p, env, Intent::Drift, 12);
+        let heard = Heard::from_notes(Cue::Invite.encode(220.), 30.).unwrap();
+        let answer = brain.choose_heard(7., p, env, Intent::Drift, 12, Some(heard));
+        assert_ne!(initial.hidden, answer.hidden);
+        assert!(matches!(answer.intent, Intent::Rest | Intent::Drift));
+        assert_eq!(
+            initial,
+            brain.choose_heard(7., p, env, Intent::Drift, 12, None)
+        );
     }
 }

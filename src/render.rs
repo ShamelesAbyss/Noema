@@ -1246,6 +1246,18 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
         draw_circle_lines(out.x, out.y, 5.5, 1.0, Color::new(0.73, 0.94, 1.0, 0.86));
         cy += 21.;
     }
+    if cy + 14.0 < y + panel_h && (crawler.last_call.is_some() || crawler.last_heard.is_some()) {
+        let sent = crawler.last_call.map_or("...", |(cue, _)| cue.label());
+        let heard = crawler.last_heard.map_or("...", |(cue, _)| cue.label());
+        draw_text(
+            format!("TONES / sent: {sent} / heard: {heard}"),
+            x + 14.0,
+            cy + 2.0,
+            12.0,
+            Color::new(0.62, 0.92, 0.93, 1.0),
+        );
+        cy += 15.0;
+    }
     cy += 6.0;
     draw_text(
         "MODULAR CAPABILITIES:",

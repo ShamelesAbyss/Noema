@@ -9,6 +9,7 @@ pub mod habitat;
 pub mod lineage;
 pub mod microfauna;
 pub mod morph;
+pub mod phoneme;
 pub mod profile;
 pub mod propulsion;
 pub mod resonance;

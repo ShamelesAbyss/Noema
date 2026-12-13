@@ -169,3 +169,11 @@ Every native companion gets a bounded, deterministic 12-input / six-hidden-node 
 ## Spectral Weave · Close-range rendering
 
 Primary wing veins, joints and outline topology stay visible while secondary veins, tendons, nested organ rings, and optical halos fade in continuously with projected size. In close views, moving wing foils carry thin angle-dependent cyan/violet/amber glints. Their stroke is the same oscillator used for Living Gait, and contact coordinates still match the underlying wing. The body contours gain direction-based rim highlights, with no opaque surface or changes to DNA. Compact views avoid the additional panes. F1 reports wall-frame pacing; the benchmark uses the same controlled moving-camera scene and separately times the optional atmosphere.
+
+## Harmonic Signals · A tiny audible vocabulary
+
+Companions can encode three local signals as interval patterns: a greeting, an invitation to investigate, and a settling sound. The receiver decodes actual relative tone frequencies, not the sender's intended label. Distance weakens reception; valid short-lived signals add three acoustic inputs to Tiny Brain and can bias its next choice. Three added voice outputs choose a call to suit its intent and hidden state. An answer may echo or respond differently; a faraway neighbor may not answer at all. These are simulated signals, not speech, microphone input, network traffic or an external AI protocol.
+
+Existing sonic DNA and the selected body chamber vary the register, timing and FM color. Calls light the actual chamber and its playable points; the answering body pulses in time with its scheduled notes. Each phrase is bounded to three notes and both speakers use one audio queue entry, respecting mute and volume. The existing native duets still occur between certain encounters. Sound and light are coupled to the behavior; muting only the audio does not prevent the creatures from hearing each other internally. Manual waypoints still win. No new DNA/save fields or browser permissions.
+
+Use `noema --capture-tone-exchange <file.wav>` to capture the production contact route with three handoff situations. The software fixture verifies that heard cues match encoded tones and that a resting listener answers with a settling cue.

@@ -65,6 +65,11 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-tone-exchange") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a WAV path"));
+        creature::capture_tone_exchange(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-minds") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a Tiny Brain PNG path"));
         creature::capture_minds(&path);
@@ -1344,6 +1349,9 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    creature::capture_tone_exchange(
+                        &std::path::Path::new(out_dir).join("anima-tone-exchange.wav"),
+                    );
                     creature::capture_minds(
                         &std::path::Path::new(out_dir).join("anima-tiny-brain.png"),
                     );

@@ -33,6 +33,7 @@ enum AudioEvent {
         noise_mix: f32,
     },
     Duet([VoiceSignal; 2]),
+    ToneExchange([VoiceSignal; 3], Option<[VoiceSignal; 3]>),
     SetDroneMood {
         root_freq: f32,
         fm_ratio: f32,
@@ -445,6 +446,12 @@ impl TactileSynthSource {
                         self.next_voice = (self.next_voice + 1) % self.voices.len();
                     }
                 }
+                AudioEvent::ToneExchange(call, reply) => {
+                    for signal in call.into_iter().chain(reply.into_iter().flatten()) {
+                        self.voices[self.next_voice].start(self.sample_rate, signal);
+                        self.next_voice = (self.next_voice + 1) % self.voices.len();
+                    }
+                }
                 AudioEvent::SetDroneMood {
                     root_freq,
                     fm_ratio,
@@ -760,6 +767,48 @@ impl SoundEngine {
             if submitted.is_ok() && matches!(kind, NodeSoundKind::Footstep) {
                 let _ = tx.try_send(gait_voice(sonic, pitch_idx, pan, intensity));
             }
+        }
+    }
+
+    pub(crate) fn tone_exchange(
+        &self,
+        call: (&SonicGenome, f32, noema_core::phoneme::Phrase),
+        answer: Option<(&SonicGenome, f32, noema_core::phoneme::Phrase)>,
+    ) {
+        if self.muted || self.master_volume <= 0.001 {
+            return;
+        }
+        let voice = |(tone, pan, phrase): (&SonicGenome, f32, noema_core::phoneme::Phrase),
+                     start: u16| {
+            let (fm, index, noise) = match tone.timbre {
+                TimbreFamily::GlassBell => (2.0, 1.1, 0.014),
+                TimbreFamily::ChitinPercussion => (1.41, 1.8, 0.075),
+                TimbreFamily::HarmonicPad => (1.0, 0.58, 0.009),
+                TimbreFamily::CrystallinePluck => (1.618, 1.25, 0.020),
+                TimbreFamily::SubResonator => (0.5, 0.71, 0.022),
+                TimbreFamily::WindFilament => (1.5, 0.65, 0.10),
+            };
+            std::array::from_fn(|i| {
+                let freq = phrase.notes[i].clamp(85., 900.);
+                VoiceSignal {
+                    freq,
+                    freq_end: freq,
+                    pan: pan.clamp(-0.87, 0.87),
+                    amplitude: 0.105 - i as f32 * 0.010,
+                    decay_sec: if i == 2 { 0.19 } else { 0.12 },
+                    fm_index: index * finite_clamp(tone.fm_brightness, 0.42, 1.52, 0.9),
+                    fm_ratio: fm,
+                    noise_mix: noise,
+                    delay_ms: start.saturating_add(i as u16 * phrase.spacing_ms),
+                }
+            })
+        };
+        if let Some(tx) = &self.tx {
+            let sleep = call.2.spacing_ms.saturating_mul(2).saturating_add(225);
+            let _ = tx.try_send(AudioEvent::ToneExchange(
+                voice(call, 0),
+                answer.map(|a| voice(a, sleep)),
+            ));
         }
     }
 

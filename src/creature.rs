@@ -5,6 +5,7 @@ use crate::web::{KnowledgeWeb, WordState, WordStyle};
 use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
 use noema_core::behavior::{approach_edge, Intent, Opportunity};
+use noema_core::phoneme::{self, Cue, Heard};
 use noema_core::propulsion::Propulsion;
 use noema_core::temperament::{TinyBrain, HIDDEN};
 use noema_core::{
@@ -55,6 +56,14 @@ pub struct SymbioticLink {
 const SENSORY_SLOTS: usize =
     noema_core::morph::MAX_PHYSICAL_APPENDAGES * noema_core::expression::TERMINAL_EDGE_CAPACITY;
 
+struct ChimeVisual {
+    cue: Cue,
+    chamber: usize,
+    remaining: f32,
+    spacing: f32,
+    note: usize,
+}
+
 pub struct Crawler {
     pub(crate) sensory_light: [f32; SENSORY_SLOTS],
     pub(crate) organ_light:
@@ -72,6 +81,12 @@ pub struct Crawler {
     brain: TinyBrain,
     brain_tick: u64,
     pub(crate) thought: [f32; HIDDEN],
+    heard: Option<(Heard, f32)>,
+    pending_chime: Option<ChimeVisual>,
+    pending_hear: Option<([f32; 3], f32, f32)>,
+    pub(crate) last_call: Option<(Cue, f32)>,
+    pub(crate) last_heard: Option<(Cue, f32)>,
+    exchanges: u32,
     guided_for: f32,
     pub phase: f32,
     pub action_cooldown: f32,
@@ -188,6 +203,12 @@ impl Crawler {
             brain,
             brain_tick: 0,
             thought: [0.; HIDDEN],
+            heard: None,
+            pending_chime: None,
+            pending_hear: None,
+            last_call: None,
+            last_heard: None,
+            exchanges: 0,
             organ_light: [0.0; noema_core::morph::MAX_SEGMENTS * noema_core::resonance::MAX_ORGANS],
             wing_light: [0.0; 24],
             sensory_light: [0.0; SENSORY_SLOTS],
@@ -290,6 +311,80 @@ impl Crawler {
         }
     }
 
+    fn light_note(&mut self, cue: Cue, chamber: usize, note: usize) {
+        self.last_call = Some((cue, 2.8));
+        if let Some(node) = self.rig.nodes.get_mut(chamber) {
+            node.excite = 0.92;
+        }
+        let index = chamber * noema_core::resonance::MAX_ORGANS + note;
+        if let Some(port) = self.organ_light.get_mut(index) {
+            *port = 1.0;
+        }
+    }
+
+    fn pulse_phrase(&mut self, cue: Cue, phrase: phoneme::Phrase, delay: f32) {
+        let spacing = phrase.spacing_ms as f32 / 1000.0;
+        let mut pulse = ChimeVisual {
+            cue,
+            chamber: phrase.chamber,
+            remaining: delay,
+            spacing,
+            note: 0,
+        };
+        if delay <= 0.0 {
+            self.light_note(cue, phrase.chamber, 0);
+            pulse.note = 1;
+            pulse.remaining = spacing;
+        }
+        self.pending_chime = Some(pulse);
+    }
+
+    fn hear(&mut self, notes: [f32; 3], dist: f32) -> Option<Heard> {
+        let heard = Heard::from_notes(notes, dist)?;
+        self.heard = Some((heard, 2.6));
+        self.last_heard = Some((heard.cue, 3.0));
+        if self.guided_for <= 0.0 {
+            self.wander_timer = self.wander_timer.min(0.45);
+        }
+        Some(heard)
+    }
+
+    fn tick_signals(&mut self, dt: f32) {
+        for shown in [&mut self.last_call, &mut self.last_heard] {
+            if let Some((_, remaining)) = shown {
+                *remaining -= dt;
+                if *remaining <= 0.0 {
+                    *shown = None;
+                }
+            }
+        }
+        if let Some((_, remaining)) = &mut self.heard {
+            *remaining -= dt;
+            if *remaining <= 0.0 {
+                self.heard = None;
+            }
+        }
+        if let Some((notes, distance, remaining)) = self.pending_hear {
+            if remaining <= dt {
+                self.pending_hear = None;
+                self.hear(notes, distance);
+            } else {
+                self.pending_hear = Some((notes, distance, remaining - dt));
+            }
+        }
+        if let Some(mut pulse) = self.pending_chime.take() {
+            pulse.remaining -= dt;
+            if pulse.remaining <= 0.0 {
+                self.light_note(pulse.cue, pulse.chamber, pulse.note);
+                pulse.note += 1;
+                pulse.remaining += pulse.spacing;
+            }
+            if pulse.note < 3 {
+                self.pending_chime = Some(pulse);
+            }
+        }
+    }
+
     fn ready_for_autonomy(&self) -> bool {
         self.guided_for <= 0.0 && self.wander_timer <= 0.0
     }
@@ -324,7 +419,7 @@ impl Crawler {
                         .iter()
                         .any(|name| name.eq_ignore_ascii_case(&word.clean_word))
             });
-        let choice = self.brain.choose(
+        let choice = self.brain.choose_heard(
             self.profile.age_seconds,
             self.profile.personality,
             Opportunity {
@@ -335,6 +430,10 @@ impl Crawler {
             },
             self.intent,
             self.brain_tick,
+            self.heard.map(|(mut cue, left)| {
+                cue.strength *= (left / 2.6).clamp(0.0, 1.0);
+                cue
+            }),
         );
         self.brain_tick = self.brain_tick.wrapping_add(1);
         self.thought = choice.hidden;
@@ -380,6 +479,7 @@ impl Crawler {
         nearest_peer: Option<MqVec2>,
     ) {
         let dt_c = dt.min(0.033);
+        self.tick_signals(dt_c);
         let now_unix = unix_timestamp_now();
         self.profile.age_seconds += dt_c as f64;
         self.profile.last_seen_unix = now_unix;
@@ -1165,15 +1265,91 @@ pub fn interact_with_peers(
                     crawlers[j].profile.record_encounter(&name_a, now_unix);
 
                     let pan = |x: f32| (x - cam_center.x) / cam_half_w.max(200.0);
-                    audio.encounter(
-                        (&crawlers[i].genome, pan(pos_a.x)),
-                        (&crawlers[j].genome, pan(pos_b.x)),
-                        1.0 - dist / 240.0,
-                    );
+                    let (left, right) = crawlers.split_at_mut(j);
+                    let a = &mut left[i];
+                    let b = &mut right[0];
+                    let cycle = a.exchanges.wrapping_add(b.exchanges);
+                    a.exchanges = a.exchanges.wrapping_add(1);
+                    if cycle % 5 == 4 {
+                        // The earlier musical duets still play on some encounters.
+                        audio.encounter(
+                            (&a.genome, pan(pos_a.x)),
+                            (&b.genome, pan(pos_b.x)),
+                            1.0 - dist / 240.0,
+                        );
+                    } else if cycle.is_multiple_of(2) {
+                        exchange_tones(a, b, dist, pan(pos_a.x), pan(pos_b.x), audio);
+                    } else {
+                        exchange_tones(b, a, dist, pan(pos_b.x), pan(pos_a.x), audio);
+                    }
                 }
             }
         }
     }
+}
+
+fn exchange_tones(
+    a: &mut Crawler,
+    b: &mut Crawler,
+    dist: f32,
+    pan_a: f32,
+    pan_b: f32,
+    audio: &SoundEngine,
+) {
+    let cue = a.brain.sound_cue(a.intent, a.thought);
+    let call = phoneme::compose(&a.genome, cue, a.thought[2]);
+    a.pulse_phrase(cue, call, 0.0);
+    let reply = b
+        .hear(call.notes, dist)
+        .and_then(|heard| phoneme::answer(heard, b.intent, b.thought[4]))
+        .map(|cue| {
+            let phrase = phoneme::compose(&b.genome, cue, b.thought[4]);
+            // The answer is sampled by the first creature's listener, too.
+            let starts = (2 * call.spacing_ms + 225) as f32 / 1000.;
+            b.pulse_phrase(cue, phrase, starts);
+            a.pending_hear = Some((
+                phrase.notes,
+                dist,
+                starts + phrase.spacing_ms as f32 * 0.002,
+            ));
+            phrase
+        });
+    audio.tone_exchange(
+        (&a.genome.sonic, pan_a, call),
+        reply.map(|p| (&b.genome.sonic, pan_b, p)),
+    );
+}
+
+pub(crate) fn capture_tone_exchange(path: &std::path::Path) {
+    let mut a = Crawler::from_seed(711, MqVec2::new(-75., 0.));
+    let mut b = Crawler::from_seed(142, MqVec2::new(66., 16.));
+    let exchanges = [
+        (Intent::Explore, Intent::Drift),
+        (Intent::Socialize, Intent::Revisit),
+        (Intent::Rest, Intent::Rest),
+    ];
+    let mut calls = Vec::new();
+    crate::audio::capture_brush(path, |audio, frame, rate| {
+        let start = rate / 3;
+        let spacing = rate * 13 / 10;
+        if frame >= start && (frame - start).is_multiple_of(spacing) {
+            let i = ((frame - start) / spacing) as usize;
+            if let Some(&(intent_a, intent_b)) = exchanges.get(i) {
+                a.intent = intent_a;
+                b.intent = intent_b;
+                exchange_tones(&mut a, &mut b, 134., -0.65, 0.63, audio);
+                calls.push((
+                    a.last_call.unwrap().0,
+                    b.last_heard.unwrap().0,
+                    b.pending_chime.as_ref().unwrap().cue,
+                ));
+            }
+        }
+    })
+    .expect("Render real native exchange");
+    assert_eq!(calls.len(), exchanges.len());
+    assert!(calls.iter().all(|(call, heard, _)| call == heard));
+    assert_eq!(calls[2].2, Cue::Settle);
 }
 
 #[cfg(test)]
@@ -1206,5 +1382,18 @@ mod tests {
         assert_eq!(c.target_pos, target);
         c.guided_for = 0.0;
         assert!(c.ready_for_autonomy());
+    }
+
+    #[test]
+    fn received_phrases_expire_and_dont_override_a_manual_waypoint() {
+        let mut c = Crawler::from_seed(142, MqVec2::ZERO);
+        let destination = MqVec2::new(80., 30.);
+        c.guide_to(destination);
+        assert!(c.hear(Cue::Invite.encode(220.), 100.).is_some());
+        assert_eq!(c.target_pos, destination);
+        assert!(!c.ready_for_autonomy());
+        c.tick_signals(3.1);
+        assert!(c.heard.is_none() && c.last_heard.is_none());
+        assert!(c.hear(Cue::Invite.encode(220.), 300.).is_none());
     }
 }
