@@ -59,6 +59,7 @@ struct VoiceSignal {
 
 const MAX_QUEUED_VOICES: usize = 64;
 const VOICE_EVENTS_PER_FRAME: usize = 8;
+const PROTECTED_TURN_LIMIT: usize = 18;
 
 fn finite_clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_finite() {
@@ -287,6 +288,7 @@ fn encounter_voices(a: (&Genome, f32), b: (&Genome, f32), closeness: f32) -> [Vo
 #[derive(Clone, Copy)]
 struct Voice {
     active: bool,
+    protected_turn: bool,
     delay_frames: u32,
     phase: f32,
     mod_phase: f32,
@@ -308,6 +310,7 @@ impl Default for Voice {
     fn default() -> Self {
         Self {
             active: false,
+            protected_turn: false,
             delay_frames: 0,
             phase: 0.0,
             mod_phase: 0.0,
@@ -331,6 +334,7 @@ impl Voice {
     fn start(&mut self, rate: u32, signal: VoiceSignal) {
         let sr = rate as f32;
         self.active = true;
+        self.protected_turn = false;
         // Longest legitimate turn = 368 ms call + 225 ms pause + 368 ms reply.
         // Bound scheduling without collapsing separate notes in a slow answer.
         self.delay_frames = rate.saturating_mul(u32::from(signal.delay_ms.min(1000))) / 1000;
@@ -406,17 +410,80 @@ impl TactileSynthSource {
         }
     }
 
-    fn process_events(&mut self) {
-        // A busy Sanctuary must not grow memory without bound or starve the callback.
-        // The independent one-slot mood queue lets mute through even during a touch burst.
-        for evt in self
-            .mood_rx
-            .try_iter()
-            .take(1)
-            .chain(self.rx.try_iter().take(VOICE_EVENTS_PER_FRAME))
+    fn start_transient(&mut self, signal: VoiceSignal) {
+        if let Some(i) = (0..self.voices.len())
+            .map(|offset| (self.next_voice + offset) % self.voices.len())
+            .find(|&i| !self.voices[i].active || !self.voices[i].protected_turn)
         {
-            match evt {
-                AudioEvent::TriggerVoice {
+            self.voices[i].start(self.sample_rate, signal);
+            self.next_voice = (i + 1) % self.voices.len();
+        }
+    }
+
+    fn start_exchange(&mut self, call: [VoiceSignal; 3], reply: Option<[VoiceSignal; 3]>) {
+        let count = if reply.is_some() { 6 } else { 3 };
+        let reserved = self
+            .voices
+            .iter()
+            .filter(|v| v.active && v.protected_turn)
+            .count();
+        if reserved + count > PROTECTED_TURN_LIMIT {
+            return;
+        }
+        let mut chosen = [0; 6];
+        let mut len = 0;
+        // Reserve the entire turn before starting any note. Prefer silent
+        // slots; evict incidental transients only when needed.
+        for idle in [true, false] {
+            for offset in 0..self.voices.len() {
+                if len == count {
+                    break;
+                }
+                let i = (self.next_voice + offset) % self.voices.len();
+                let v = &self.voices[i];
+                if (idle && !v.active) || (!idle && v.active && !v.protected_turn) {
+                    chosen[len] = i;
+                    len += 1;
+                }
+            }
+        }
+        if len != count {
+            return;
+        }
+        for (index, signal) in chosen
+            .into_iter()
+            .zip(call.into_iter().chain(reply.into_iter().flatten()))
+        {
+            self.voices[index].start(self.sample_rate, signal);
+            self.voices[index].protected_turn = true;
+            self.next_voice = (index + 1) % self.voices.len();
+        }
+    }
+
+    fn process_events(&mut self) {
+        // The one-slot mood queue is independent of the bounded note queue.
+        if let Ok(event) = self.mood_rx.try_recv() {
+            self.process_event(event);
+        }
+        for _ in 0..VOICE_EVENTS_PER_FRAME {
+            let Ok(event) = self.rx.try_recv() else { break };
+            self.process_event(event);
+        }
+    }
+
+    fn process_event(&mut self, evt: AudioEvent) {
+        match evt {
+            AudioEvent::TriggerVoice {
+                freq,
+                freq_end,
+                pan,
+                amplitude,
+                decay_sec,
+                fm_index,
+                fm_ratio,
+                noise_mix,
+            } => {
+                self.start_transient(VoiceSignal {
                     freq,
                     freq_end,
                     pan,
@@ -425,50 +492,29 @@ impl TactileSynthSource {
                     fm_index,
                     fm_ratio,
                     noise_mix,
-                } => {
-                    self.voices[self.next_voice].start(
-                        self.sample_rate,
-                        VoiceSignal {
-                            freq,
-                            freq_end,
-                            pan,
-                            amplitude,
-                            decay_sec,
-                            fm_index,
-                            fm_ratio,
-                            noise_mix,
-                            delay_ms: 0,
-                        },
-                    );
-                    self.next_voice = (self.next_voice + 1) % self.voices.len();
+                    delay_ms: 0,
+                });
+            }
+            AudioEvent::Duet(voices) => {
+                for signal in voices {
+                    self.start_transient(signal);
                 }
-                AudioEvent::Duet(voices) => {
-                    for signal in voices {
-                        self.voices[self.next_voice].start(self.sample_rate, signal);
-                        self.next_voice = (self.next_voice + 1) % self.voices.len();
-                    }
-                }
-                AudioEvent::ToneExchange(call, reply) => {
-                    for signal in call.into_iter().chain(reply.into_iter().flatten()) {
-                        self.voices[self.next_voice].start(self.sample_rate, signal);
-                        self.next_voice = (self.next_voice + 1) % self.voices.len();
-                    }
-                }
-                AudioEvent::SetDroneMood {
-                    root_freq,
-                    fm_ratio,
-                    shimmer,
-                    warmth,
-                    muted,
-                    master_volume,
-                } => {
-                    self.drone_root = finite_clamp(root_freq, 42.0, 220.0, 73.42);
-                    self.drone_ratio = finite_clamp(fm_ratio, 0.5, 4.0, 1.5);
-                    self.drone_shimmer = finite_clamp(shimmer, 0.0, 1.0, 0.0);
-                    self.drone_warmth = finite_clamp(warmth, 0.0, 1.0, 0.0);
-                    self.muted = muted;
-                    self.master_volume = finite_clamp(master_volume, 0.0, 1.0, 0.0);
-                }
+            }
+            AudioEvent::ToneExchange(call, reply) => self.start_exchange(call, reply),
+            AudioEvent::SetDroneMood {
+                root_freq,
+                fm_ratio,
+                shimmer,
+                warmth,
+                muted,
+                master_volume,
+            } => {
+                self.drone_root = finite_clamp(root_freq, 42.0, 220.0, 73.42);
+                self.drone_ratio = finite_clamp(fm_ratio, 0.5, 4.0, 1.5);
+                self.drone_shimmer = finite_clamp(shimmer, 0.0, 1.0, 0.0);
+                self.drone_warmth = finite_clamp(warmth, 0.0, 1.0, 0.0);
+                self.muted = muted;
+                self.master_volume = finite_clamp(master_volume, 0.0, 1.0, 0.0);
             }
         }
     }
@@ -866,6 +912,66 @@ fn write_duets(wav: impl Write, genomes: [&Genome; 3]) -> io::Result<()> {
     })
 }
 
+pub(crate) fn capture_voice_pressure(path: &Path) {
+    let (_, rx) = mpsc::sync_channel(1);
+    let (_, moods) = mpsc::sync_channel(1);
+    let mut synth = TactileSynthSource::new(rx, moods, false, 0.77);
+    let lead = VoiceSignal {
+        freq: 220.,
+        freq_end: 220.,
+        pan: -0.64,
+        amplitude: 0.1,
+        decay_sec: 0.14,
+        fm_index: 0.65,
+        fm_ratio: 1.6,
+        noise_mix: 0.014,
+        delay_ms: 0,
+    };
+    let reply = VoiceSignal {
+        freq: 295.,
+        freq_end: 295.,
+        pan: 0.64,
+        delay_ms: 593,
+        ..lead
+    };
+    let call_marks = [0, 140, 368];
+    let reply_marks = [593, 771, 961];
+    synth.start_exchange(
+        call_marks.map(|delay_ms| VoiceSignal { delay_ms, ..lead }),
+        Some(reply_marks.map(|delay_ms| VoiceSignal { delay_ms, ..reply })),
+    );
+    let mut start_frames = [None; 6];
+    let mut peak = 0_f32;
+    let mut transients = 0_u32;
+    for frame in 0_usize..44_100 {
+        if frame.is_multiple_of(84_usize) {
+            synth.start_transient(VoiceSignal {
+                freq: 392.,
+                freq_end: 402.,
+                amplitude: 0.012,
+                delay_ms: 0,
+                ..lead
+            });
+            transients += 1;
+        }
+        let (l, r) = synth.synthesize_stereo_frame();
+        assert!(l.is_finite() && r.is_finite());
+        peak = peak.max(l.abs()).max(r.abs());
+        for (i, start) in start_frames.iter_mut().enumerate() {
+            if start.is_none() && synth.voices[i].phase > 0. {
+                *start = Some(frame);
+            }
+        }
+    }
+    let expected = [0, 140, 368, 593, 771, 961].map(|mark| Some(44_100 * mark / 1_000));
+    assert_eq!(start_frames, expected);
+    assert!((0.001..=0.99).contains(&peak));
+    let report = serde_json::json!({"schema":"noema.countervoice.v1","transient_events":transients,
+        "protected_voice_limit":PROTECTED_TURN_LIMIT,"pool_size":synth.voices.len(),
+        "sample_rate":synth.sample_rate,"start_frames":start_frames,"peak_abs":peak});
+    std::fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+}
+
 pub(crate) fn capture_brush(
     path: &Path,
     mut brush: impl FnMut(&SoundEngine, u32, u32),
@@ -1023,6 +1129,64 @@ mod tests {
         assert!(source.voices[0].phase > 0.0);
         let _ = source.synthesize_stereo_frame();
         assert!(source.voices[1].phase > 0.0);
+    }
+
+    #[test]
+    fn protected_turns_survive_touch_bursts_and_over_budget_turns_are_not_split() {
+        let (_, rx) = mpsc::sync_channel(1);
+        let (_, moods) = mpsc::sync_channel(1);
+        let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
+        let signal = VoiceSignal {
+            freq: 220.,
+            freq_end: 220.,
+            pan: 0.,
+            amplitude: 0.1,
+            decay_sec: 0.15,
+            fm_index: 0.6,
+            fm_ratio: 1.,
+            noise_mix: 0.,
+            delay_ms: 600,
+        };
+        let pair = [signal; 3];
+        source.start_exchange(pair, Some(pair));
+        let delay = source.voices[5].delay_frames;
+        let mut transient = signal;
+        transient.delay_ms = 0;
+        transient.freq = 380.;
+        for _ in 0..264 {
+            source.start_transient(transient);
+        }
+        assert!(source.voices[..6]
+            .iter()
+            .all(|v| v.protected_turn && v.delay_frames == delay && v.freq_start == 220.));
+        source.start_exchange(pair, Some(pair));
+        source.start_exchange(pair, Some(pair));
+        assert_eq!(
+            source
+                .voices
+                .iter()
+                .filter(|v| v.active && v.protected_turn)
+                .count(),
+            18
+        );
+        let mutated = [VoiceSignal {
+            freq: 469.,
+            ..signal
+        }; 3];
+        source.start_exchange(mutated, Some(mutated));
+        assert!(source.voices.iter().all(|v| v.freq_start != 469.));
+        assert_eq!(
+            source
+                .voices
+                .iter()
+                .filter(|v| v.active && v.protected_turn)
+                .count(),
+            18
+        );
+        assert!(source
+            .voices
+            .iter()
+            .any(|v| v.active && !v.protected_turn && v.freq_start == 380.));
     }
 
     #[test]

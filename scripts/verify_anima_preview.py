@@ -344,6 +344,11 @@ for row in body_bench["results"]:
         assert k["witness"]["unchanged_scratch_capacity"]
     assert row["kernels"][2]["witness"]["injected_contact_impulses"] > 0
 (capture / "symphony-body-benchmark.json").write_bytes(body_bench_bytes)
+pressure = json.loads((capture / "symphony-countervoice.json").read_bytes())
+assert pressure["schema"] == "noema.countervoice.v1" and pressure["transient_events"] > 500
+assert pressure["protected_voice_limit"] == 18 and pressure["pool_size"] == 48
+assert pressure["start_frames"] == [mark * 44100 // 1000 for mark in (0,140,368,593,771,961)]
+assert 0.001 < pressure["peak_abs"] < 0.99
 native_fm = evaluate_fm(staged / lab_executable, capture)
 assert len(native_fm["calls"]) == len(native_fm["replies"]) == 3
 for item in native_fm["calls"] + native_fm["replies"]:
@@ -359,7 +364,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-multiverse.json", capture / "symphony-onset-study.json",
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
                 capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
-                capture / "symphony-fm-assay.json", *portraits, *genomes, brush])
+                capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

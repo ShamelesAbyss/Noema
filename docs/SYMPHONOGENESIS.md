@@ -304,3 +304,19 @@ speaker IDs or expected cue labels. The package contains the measurements.
 Separate deterministic controls reject tested competing voices, silence and
 unknown intervals. This is a known-onset research assay: it does not
 automatically separate arbitrary timbres or polyphonic mixes.
+
+## Countervoice · protect musical turns under load
+
+A three- or six-note turn is reserved as a unit in the 48-voice mixer.
+No more than 18 active slots can be protected, leaving capacity for
+contacts and incidental voices. Once admitted, a late answer can't be
+overwritten by a burst of touch or footfall events. If there isn't room
+for the whole turn, the mixer skips it rather than playing only half a
+message. This is audible scheduling, not guaranteed delivery of every
+simulated encounter; the in-world receiver still works when sound is muted.
+
+The included pressure audit sends over 500 transient starts into the
+actual renderer synth and verifies six individually measured onsets
+through 961 ms. A separate regression verifies the complete-turn
+rejection rule and the independent one-slot mute/update lane. No synth
+polyphony, queue, or audio gain limits increased.

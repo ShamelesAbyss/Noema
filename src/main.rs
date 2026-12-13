@@ -66,6 +66,11 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--audit-voice-pressure") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a JSON output path"));
+        audio::capture_voice_pressure(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-aural-field") {
         let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
         std::fs::create_dir_all(&path).expect("Create output directory");
@@ -1423,6 +1428,9 @@ async fn main() {
                     creature::capture_rhythm(std::path::Path::new(out_dir));
                     creature::capture_palimpsest(std::path::Path::new(out_dir));
                     creature::capture_symphony(std::path::Path::new(out_dir));
+                    audio::capture_voice_pressure(
+                        &std::path::Path::new(out_dir).join("symphony-countervoice.json"),
+                    );
                     let tone_marks = creature::capture_tone_exchange(
                         &std::path::Path::new(out_dir).join("anima-tone-exchange.wav"),
                     );
