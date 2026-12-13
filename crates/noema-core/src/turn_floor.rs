@@ -1,14 +1,14 @@
 //! Small spatial turn budget for meaningful pauses between neighboring calls.
 use crate::Vec2;
 
-const ZONES: usize = 3;
-const HOLD: f32 = 1.02;
-const OVERLAP: f32 = 210.;
+pub const ZONES: usize = 3;
+pub const HOLD: f32 = 1.02;
+pub const OVERLAP: f32 = 210.;
 
 #[derive(Clone, Copy)]
-struct Turn {
-    center: Vec2,
-    left: f32,
+pub struct Turn {
+    pub center: Vec2,
+    pub left: f32,
 }
 
 #[derive(Default)]
@@ -48,8 +48,12 @@ impl TurnFloor {
         true
     }
 
+    pub fn active(&self) -> impl Iterator<Item = Turn> + '_ {
+        self.slots.iter().flatten().copied()
+    }
+
     pub fn occupancy(&self) -> usize {
-        self.slots.iter().flatten().count()
+        self.active().count()
     }
 }
 
@@ -70,8 +74,14 @@ mod tests {
             floor.advance(0.1);
         }
         assert_eq!(floor.occupancy(), 3);
+        for (turn, center) in floor.active().zip([0., 270., -270.]) {
+            assert_eq!(turn.center, Vec2::new(center, 0.));
+            assert!((turn.left - 0.02).abs() < 0.0001);
+        }
         floor.advance(0.03);
         assert_eq!(floor.occupancy(), 0);
+        assert!(floor.active().next().is_none());
         assert!(floor.admit(Vec2::new(45., 0.)));
+        assert_eq!(floor.active().next().unwrap().left, HOLD);
     }
 }

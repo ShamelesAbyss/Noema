@@ -349,6 +349,15 @@ assert silence["schema"] == "noema.turn-floor.v1" and silence["snapshot_count"] 
 t0, t1, t2 = silence["snapshots"]
 assert t0["playing_zones"] == 3 and sum(t0["served"]) == 6 and t0["served"] == t1["served"]
 assert all(t2["served"]) and t2["playing_zones"] == 1
+assert [len(t["zones"]) for t in [t0, t1, t2]] == [3, 3, 1]
+assert all(1010 < z["remaining_ms"] <= 1021 for z in t0["zones"] + t2["zones"])
+for z0, z1 in zip(t0["zones"], t1["zones"]):
+    assert (z0["x"], z0["y"]) == (z1["x"], z1["y"])
+    assert 500 < z1["remaining_ms"] < 540
+assert len({z["x"] for z in t0["zones"]}) == 3
+scope_png = (capture / "symphony-sound-scope.png").read_bytes()
+assert scope_png.startswith(b"\x89PNG\r\n\x1a\n") and len(scope_png) > 12000
+assert min(struct.unpack(">II", scope_png[16:24])) >= 540
 with wave.open(str(capture / "symphony-local-turns.wav"), "rb") as mix:
     assert (mix.getnchannels(), mix.getsampwidth(), mix.getframerate(), mix.getnframes()) == (2,2,44100,220500)
     pcm = struct.unpack("<441000h", mix.readframes(220500))

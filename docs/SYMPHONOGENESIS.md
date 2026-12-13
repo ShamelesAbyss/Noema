@@ -336,3 +336,16 @@ pairs play first, while the near fourth pair waits until the first floor
 expires. The WAV is the real peer mixer output. Timeout and range tests
 keep the rule from permanently blocking either case; the 1.02 s hold is
 slightly longer than the longest scheduled two-party exchange.
+
+### Sound Scope · seeing the silence
+
+Press **Shift+V** in Sanctuary to show the exact active turn reservations.
+Each ring is centered on a reserved encounter midpoint; its bright arc
+shrinks with the remaining hold. The ring is an admission boundary for
+other encounter midpoints, not a model of hearing range, actual output
+volume, or whether a device played any samples. This desktop-only overlay
+does not change decisions, mixing, saves, or the browser habitat.
+
+The native staged capture shows three simultaneous reservations and the
+nearby deferred pair. The matching JSON carries the actual reservation
+centers and remaining milliseconds for each recorded instant.

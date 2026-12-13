@@ -8,6 +8,7 @@ mod motion_study;
 mod navigation;
 mod persistence;
 mod render;
+mod sound_scope;
 mod trail;
 mod visual;
 mod wayfinder;
@@ -257,6 +258,7 @@ async fn main() {
     let mut modal_buffer = String::new();
     let mut show_inspector = false;
     let mut turn_floor = noema_core::turn_floor::TurnFloor::default();
+    let mut show_sound_scope = false;
     let mut show_gallery = false;
     let mut show_lineage = false;
     let mut show_settings = false;
@@ -837,7 +839,17 @@ async fn main() {
             }
 
             if is_key_pressed(KeyCode::V) {
-                show_inspector = !show_inspector;
+                if shift {
+                    show_sound_scope = !show_sound_scope;
+                    toast_message = if show_sound_scope {
+                        "Sound Scope · encounter turn reservations".into()
+                    } else {
+                        "Sound Scope closed".into()
+                    };
+                    toast_timer = 3.0;
+                } else {
+                    show_inspector = !show_inspector;
+                }
             }
             if is_key_pressed(KeyCode::L) {
                 show_gallery = !show_gallery;
@@ -1132,6 +1144,9 @@ async fn main() {
         set_camera(&camera);
         let view = visual::View::camera(&camera, sw, sh);
         draw_current(habitat, habitat_time, Some(view));
+        if show_sound_scope {
+            sound_scope::draw_world(&turn_floor, view);
+        }
         if !pelagic_view {
             web.draw(&lexicon, crawlers[focal_idx].primary_rgb(), Some(view));
         }
@@ -1161,6 +1176,16 @@ async fn main() {
         let focal = &crawlers[focal_idx];
         let (pr, pg, pb) = focal.primary_rgb();
         let (ar, ag, ab) = focal.accent_rgb();
+        if show_sound_scope
+            && !show_gallery
+            && !show_chart
+            && !show_lineage
+            && !show_settings
+            && !show_inspector
+            && modal == ModalInput::None
+        {
+            sound_scope::draw_legend(&turn_floor, Vec2::new(16., (sh - 155.).max(24.)), sw);
+        }
 
         if !settings.minimal_hud && !pelagic_view {
             // Prominent bottom-left Hex Genetic Seed Badge
@@ -1242,7 +1267,7 @@ async fn main() {
             for (row, text) in [
                 "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [B] Favorite | [F5] Save DNA",
                 "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line offspring",
-                "[N] Name | [V] Inspect | [K] Scope | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail | [F10] Pelagic | [F12] Chart",
+                "[N] Name | [V] Inspect | [Shift+V] Sound Scope | [K] Circuit Scope | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail | [F10] Pelagic | [F12] Chart",
             ].iter().enumerate() {
                 draw_text(text, 16.0, 42.0 + row as f32 * 18.0, 14.0, Color::new(0.76, 0.81, 0.95, 0.94));
             }

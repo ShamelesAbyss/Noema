@@ -1660,8 +1660,14 @@ pub(crate) fn capture_turn_floor(out: &std::path::Path) {
         |audio, frame, rate| {
             if frame == rate / 4 || frame == rate * 3 / 4 || frame == rate * 3 / 2 {
                 interact_with_peers(&mut crawlers, &mut floor, audio, MqVec2::ZERO, 780.);
+                if frame == rate * 3 / 4 {
+                    crate::sound_scope::capture(&floor, &crawlers, out);
+                }
+                let zones: Vec<_> = floor.active().map(|turn| {
+                    serde_json::json!({"x":turn.center.x,"y":turn.center.y,"remaining_ms":turn.left * 1000.})
+                }).collect();
                 snapshots.push(
-                    serde_json::json!({"frame":frame,"playing_zones":floor.occupancy(),
+                    serde_json::json!({"frame":frame,"playing_zones":floor.occupancy(),"zones":zones,
                 "served":crawlers.iter().map(|c| c.encounter_cooldown>0.).collect::<Vec<_>>() }),
                 );
             }
