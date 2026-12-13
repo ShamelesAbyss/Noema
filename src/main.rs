@@ -77,6 +77,12 @@ async fn main() {
         voiceprint::capture(&path).expect("Write acoustic study without overwriting");
         return;
     }
+    if subcommand.as_deref() == Some("--capture-cantus") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
+        std::fs::create_dir(&path).expect("Create an isolated output directory");
+        creature::capture_cantus(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-counterpoint") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
         std::fs::create_dir(&path).expect("Create an isolated output directory");
@@ -704,6 +710,8 @@ async fn main() {
                 toast_timer = 7.0;
             }
             if is_key_pressed(KeyCode::X) {
+                let linked_cadence =
+                    is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
                 let same_line = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
                 let parent = &crawlers[focal_idx].genome;
                 let mate = if same_line {
@@ -715,34 +723,40 @@ async fn main() {
                     toast_message = "Sanctuary full: raise the organism limit in F2 or remove a companion before breeding.".to_string();
                 } else if let Some(mate) = mate {
                     let child_seed: u64 = ::rand::thread_rng().gen();
-                    let child_genome = Genome::crossbreed(parent, mate, child_seed);
-                    let parent_ids = format!("{} + {}", parent.hex_seed(), mate.hex_seed());
-                    let profile =
-                        OrganismProfile::new_for_genome(&child_genome, unix_timestamp_now());
                     let pos = crawlers[focal_idx].head_pos() + Vec2::new(85.0, -45.0);
-                    crawlers.push(Crawler::from_genome_and_profile(
-                        (child_seed as usize).max(1),
-                        child_genome,
-                        profile,
-                        pos,
-                    ));
-                    focal_idx = crawlers.len() - 1;
-                    toast_message = format!(
-                        "{} descendant {} from {}",
-                        if same_line { "Same-line" } else { "Crossbred" },
-                        crawlers[focal_idx].hex_seed(),
-                        parent_ids
-                    );
-                    persist_now(
-                        &store,
-                        &crawlers,
-                        &collection,
-                        &settings,
-                        &mut storage_warning,
-                    );
+                    if let Some(child) =
+                        Crawler::descendant(parent, mate, child_seed, linked_cadence, pos)
+                    {
+                        let parent_ids = format!("{} + {}", parent.hex_seed(), mate.hex_seed());
+                        crawlers.push(child);
+                        focal_idx = crawlers.len() - 1;
+                        toast_message = format!(
+                            "{} descendant {} from {}",
+                            if linked_cadence {
+                                "Cadence-linked"
+                            } else if same_line {
+                                "Same-line"
+                            } else {
+                                "Crossbred"
+                            },
+                            crawlers[focal_idx].hex_seed(),
+                            parent_ids
+                        );
+                        persist_now(
+                            &store,
+                            &crawlers,
+                            &collection,
+                            &settings,
+                            &mut storage_warning,
+                        );
+                    } else {
+                        toast_message =
+                            "Cadence linking needs matching anatomy. Press X for a standard cross."
+                                .to_string();
+                    }
                 } else {
                     toast_message =
-                        "F4 selects parent DNA; click mate then X. Shift+X: same-line offspring."
+                        "F4 selects parent DNA; click mate then X. Ctrl+X links cadence; Shift+X uses one parent."
                             .to_string();
                 }
                 toast_timer = 7.0;
@@ -1328,7 +1342,7 @@ async fn main() {
             );
             for (row, text) in [
                 "[R/Space] New | [C] Copy Seed | [G] Enter Seed | [U] Mutate | [B] Favorite | [F5] Save DNA",
-                "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line offspring",
+                "[Click companion] Focus | [F4] Select parent DNA | [X] Crossbreed | [Shift+X] Same-line | [Ctrl+X] Link cadence",
                 "[N] Name | [V] Inspect | [Shift+V] Sound Scope | [K] Circuit Scope | [L] Gallery | [H] Pure Mode | [F2] Settings | [F8] Habitats | [F9] Offline trail | [F10] Pelagic | [F12] Chart",
             ].iter().enumerate() {
                 draw_text(text, 16.0, 42.0 + row as f32 * 18.0, 14.0, Color::new(0.76, 0.81, 0.95, 0.94));
@@ -1537,6 +1551,7 @@ async fn main() {
                     creature::capture_witness(std::path::Path::new(out_dir));
                     marginalia::capture(std::path::Path::new(out_dir));
                     marginalia::capture_counterpoint(std::path::Path::new(out_dir));
+                    creature::capture_cantus(std::path::Path::new(out_dir));
                     voiceprint::capture(
                         &std::path::Path::new(out_dir).join("symphony-voiceprint.json"),
                     )

@@ -235,6 +235,27 @@ impl Crawler {
         Self::from_genome_and_profile((seed as usize).max(1), genome, profile, spawn_pos)
     }
 
+    pub(crate) fn descendant(
+        parent: &Genome,
+        mate: &Genome,
+        child_seed: u64,
+        link_cadence: bool,
+        at: MqVec2,
+    ) -> Option<Self> {
+        let genome = if link_cadence {
+            rhythm::crossbreed_linked_cadence(parent, mate, child_seed)?
+        } else {
+            Genome::crossbreed(parent, mate, child_seed)
+        };
+        let profile = OrganismProfile::new_for_genome(&genome, unix_timestamp_now());
+        Some(Self::from_genome_and_profile(
+            (child_seed as usize).max(1),
+            genome,
+            profile,
+            at,
+        ))
+    }
+
     pub fn from_bundle(bundle: SpecimenBundle, spawn_pos: MqVec2) -> Self {
         let id = (bundle.genome.seed as usize).max(1);
         Self::from_genome_and_profile(id, bundle.genome, bundle.profile, spawn_pos)
@@ -2679,6 +2700,113 @@ pub(crate) fn capture_symphony(out: &std::path::Path) {
     .unwrap();
 }
 
+pub(crate) fn capture_cantus(out: &std::path::Path) {
+    use noema_core::microfauna::Form;
+    let origin = MqVec2::ZERO;
+    let mut a = Form::Ant.generate(467);
+    let mut b = Form::Ant.generate(41392);
+    a.morph.segments[0].flex = 60;
+    a.morph.appendages[0].speed = 72;
+    b.morph.segments[0].flex = 172;
+    b.morph.appendages[0].speed = 176;
+    let make_parent = |g: Genome| {
+        let profile = OrganismProfile::new_for_genome(&g, 1);
+        Crawler::from_genome_and_profile(1, g, profile, origin)
+    };
+    let mut a = make_parent(a);
+    let mut b = make_parent(b);
+    let inherited = [a.voice_cadence(), b.voice_cadence()];
+    assert_eq!(inherited, [Cadence::QuickStart, Cadence::LateStart]);
+    let base = phoneme::compose(&a.genome, Cue::Invite, 0.);
+    for _ in 0..13 {
+        a.hear(b.voice_id, base.with_cadence(Cadence::LateStart), 24.)
+            .unwrap();
+        b.hear(a.voice_id, base.with_cadence(Cadence::QuickStart), 24.)
+            .unwrap();
+    }
+    a.profile.record_word("parentword", 2);
+    b.profile.record_habitat("Parent habitat", 2);
+    let learned = [a.voice_cadence(), b.voice_cadence()];
+    assert_eq!(learned, [Cadence::LateStart, Cadence::QuickStart]);
+    assert!(!a.experience_archive().observations().is_empty());
+    assert!(!b.experience_archive().observations().is_empty());
+    let a_before = a.to_bundle();
+    let b_before = b.to_bundle();
+    let mut linked = [0; 3];
+    let mut ordinary = [0; 3];
+    let mut novel_link_count = 0;
+    let mut samples = Vec::new();
+    let mut portable_dna = None;
+    for seed in 900..932 {
+        let c = Crawler::descendant(&a.genome, &b.genome, seed, true, origin).unwrap();
+        let normal = Crawler::descendant(&a.genome, &b.genome, seed, false, origin).unwrap();
+        assert_ne!(c.individual_id, a.individual_id);
+        assert_ne!(c.individual_id, b.individual_id);
+        assert!(c.experience_archive().observations().is_empty());
+        assert!(c.profile.favorite_words.is_empty() && c.profile.habitats_visited.is_empty());
+        assert!(c.heard_cadence.is_none() && c.last_speaker.is_none());
+        assert_eq!(c.profile.age_seconds, 0.);
+        let cadence = c.voice_cadence();
+        let normal_cadence = normal.voice_cadence();
+        linked[Cadence::ALL.iter().position(|&x| x == cadence).unwrap()] += 1;
+        ordinary[Cadence::ALL
+            .iter()
+            .position(|&x| x == normal_cadence)
+            .unwrap()] += 1;
+        let emitted = phoneme::compose(&c.genome, Cue::Invite, 0.).with_cadence(cadence);
+        assert_eq!(rhythm::classify(emitted.gaps()), Some(cadence));
+        assert_eq!(phoneme::decode(emitted.notes), Some(Cue::Invite));
+        let original = &normal.genome;
+        let mut restored_loci = c.genome.clone();
+        restored_loci.morph.segments[0].flex = original.morph.segments[0].flex;
+        restored_loci.morph.appendages[0].speed = original.morph.appendages[0].speed;
+        assert_eq!(&restored_loci, original);
+        let bundle =
+            SpecimenBundle::from_json_str(&c.to_bundle().to_json_pretty().unwrap()).unwrap();
+        if portable_dna.is_none() && cadence != normal_cadence {
+            let mut sample = bundle.clone();
+            // Keep generated evidence byte-stable; no user's profile is read.
+            sample.profile = OrganismProfile::new_for_genome(&sample.genome, 1);
+            portable_dna = Some(sample.to_json_pretty().unwrap());
+        }
+        let reopened = Crawler::from_bundle(bundle, origin);
+        assert_eq!(reopened.genome, c.genome);
+        assert_eq!(reopened.voice_cadence(), cadence);
+        if cadence != normal_cadence {
+            novel_link_count += 1;
+            if !samples.iter().any(|(style, _)| *style == cadence) {
+                samples.push((cadence, emitted.gaps()));
+            }
+        }
+    }
+    assert_eq!(linked[1], 0);
+    assert!(linked[0] > 0 && linked[2] > 0 && ordinary[1] > 0 && novel_link_count > 0);
+    assert_eq!(
+        a.to_bundle().to_json_pretty().unwrap(),
+        a_before.to_json_pretty().unwrap()
+    );
+    assert_eq!(
+        b.to_bundle().to_json_pretty().unwrap(),
+        b_before.to_json_pretty().unwrap()
+    );
+    let other = Form::Moth.generate(992);
+    assert!(Crawler::descendant(&a.genome, &other, 55, true, origin).is_none());
+    assert!(Crawler::descendant(&a.genome, &other, 55, false, origin).is_some());
+    let report = serde_json::json!({
+        "schema":"noema.cantus.v1", "seeds":32,
+        "parent_genetic":inherited.map(Cadence::label), "parent_learned":learned.map(Cadence::label),
+        "linked_counts":linked,"ordinary_counts":ordinary,"changed_cadence":novel_link_count,
+        "examples":samples.into_iter().map(|(c,gaps)| serde_json::json!([c.label(),gaps])).collect::<Vec<_>>(),
+        "parents_unchanged":true,"new_identity_and_empty_experience":true,
+        "bundle_round_trip":true,"unrelated_rejected":true,"portable_dna":portable_dna.unwrap()
+    });
+    std::fs::write(
+        out.join("symphony-cantus.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
+}
+
 pub(crate) fn capture_rhythm(out: &std::path::Path) {
     use noema_core::microfauna::Form;
     let mut totals = [0; 3];
@@ -2839,6 +2967,19 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) -> serde_json::Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_cadence_link_keeps_learned_state_out_of_descendants() {
+        let out = std::env::temp_dir().join(format!(
+            "noema-cantus-{}-{}",
+            std::process::id(),
+            IndividualId::fresh().short()
+        ));
+        std::fs::create_dir(&out).unwrap();
+        capture_cantus(&out);
+        std::fs::remove_file(out.join("symphony-cantus.json")).unwrap();
+        std::fs::remove_dir(out).unwrap();
+    }
 
     #[test]
     fn active_restore_keeps_identity_without_reusing_the_runtime_voice() {

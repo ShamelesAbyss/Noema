@@ -81,6 +81,50 @@ impl Listening {
     }
 }
 
+/// Optional alternative to ordinary crossbreeding: keep the two existing
+/// cadence loci together from one parent, rather than shuffling them
+/// independently. The loci also affect physical articulation, so transfer
+/// only between matching anatomical roles. No new DNA fields are needed.
+pub fn crossbreed_linked_cadence(a: &Genome, b: &Genome, seed: u64) -> Option<Genome> {
+    use crate::{microfauna::Form, rng::SplitMix64};
+    let form = Form::identify(a)?;
+    if Form::identify(b) != Some(form) || a.topology != b.topology {
+        return None;
+    }
+    let role = |g: &Genome| {
+        let p = g.morph.appendages.first()?;
+        Some((p.kind, p.segment, p.side))
+    };
+    let loci = |g: &Genome| {
+        Some((
+            g.morph.segments.first()?.flex,
+            g.morph.appendages.first()?.speed,
+        ))
+    };
+    let required_role = role(a)?;
+    if role(b)? != required_role {
+        return None;
+    }
+    let (early, late) = (loci(a)?, loci(b)?);
+    let (first, second) = if (a.seed, early) <= (b.seed, late) {
+        (early, late)
+    } else {
+        (late, early)
+    };
+    let inherited = if SplitMix64::mix_u64(seed ^ 0x4341_4E54_5553_0001).is_multiple_of(2) {
+        first
+    } else {
+        second
+    };
+    let mut child = Genome::crossbreed(a, b, seed);
+    if Form::identify(&child) != Some(form) || role(&child)? != required_role {
+        return None;
+    }
+    child.morph.segments.first_mut()?.flex = inherited.0;
+    child.morph.appendages.first_mut()?.speed = inherited.1;
+    Some(child)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

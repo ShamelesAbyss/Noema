@@ -379,6 +379,31 @@ assert refrain["schema"] == "noema.refrain.v1"
 assert [refrain[k] for k in ("one_way_links","before_restart_links","after_restart_links","after_expiry_links")] == [0,1,1,0]
 assert refrain["fresh_routing_handles"] and not refrain["transient_hearing_restored"]
 assert refrain["same_dna_control_velocity"] == 0 and 0.22 < refrain["restored_strength"] <= 0.48
+cantus = json.loads((capture / "symphony-cantus.json").read_bytes())
+assert cantus["schema"] == "noema.cantus.v1" and cantus["seeds"] == 32
+assert cantus["parent_genetic"] == ["quick-start", "late-start"]
+assert cantus["parent_learned"] == ["late-start", "quick-start"]
+assert sum(cantus["linked_counts"]) == sum(cantus["ordinary_counts"]) == 32
+assert cantus["linked_counts"][0] > 0 and cantus["linked_counts"][2] > 0
+assert cantus["linked_counts"][1] == 0 and cantus["ordinary_counts"][1] > 0
+assert cantus["changed_cadence"] > 0
+assert all(cantus[key] for key in (
+    "parents_unchanged", "new_identity_and_empty_experience",
+    "bundle_round_trip", "unrelated_rejected",
+))
+# Exercise the existing browser bundle parser on the actual linked child.
+subprocess.run(["node", "-e", """
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const G = require('./extension/src/genome.js');
+const raw = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')).portable_dna;
+const specimen = G.parseBundleJson(raw);
+const again = G.parseBundleJson(G.stringifyBundle(G.createSpecimenBundle(specimen.genome, specimen.profile)));
+assert.deepEqual(again.genome, specimen.genome);
+const original = JSON.parse(raw).genome.morph;
+assert.equal(again.genome.morph.segments[0].flex, original.segments[0].flex);
+assert.equal(again.genome.morph.appendages[0].speed, original.appendages[0].speed);
+""", str(capture / "symphony-cantus.json")], check=True)
 counterpoint = json.loads((capture / "symphony-counterpoint.json").read_bytes())
 assert counterpoint["schema"] == "noema.counterpoint.v1"
 assert counterpoint["shared"] == counterpoint["reversed"] == [0, 1]
@@ -448,7 +473,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
                 capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
                 capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", capture / "symphony-local-turns.json",
-                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", capture / "symphony-voiceprint.json", capture / "symphony-harbor.json", capture / "symphony-breathing-room.json", capture / "symphony-witness.json", capture / "symphony-marginalia.json", capture / "symphony-counterpoint.json", *portraits, *genomes, brush])
+                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", capture / "symphony-voiceprint.json", capture / "symphony-harbor.json", capture / "symphony-breathing-room.json", capture / "symphony-witness.json", capture / "symphony-marginalia.json", capture / "symphony-counterpoint.json", capture / "symphony-cantus.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

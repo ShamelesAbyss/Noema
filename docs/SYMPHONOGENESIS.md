@@ -521,3 +521,46 @@ the sharing trial inspects two, even after reversing update order. Distant
 creatures match the no-sharing control. The fixture exercises real waypoint
 selection and arrival accounting but stages travel; it is not a claim about
 free-roaming efficiency or emergent communication.
+
+### Cantus: link the birth cadence without copying a memory
+
+In the desktop Sanctuary, select a parent with **F4**, focus a mate,
+then use **Ctrl+X** to link two existing cadence traits. Standard **X**
+crossbreeding is unchanged. This option takes the front chamber flexibility
+and the first appendage speed together from one seeded parent instead of
+recombining them separately. Those physical traits already determine the
+unexposed short/long spacing of a creature's three-note calls. The pitch-based
+meaning is unchanged. Both parents and the resulting child must have the
+same detected body family, topology-compatible parents, and matching first
+appendage roles. Unsupported crosses leave both parents and the collection
+untouched and can still use ordinary crossbreeding.
+
+The offspring has its own identity, profile, and empty acquired experience.
+Only two already-defined DNA bytes differ from an otherwise identical
+standard cross; neither the parent's learned rhythm nor its familiarity,
+trust, history, or discoveries are copied. Incoming calls can still change
+the offspring's preference through its own experience. There is no browser
+control for linked crossing, but the resulting DNA is still portable v2.
+
+`noema --capture-cantus NEW_DIR` uses matched seeds and parents with opposite
+learned and inherited cadence. It measures the actual outgoing note spacing,
+checks that the meaning survives, verifies new identities and empty experience,
+round-trips the descendants, and checks that normal crossbreeding remains
+available for incompatible families. This is a linked inheritance experiment,
+not evidence that real populations have developed an inherited language.
+
+### VINCULUM review checkpoint
+
+This preview collects Signet, Refrain, Glass Ear, Harbor, Breathing Room,
+Witness, Marginalia, Counterpoint, and Cantus on the development branch.
+It does not replace the public stable release.
+
+For a hands-on check, back up the Sanctuary with **F3**, then watch two
+creatures exploring a text page. In the Sanctuary, select two creatures of
+the same body family with **F4** and focus, then compare **X** with
+**Ctrl+X**. In Sound Scope, listen for the shift in the middle note's timing;
+not every cross produces a contrast. In Circuit Scope, view the live
+chamber activity rather than inferring a thought from the decorative glow.
+Temporary studies can run in new output directories without replacing a save.
+The packaged JSON records the exact controlled runs; the software-rendered
+smoke tests do not measure physical GPU performance or audio hardware.
