@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Parse package verifier before compiling
+        run: python -m py_compile scripts/verify_anima_preview.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

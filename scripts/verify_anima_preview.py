@@ -71,7 +71,7 @@ else:
                 package.addfile(info, io.BytesIO(data))
     with tarfile.open(archive) as package:
         assert package.getmember(executable).mode == 0o755
-    assert package.getmember(lab_executable).mode == 0o755
+        assert package.getmember(lab_executable).mode == 0o755
         assert all(package.extractfile(name).read() == data for name, data in payload.items())
         package.extractall(staged, filter="data")
     browser = review / f"NOEMA-Anima-{version}-chromium-extension.zip"
