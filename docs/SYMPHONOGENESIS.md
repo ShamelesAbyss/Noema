@@ -188,3 +188,21 @@ and the current method needs roughly 44 ms and clear gaps. This is an
 isolated research listener, neither a general FM demixer nor a microphone
 feature. The companion's efficient internal signal representation still
 drives live communication.
+
+## Wayfinder · a place can carry a meaning
+
+An audible Invite does not carry a word identifier or URL. If a receiver
+actually watches that source hold its position long enough, its neural
+controller can spend a short-lived lead while choosing to explore. It
+resolves the observed point against nearby words in the already-open habitat.
+There is no hidden payload, explicit factual claim or automatic article
+navigation. A changed page layout, an expired lead, a distant source,
+unavailable local words, and explicit user steering all prevent the shortcut.
+The renderer marks the chosen waypoint rather than inventing a trace.
+
+This prototype does not claim the source intended a specific word, or that
+a group shares semantic knowledge. It joins an audible social cue, observed
+movement evidence and visible information without altering the retrieved
+article or sending any new network request. The staged screenshot uses a
+clearly labeled synthetic habitat and exercises the actual native selection
+and rendering paths.

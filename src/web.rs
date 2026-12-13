@@ -305,6 +305,7 @@ pub fn open_url_in_browser(title: &str) {
 
 pub struct KnowledgeWeb {
     pub current_title: String,
+    pub revision: u64,
     pub has_article: bool,
     pub words: Vec<WordToken>,
     pub divider_lines: Vec<(Vec2, Vec2)>,
@@ -335,6 +336,7 @@ impl KnowledgeWeb {
     pub fn new(lexicon: &mut LexiconEngine) -> Self {
         let mut web = Self {
             current_title: "NOEMA // Awaiting signal".to_string(),
+            revision: 0,
             has_article: false,
             words: Vec::new(),
             divider_lines: Vec::new(),
@@ -425,6 +427,7 @@ impl KnowledgeWeb {
         linked_titles: Vec<String>,
         lexicon: &mut LexiconEngine,
     ) {
+        self.revision = self.revision.wrapping_add(1);
         self.words.clear();
         self.divider_lines.clear();
         self.current_title = title.to_string();

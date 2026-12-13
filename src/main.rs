@@ -10,6 +10,7 @@ mod persistence;
 mod render;
 mod trail;
 mod visual;
+mod wayfinder;
 mod web;
 
 use ::rand::Rng;
@@ -65,6 +66,12 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-wayfinder") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
+        std::fs::create_dir_all(&path).expect("Create output directory");
+        creature::capture_wayfinder(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-rhythm") {
         let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
         std::fs::create_dir_all(&path).expect("Create output directory");
@@ -1035,7 +1042,11 @@ async fn main() {
                 noema_core::Vec2::new(habitat_sample.x, habitat_sample.y),
                 habitat_time,
             );
-            crawler.voice_evidence(dt.min(0.033), positions);
+            crawler.voice_evidence(
+                dt.min(0.033),
+                positions,
+                (!pelagic_view).then_some(web.revision),
+            );
             let peer = crawler.preferred_peer(positions);
             crawler.update(
                 dt,
@@ -1389,6 +1400,7 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    creature::capture_wayfinder(std::path::Path::new(out_dir));
                     creature::capture_rhythm(std::path::Path::new(out_dir));
                     creature::capture_palimpsest(std::path::Path::new(out_dir));
                     creature::capture_symphony(std::path::Path::new(out_dir));

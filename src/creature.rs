@@ -1,6 +1,7 @@
 use crate::audio::{NodeSoundKind, SoundEngine};
 use crate::lexicon::LexiconEngine;
 use crate::persistence::unix_timestamp_now;
+use crate::wayfinder::Lead;
 use crate::web::{KnowledgeWeb, WordState, WordStyle};
 use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
@@ -100,6 +101,9 @@ pub struct Crawler {
     pacing: Listening,
     pub(crate) heard_cadence: Option<Cadence>,
     voice_trials: [Option<VoiceTrial>; 3],
+    lead: Option<Lead>,
+    lead_revision: Option<u64>,
+    pub(crate) used_lead: Option<(MqVec2, u64, f64)>,
     heard: Option<(Heard, f32)>,
     pending_chime: Option<ChimeVisual>,
     pending_hear: Option<(u64, phoneme::Phrase, f32, f32)>,
@@ -237,6 +241,9 @@ impl Crawler {
             pacing: Listening::default(),
             heard_cadence: None,
             voice_trials: [None; 3],
+            lead: None,
+            lead_revision: None,
+            used_lead: None,
             heard: None,
             pending_chime: None,
             pending_hear: None,
@@ -337,6 +344,8 @@ impl Crawler {
     }
 
     pub fn guide_to(&mut self, destination: MqVec2) {
+        self.lead = None;
+        self.used_lead = None;
         if destination.is_finite() {
             self.target_pos = destination;
             self.intent = Intent::Guided;
@@ -475,7 +484,18 @@ impl Crawler {
         self.experience.archive(&self.genome, unix_timestamp_now())
     }
 
-    pub(crate) fn voice_evidence(&mut self, dt: f32, peers: &[PeerPosition]) {
+    pub(crate) fn voice_evidence(
+        &mut self,
+        dt: f32,
+        peers: &[PeerPosition],
+        page_revision: Option<u64>,
+    ) {
+        if self.lead_revision != page_revision {
+            self.voice_trials = [None; 3];
+            self.lead = None;
+            self.used_lead = None;
+            self.lead_revision = page_revision;
+        }
         for slot in &mut self.voice_trials {
             let Some(mut trial) = slot.take() else {
                 continue;
@@ -491,6 +511,21 @@ impl Crawler {
                     self.trust.record(trial.speaker, trial.claim, result);
                     self.experience
                         .evidence(trial.speaker, trial.claim == Claim::Invite, result);
+                    if result
+                        && trial.claim == Claim::Invite
+                        && self.trust.estimate(trial.speaker, Claim::Invite) > 0.58
+                    {
+                        if let Some((anchor, revision)) = trial.anchor().zip(page_revision) {
+                            self.lead = Some(Lead {
+                                anchor: to_mq(anchor),
+                                page_revision: revision,
+                                expires: self.profile.age_seconds + 5.0,
+                            });
+                            if self.guided_for <= 0. {
+                                self.wander_timer = self.wander_timer.min(0.65);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -587,6 +622,16 @@ impl Crawler {
         self.target_pos = match self.intent {
             Intent::Revisit => familiar.map_or(head, |word| word.home_pos),
             Intent::Explore if len > 0 => {
+                if let Some((landmark, lead)) = self.lead.and_then(|l| {
+                    l.target(web, head, self.profile.age_seconds)
+                        .map(|w| (w.home_pos, l))
+                }) {
+                    self.used_lead =
+                        Some((landmark, lead.page_revision, self.profile.age_seconds + 2.8));
+                    self.lead = None;
+                    self.target_pos = landmark;
+                    return;
+                }
                 let suggested = head + heading * 270.;
                 (0..len.min(96))
                     .map(|i| &web.words[(start + i) % len])
@@ -1502,6 +1547,101 @@ fn exchange_tones(
     );
 }
 
+fn wayfinder_fixture(page: &KnowledgeWeb) -> (Crawler, Crawler, MqVec2) {
+    use noema_core::microfauna::Form;
+    let landmark = page
+        .words
+        .iter()
+        .find(|w| !w.clean_word.is_empty())
+        .unwrap()
+        .home_pos;
+    let left = Form::Ant.generate(226);
+    let right = Form::Moth.generate(276);
+    let mut receiver = Crawler::from_genome_and_profile(
+        1,
+        left.clone(),
+        OrganismProfile::new_for_genome(&left, 1),
+        landmark - MqVec2::new(132., -56.),
+    );
+    let sender = Crawler::from_genome_and_profile(
+        2,
+        right.clone(),
+        OrganismProfile::new_for_genome(&right, 1),
+        landmark,
+    );
+    receiver.profile.age_seconds = 9.;
+    let p = &mut receiver.profile.personality;
+    p.curiosity = 1.;
+    p.contemplation = 0.;
+    p.sociability = 0.;
+    p.boldness = 0.;
+    p.playfulness = 0.;
+    let positions = [(sender.voice_id, landmark)];
+    receiver.voice_evidence(0., &positions, Some(page.revision));
+    receiver
+        .hear(
+            sender.voice_id,
+            phoneme::compose(&sender.genome, Cue::Invite, 0.1),
+            132.,
+        )
+        .unwrap();
+    for _ in 0..20 {
+        receiver.voice_evidence(0.1, &positions, Some(page.revision));
+    }
+    (receiver, sender, landmark)
+}
+
+pub(crate) fn capture_wayfinder(out: &std::path::Path) {
+    use macroquad::prelude::*;
+    let mut lexicon = LexiconEngine::new();
+    let page = KnowledgeWeb::new(&mut lexicon);
+    let (mut receiver, sender, landmark) = wayfinder_fixture(&page);
+    let head = receiver.head_pos();
+    receiver.choose_waypoint(head, Some((sender.voice_id, landmark)), 0., &page, true);
+    assert_eq!(receiver.intent, Intent::Explore);
+    assert_eq!(receiver.target_pos, landmark);
+    assert!(receiver.used_lead.is_some());
+    let (w, h) = (screen_width(), screen_height());
+    clear_background(Color::new(0.017, 0.015, 0.032, 1.));
+    set_camera(&Camera2D {
+        target: head.lerp(landmark, 0.45),
+        zoom: MqVec2::new(0.0035, 0.0035 * w / h.max(1.)),
+        ..Default::default()
+    });
+    for word in page
+        .words
+        .iter()
+        .filter(|w| w.pos.distance(landmark) < 132.)
+    {
+        draw_text(
+            &word.text,
+            word.pos.x,
+            word.pos.y,
+            11.,
+            Color::new(0.45, 0.54, 0.67, 0.65),
+        );
+    }
+    let settings = crate::persistence::AppSettings::default();
+    crate::render::draw_crawler(&receiver, &page, &settings, true);
+    crate::render::draw_crawler(&sender, &page, &settings, false);
+    set_default_camera();
+    draw_text(
+        "NOEMA  /  WAYFINDER",
+        28.,
+        49.,
+        31.,
+        Color::new(0.82, 0.76, 1., 1.),
+    );
+    draw_text(
+        "SYNTHETIC HABITAT  /  THE TONE POINTS TO A PLACE, NOT A WORD",
+        29.,
+        76.,
+        17.,
+        Color::new(0.58, 0.89, 0.97, 1.),
+    );
+    get_screen_data().export_png(&out.join("symphony-wayfinder.png").to_string_lossy());
+}
+
 pub(crate) fn capture_symphony(out: &std::path::Path) {
     use macroquad::prelude::*;
     use noema_core::microfauna::Form;
@@ -1712,7 +1852,7 @@ pub(crate) fn capture_palimpsest(out: &std::path::Path) {
     let phrase = phoneme::compose(&speaker.genome, Cue::Invite, 0.2);
     assert!(recipient.hear(speaker.voice_id, phrase, 140.).is_some());
     for _ in 0..20 {
-        recipient.voice_evidence(0.1, &[(speaker.voice_id, speaker.head_pos())]);
+        recipient.voice_evidence(0.1, &[(speaker.voice_id, speaker.head_pos())], None);
     }
     let store =
         crate::persistence::PersistenceStore::with_root(out.join("isolated-experience-data"));
@@ -1873,7 +2013,7 @@ mod tests {
             listener.profile.age_seconds = t;
             listener.hear(caller.voice_id, phrase, 90.).unwrap();
             for _ in 0..20 {
-                listener.voice_evidence(0.1, &peer_positions);
+                listener.voice_evidence(0.1, &peer_positions, None);
             }
         }
         assert!(listener.trust.estimate(caller.voice_id, Claim::Invite) > 0.75);
@@ -1914,6 +2054,7 @@ mod tests {
                 listener.voice_evidence(
                     0.1,
                     &[(caller.voice_id, MqVec2::new(100. + 6. * tick as f32, 0.))],
+                    None,
                 );
             }
         }
@@ -1922,5 +2063,21 @@ mod tests {
         assert!(listener.trust.estimate(caller.voice_id, Claim::Invite) < 0.25);
         assert!(listener.trust.estimate(caller.voice_id, Claim::Settle) == 0.5);
         assert_eq!(listener.last_heard.unwrap().0, Cue::Invite);
+    }
+    #[test]
+    fn only_a_verified_position_can_lead_an_exploring_creature_and_guidance_wins() {
+        let mut lex = LexiconEngine::new();
+        let page = KnowledgeWeb::new(&mut lex);
+        let (mut receiver, sender, landmark) = wayfinder_fixture(&page);
+        assert!(receiver.lead.is_some());
+        let head = receiver.head_pos();
+        receiver.choose_waypoint(head, Some((sender.voice_id, landmark)), 0., &page, true);
+        assert_eq!(receiver.intent, Intent::Explore);
+        assert_eq!(receiver.target_pos, landmark);
+        assert!(receiver.lead.is_none());
+        let manual = head + MqVec2::new(-70., 20.);
+        receiver.guide_to(manual);
+        assert_eq!(receiver.target_pos, manual);
+        assert!(receiver.used_lead.is_none());
     }
 }

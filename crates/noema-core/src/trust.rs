@@ -164,6 +164,10 @@ impl VoiceTrial {
         }
     }
 
+    pub fn anchor(&self) -> Option<Vec2> {
+        self.anchor
+    }
+
     /// Follow the actual speaker's excursion, not the listener's compliance.
     /// Teleports/disappearances are not negative evidence.
     pub fn advance(&mut self, dt: f32, observed_speaker: Option<Vec2>) -> TrialStep {

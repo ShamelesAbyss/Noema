@@ -103,6 +103,27 @@ pub fn draw_crawler_view(
         draw_circle(mid.x, mid.y, 3.2 * alpha, Color::new(1.0, 1.0, 1.0, alpha));
     }
 
+    if is_focal {
+        if let Some((p, revision, until)) = crawler.used_lead {
+            if revision == web.revision && until > crawler.profile.age_seconds {
+                let head = crawler.head_pos();
+                let ink = Color::new(
+                    0.70,
+                    0.86,
+                    1.,
+                    ((until - crawler.profile.age_seconds) as f32 / 2.8).clamp(0., 1.) * 0.84,
+                );
+                for k in 0..9 {
+                    let a = head.lerp(p, k as f32 / 9.);
+                    let b = head.lerp(p, (k as f32 + 0.52) / 9.);
+                    draw_line(a.x, a.y, b.x, b.y, 1., ink);
+                }
+                draw_circle_lines(p.x, p.y, 11., 1., ink);
+                draw_text("INVITE LEAD", p.x + 12., p.y - 12., 11., ink);
+            }
+        }
+    }
+
     // 3. Active energy beams & jagged arcs
     for b in &crawler.active_beams {
         let alpha = (1.0 - b.life / b.max_life).clamp(0.0, 1.0);
