@@ -1,4 +1,4 @@
-use crate::expression::Expression;
+use crate::expression::{socket_shift, Expression, Suture};
 use crate::genome::{BodyTopology, ChamberGeometry, Genome, LocomotionStyle, SymmetryMode};
 use crate::morph::AppendageClass;
 use crate::rng::SplitMix64;
@@ -184,8 +184,20 @@ impl BodyRig {
 
     /// Enable dynamic stages in the desktop Sanctuary; base rig callers retain
     /// the original full-trait proportions.
-    pub fn enable_development(&mut self) {
+    pub fn enable_development(&mut self, genome: &Genome) {
+        if self.development_enabled {
+            return;
+        }
         self.development_enabled = true;
+        for link in &mut self.links {
+            let (Some(a), Some(b)) = (
+                genome.morph.segments.get(link.a),
+                genome.morph.segments.get(link.b),
+            ) else {
+                continue;
+            };
+            link.stiffness = (link.stiffness * Suture::between(a, b).stiffness()).clamp(0.0, 1.0);
+        }
     }
 
     #[inline]
@@ -299,7 +311,13 @@ impl BodyRig {
                 1.0
             };
             let reach = limb.rest_reach * reveal;
-            limb.hip_pos = seg_pos + right * (limb.side * seg.width * 0.48);
+            let socket = genome
+                .morph
+                .segments
+                .get(node_idx)
+                .filter(|_| self.development_enabled)
+                .map_or(0.0, |gene| socket_shift(gene, seg.length));
+            limb.hip_pos = seg_pos + right * (limb.side * seg.width * 0.48) + forward * socket;
             limb.touch_offset *= (1.0 - dt_c * 8.0).max(0.0);
             limb.excite_knee = (limb.excite_knee - dt_c * 2.5).max(0.0);
             limb.excite_ankle = (limb.excite_ankle - dt_c * 2.5).max(0.0);
@@ -385,7 +403,14 @@ impl BodyRig {
             };
             let forward = Vec2::from_angle(attach.angle);
             let right = forward.perp();
-            let root_pos = attach.pos + forward * tent.side_offset.x + right * tent.side_offset.y;
+            let socket = genome
+                .morph
+                .segments
+                .get(node_idx)
+                .filter(|_| self.development_enabled)
+                .map_or(0.0, |gene| socket_shift(gene, attach.length));
+            let root_pos =
+                attach.pos + forward * (tent.side_offset.x + socket) + right * tent.side_offset.y;
             let world_base_ang = attach.angle + tent.base_angle_offset;
             let base_dir = Vec2::from_angle(world_base_ang);
             let wave_perp = base_dir.perp();
@@ -1526,7 +1551,7 @@ mod development_tests {
         ];
         let mut contact = Vec::with_capacity(32);
         for (rig, genome) in rigs.iter_mut().zip([&first, &second]) {
-            rig.enable_development();
+            rig.enable_development(genome);
             for frame in 0..240 {
                 rig.update_kinematics_into(
                     genome,
@@ -1548,11 +1573,40 @@ mod development_tests {
     }
 
     #[test]
+    fn chamber_genes_move_real_appendage_roots_and_set_link_compliance() {
+        let mut g = Genome::from_seed(51);
+        g.morph.appendages.truncate(1);
+        g.morph.appendages[0].kind = 1;
+        g.morph.appendages[0].segment = 0;
+        g.morph.appendages[0].side = 3;
+        g.morph.segments[0].attach = 255;
+        for segment in &mut g.morph.segments {
+            segment.membrane = 0;
+        }
+        let mut rig = BodyRig::from_genome(&g, Vec2::ZERO, 1.0);
+        let before = rig.links[0].stiffness;
+        rig.enable_development(&g);
+        let after = rig.links[0].stiffness;
+        assert!(after < before);
+        rig.enable_development(&g);
+        assert_eq!(after, rig.links[0].stiffness);
+        let mut landed = Vec::new();
+        rig.update_kinematics_into(&g, 1.0 / 60.0, 0.0, Vec2::ZERO, 1.0, &mut landed);
+        let root = rig.tendrils[0].nodes[0].pos;
+        let chamber = &rig.nodes[0];
+        assert!(
+            (root.distance(chamber.pos) - socket_shift(&g.morph.segments[0], chamber.length)).abs()
+                < 0.001
+        );
+        assert!(root.distance(chamber.pos) > 4.0);
+    }
+
+    #[test]
     fn same_dna_grows_without_losing_nodes_or_appendages() {
         let g = Genome::from_founding_id(17);
         let mut rig = BodyRig::from_genome(&g, Vec2::ZERO, 1.0);
         let dimensions = (rig.nodes.len(), rig.limbs.len(), rig.tendrils.len());
-        rig.enable_development();
+        rig.enable_development(&g);
         let mut landed = Vec::with_capacity(32);
         rig.update_kinematics_into(&g, 1.0 / 60.0, 0.0, Vec2::ZERO, 1.0, &mut landed);
         let width = rig.nodes[0].width;

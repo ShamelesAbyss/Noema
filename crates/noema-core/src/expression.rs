@@ -186,6 +186,49 @@ impl Expression {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Suture {
+    Cable,
+    Mantle,
+    Gimbal,
+    Lattice,
+}
+
+impl Suture {
+    /// Both neighbouring chambers contribute to the structure between them.
+    pub fn between(a: &SegmentGene, b: &SegmentGene) -> Self {
+        match (u16::from(a.membrane) + u16::from(b.membrane)) % 4 {
+            0 => Self::Cable,
+            1 => Self::Mantle,
+            2 => Self::Gimbal,
+            _ => Self::Lattice,
+        }
+    }
+
+    pub fn stiffness(self) -> f32 {
+        match self {
+            Self::Cable => 0.84,
+            Self::Mantle => 0.61,
+            Self::Gimbal => 1.23,
+            Self::Lattice => 1.04,
+        }
+    }
+
+    pub fn span(self) -> f32 {
+        match self {
+            Self::Cable => 0.10,
+            Self::Mantle => 0.42,
+            Self::Gimbal => 0.24,
+            Self::Lattice => 0.32,
+        }
+    }
+}
+
+pub fn socket_shift(gene: &SegmentGene, length: f32) -> f32 {
+    // Attachment codes are inherited; the neutral code is the chamber midpoint.
+    0.34 * ((f32::from(gene.attach) - 128.0) / 128.0) * length
+}
+
 /// Warp the normalized section without changing the original polygon family.
 /// Four material architectures define different shoulders, keels and folds.
 pub fn section_profile(gene: &SegmentGene, x: f32, y: f32, motion: f32) -> (f32, f32) {

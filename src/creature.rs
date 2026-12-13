@@ -102,7 +102,7 @@ impl Crawler {
         spawn_pos: MqVec2,
     ) -> Self {
         let mut rig = BodyRig::from_genome(&genome, to_core(spawn_pos), profile.growth_stage);
-        rig.enable_development();
+        rig.enable_development(&genome);
         let propulsion = Propulsion::from_genome(&genome);
         Self {
             instance_id,

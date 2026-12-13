@@ -99,3 +99,7 @@ A deterministic expression layer derives secondary joints and branches from each
 Scope changed by the owner after the camera fix: this workstream now covers anatomy, its own mechanical and visual effects, and compatible review builds only. Other feature work is deferred.
 
 Drift Camera verification: run 49053112932 launched both exact packages. Its packaged Win32 window received a raw -120 detent; camera Y eased from -120.0 to -90.15 in the recorded frame, still strictly inside the -600 to 1100 page range. Both downloads matched artifact and inner SHA-256 values, and both README memorials matched the baseline bytes. This was a runner input test, not a physical mouse or trackpad test.
+
+## Anatomy workstream · Sutured Forms
+
+Chambers take on cables, soft mantles, joint rings or cross-braced tissue according to both partners' inherited membrane codes. In desktop developmental rigs these same codes modulate elastic-link stiffness. The inherited attachment code now positions the actual kinematic limb and tendril sockets along a chamber. Anatomy in the Inspector identifies the first three appendage families and their physical counts. This does not alter the original topology count or rewrite specimen DNA.

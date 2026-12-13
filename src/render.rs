@@ -6,7 +6,7 @@ use macroquad::prelude::{
     draw_rectangle_lines, draw_text, draw_triangle, Color, Vec2,
 };
 use noema_core::{
-    expression::{section_profile, EndForm, Expression},
+    expression::{section_profile, EndForm, Expression, Suture},
     BodyTopology, ChamberGeometry, DorsalStructure, GenomeOrigin, HeadMorphology, LinkKind,
     MaterialAppearance,
 };
@@ -167,6 +167,17 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
         }
         let na = to_mq(crawler.rig.nodes[link.a].pos);
         let nb = to_mq(crawler.rig.nodes[link.b].pos);
+        if let (Some(a), Some(b)) = (
+            crawler.genome.morph.segments.get(link.a),
+            crawler.genome.morph.segments.get(link.b),
+        ) {
+            let tissue = Suture::between(a, b);
+            let span = crawler.rig.nodes[link.a]
+                .width
+                .min(crawler.rig.nodes[link.b].width);
+            let color = Color::new((pr + sr) * 0.5, (pg + sg) * 0.5, (pb + sb) * 0.5, 0.22);
+            draw_tissue(na, nb, span, tissue, color);
+        }
         match link.kind {
             LinkKind::Strut => {
                 if glow_passes {
@@ -524,6 +535,46 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
         let head = crawler.head_pos();
         let r = (crawler.rig.nodes.first().map(|n| n.width).unwrap_or(30.0) * 1.15).max(34.0);
         draw_circle_lines(head.x, head.y, r, 1.0, Color::new(ar, ag, ab, 0.38));
+    }
+}
+
+fn draw_tissue(a: Vec2, b: Vec2, span: f32, tissue: Suture, pigment: Color) {
+    let distance = a.distance(b);
+    if !distance.is_finite() || !span.is_finite() || distance < 8.0 {
+        return;
+    }
+    let direction = (b - a).normalize_or_zero();
+    let across = Vec2::new(-direction.y, direction.x);
+    let width = (span * tissue.span()).clamp(1.0, distance * 0.37);
+    let x = a.lerp(b, 0.17);
+    let y = a.lerp(b, 0.83);
+    let ridge = x.lerp(y, 0.46);
+    let rim = Color::new(pigment.r, pigment.g, pigment.b, 0.57);
+    for side in [-1.0, 1.0] {
+        let bend = across * width * side;
+        let start = x + bend * 0.67;
+        let end = y + bend * 0.84;
+        let middle = ridge
+            + bend
+                * match tissue {
+                    Suture::Cable => 0.42,
+                    Suture::Mantle => 0.46,
+                    Suture::Gimbal => 1.10,
+                    Suture::Lattice => 0.85,
+                };
+        draw_triangle(start, middle, ridge, pigment);
+        draw_triangle(start, ridge, x, pigment);
+        draw_triangle(middle, end, y, pigment);
+        draw_triangle(middle, y, ridge, pigment);
+        draw_line(start.x, start.y, middle.x, middle.y, 1.2, rim);
+        draw_line(middle.x, middle.y, end.x, end.y, 1.2, rim);
+        if tissue == Suture::Lattice {
+            let brace = ridge - bend * 0.66;
+            draw_line(start.x, start.y, brace.x, brace.y, 0.9, rim);
+            draw_line(brace.x, brace.y, end.x, end.y, 0.9, rim);
+        } else if tissue == Suture::Gimbal {
+            draw_circle_lines(middle.x, middle.y, (width * 0.23).max(2.0), 1.0, rim);
+        }
     }
 }
 
@@ -1069,6 +1120,18 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
         }
     };
 
+    let mut chimera = [0_u8; 12];
+    for gene in &crawler.genome.morph.appendages {
+        chimera[usize::from(gene.kind % 12)] += gene.physical_count() as u8;
+    }
+    let anatomy_line = chimera
+        .iter()
+        .enumerate()
+        .filter(|(_, count)| **count > 0)
+        .take(3)
+        .map(|(id, count)| format!("{}×{}", noema_core::morph::APPENDAGE_NAMES[id], count))
+        .collect::<Vec<_>>()
+        .join(" / ");
     let lines = [
         format!(
             "Seed: {} (v{})",
@@ -1089,6 +1152,7 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
             crawler.propulsion.inertia()
         ),
         format!("Material: {}", crawler.genome.material.label()),
+        format!("Anatomy: {anatomy_line}"),
         format!("Current intent: {}", crawler.intent.label()),
         format!(
             "Nodes: {} | Limbs: {} | Tendrils: {}",
