@@ -466,3 +466,20 @@ with the same pair and same-genome bystander, at four staged positions.
 The report checks full pull, half pull, no pull, and restored full pull, with
 the bystander's own motion untouched throughout. This is a controlled
 counterfactual, not a measure of emergent group behavior.
+
+### Witness: remember what a call actually predicted
+
+A desktop specimen can retain the last eight completed trials per claim,
+for up to eight observed callers. Invite and Settle are evaluated separately
+against the caller's measured excursion, not whether the listener complies.
+A missing or teleported caller cancels the trial; it is not a negative vote.
+Only a currently resolved in-world speaker can use durable evidence in a new
+call. Evidence tapers toward neutral and expires after 600 simulated seconds.
+It does not establish affinity, identify an acoustic twin, or persist a
+heard cue or waypoint. It is in the Sanctuary save, not in portable DNA.
+
+`noema --capture-witness NEW_DIR` reopens an isolated save with new session
+handles. The trusted-identity lookup reproduces opposite estimates for Invite
+and Settle. An interrupted trial, an identical-DNA stranger, a portable copy,
+and expired observations are controls. These estimates describe the specific
+excursion criterion, not honesty or general intelligence.

@@ -110,13 +110,15 @@ pub struct Crawler {
     voice_id: u64,
     pub(crate) individual_id: IndividualId,
     pub(crate) reply_evidence: Refrain,
+    claim_evidence: crate::witness::Witness,
     ear_memory: EarMemory,
     last_speaker: Option<u64>,
+    last_individual: Option<IndividualId>,
     trust: VoiceTrust,
     experience: Journal,
     pacing: Listening,
     pub(crate) heard_cadence: Option<Cadence>,
-    voice_trials: [Option<VoiceTrial>; 3],
+    voice_trials: [Option<(VoiceTrial, Option<IndividualId>)>; 3],
     lead: Option<Lead>,
     lead_revision: Option<u64>,
     pub(crate) used_lead: Option<(MqVec2, u64, f64)>,
@@ -240,6 +242,7 @@ impl Crawler {
         if let Some(id) = active.individual_id {
             specimen.individual_id = id;
             specimen.reply_evidence = active.reply_evidence_v1;
+            specimen.claim_evidence = active.claim_evidence_v1;
         }
         specimen
     }
@@ -249,6 +252,7 @@ impl Crawler {
             self.to_bundle(),
             self.individual_id,
             self.reply_evidence.clone(),
+            self.claim_evidence.clone(),
         )
     }
 
@@ -271,8 +275,10 @@ impl Crawler {
             voice_id: NEXT_VOICE_ID.fetch_add(1, Ordering::Relaxed),
             individual_id: IndividualId::fresh(),
             reply_evidence: Refrain::default(),
+            claim_evidence: crate::witness::Witness::default(),
             ear_memory: EarMemory::default(),
             last_speaker: None,
+            last_individual: None,
             trust: VoiceTrust::default(),
             experience: Journal::default(),
             pacing: Listening::default(),
@@ -421,7 +427,7 @@ impl Crawler {
     }
 
     fn hear(&mut self, speaker: u64, phrase: phoneme::Phrase, dist: f32) -> Option<(Heard, Echo)> {
-        self.hear_from(speaker, phrase, dist, None)
+        self.hear_from(speaker, phrase, dist, None, None)
     }
 
     fn hear_from(
@@ -430,6 +436,7 @@ impl Crawler {
         phrase: phoneme::Phrase,
         dist: f32,
         position: Option<CoreVec2>,
+        individual: Option<IndividualId>,
     ) -> Option<(Heard, Echo)> {
         let mut heard = Heard::from_notes(phrase.notes, dist)?;
         let reception =
@@ -446,21 +453,22 @@ impl Crawler {
         self.experience.heard(speaker, phrase);
         self.heard_cadence = rhythm::classify(phrase.gaps());
         self.pacing.observe(phrase.gaps(), heard.strength);
-        let motor = self.trust.temper(speaker, heard);
+        let motor = self.evidence_temper(speaker, individual, heard);
         self.motor_pulse.hear(phrase.gaps(), motor.strength);
         let echo =
             self.ear_memory
                 .receive(speaker, heard, phrase.spacing_ms, self.profile.age_seconds);
         self.last_speaker = Some(speaker);
+        self.last_individual = individual;
         if let Some(claim) = Claim::from_cue(heard.cue) {
             let duplicate = self
                 .voice_trials
                 .iter()
                 .flatten()
-                .any(|probe| probe.speaker == speaker && probe.claim == claim);
+                .any(|(probe, _)| probe.speaker == speaker && probe.claim == claim);
             if !duplicate {
                 if let Some(slot) = self.voice_trials.iter_mut().find(|p| p.is_none()) {
-                    *slot = Some(VoiceTrial::new(speaker, claim));
+                    *slot = Some((VoiceTrial::new(speaker, claim), individual));
                 }
             }
         }
@@ -533,6 +541,7 @@ impl Crawler {
                 call.phrase,
                 self.head_pos().distance(source),
                 Some(to_core(source)),
+                Some(call.individual),
             )
             .is_some()
         {
@@ -584,7 +593,7 @@ impl Crawler {
         }
         self.tick_reception(dt, peers);
         for slot in &mut self.voice_trials {
-            let Some(mut trial) = slot.take() else {
+            let Some((mut trial, individual)) = slot.take() else {
                 continue;
             };
             let position = peers
@@ -592,16 +601,29 @@ impl Crawler {
                 .find(|(id, _)| *id == trial.speaker)
                 .map(|(_, p)| to_core(*p));
             match trial.advance(dt, position) {
-                TrialStep::Pending => *slot = Some(trial),
+                TrialStep::Pending => *slot = Some((trial, individual)),
                 TrialStep::Cancelled => {}
                 TrialStep::Measured(result) => {
                     self.trust.record(trial.speaker, trial.claim, result);
+                    if let Some(peer) = individual {
+                        self.claim_evidence.remember(
+                            self.individual_id,
+                            peer,
+                            trial.claim,
+                            result,
+                            self.profile.age_seconds,
+                        );
+                    }
+                    let estimate = if let Some(peer) = individual {
+                        self.claim_evidence
+                            .estimate(peer, trial.claim, self.profile.age_seconds)
+                            .map_or(0.5, |e| e.0)
+                    } else {
+                        self.trust.estimate(trial.speaker, trial.claim)
+                    };
                     self.experience
                         .evidence(trial.speaker, trial.claim == Claim::Invite, result);
-                    if result
-                        && trial.claim == Claim::Invite
-                        && self.trust.estimate(trial.speaker, Claim::Invite) > 0.58
-                    {
+                    if result && trial.claim == Claim::Invite && estimate > 0.58 {
                         if let Some((anchor, revision)) = trial.anchor().zip(page_revision) {
                             self.lead = Some(Lead {
                                 anchor: to_mq(anchor),
@@ -618,11 +640,32 @@ impl Crawler {
         }
     }
 
+    fn reliability(&self, voice: u64, who: Option<IndividualId>, claim: Claim) -> (f32, u8) {
+        if let Some(who) = who {
+            self.claim_evidence
+                .estimate(who, claim, self.profile.age_seconds)
+                .unwrap_or((0.5, 0))
+        } else {
+            (
+                self.trust.estimate(voice, claim),
+                self.trust.samples(voice, claim),
+            )
+        }
+    }
+
+    fn evidence_temper(&self, voice: u64, who: Option<IndividualId>, mut heard: Heard) -> Heard {
+        if let Some(claim) = Claim::from_cue(heard.cue) {
+            heard.strength *=
+                ((self.reliability(voice, who, claim).0 - 0.20) / 0.60).clamp(0.05, 1.);
+        }
+        heard
+    }
+
     pub(crate) fn heard_reliability(&self) -> Option<[(f32, u8); 2]> {
         let id = self.last_speaker?;
         Some(
             [Claim::Invite, Claim::Settle]
-                .map(|key| (self.trust.estimate(id, key), self.trust.samples(id, key))),
+                .map(|key| self.reliability(id, self.last_individual, key)),
         )
     }
 
@@ -693,8 +736,9 @@ impl Crawler {
                 AuditoryContext {
                     heard: self.heard.map(|(mut cue, left)| {
                         cue.strength *= (left / 2.6).clamp(0.0, 1.0);
-                        self.last_speaker
-                            .map_or(cue, |id| self.trust.temper(id, cue))
+                        self.last_speaker.map_or(cue, |id| {
+                            self.evidence_temper(id, self.last_individual, cue)
+                        })
                     }),
                     echo,
                 },
@@ -1742,7 +1786,13 @@ fn exchange_tones(
         .with_cadence(a.voice_cadence());
     a.pulse_phrase(cue, call, 0.0);
     let reply = b
-        .hear_from(a.voice_id, call, dist, Some(to_core(a.head_pos())))
+        .hear_from(
+            a.voice_id,
+            call,
+            dist,
+            Some(to_core(a.head_pos())),
+            Some(a.individual_id),
+        )
         .and_then(|(heard, echo)| {
             b.brain
                 .sing_back(heard, b.intent, b.thought, echo)
@@ -2051,6 +2101,103 @@ fn harbor_witness(out: &std::path::Path) -> serde_json::Value {
     })
 }
 
+pub(crate) fn capture_witness(out: &std::path::Path) {
+    let at = |x| MqVec2::new(x, 0.);
+    let mut listener = Crawler::from_seed(142, at(0.));
+    let source = Crawler::from_seed(711, at(100.));
+    let clone = Crawler::from_seed(711, at(100.));
+    let source_id = source.individual_id;
+    let trial = |c: &mut Crawler, cue, t, excursion, present| {
+        c.profile.age_seconds = t;
+        c.hear_from(
+            source.voice_id,
+            phoneme::compose(&source.genome, cue, 0.),
+            100.,
+            None,
+            Some(source_id),
+        )
+        .unwrap();
+        for tick in 0..20 {
+            let peers = [(source.voice_id, at(100. + excursion * tick as f32 / 19.))];
+            c.voice_evidence(0.1, if present { &peers } else { &[] }, None);
+        }
+    };
+    for t in [5., 10., 15., 20.] {
+        trial(&mut listener, Cue::Invite, t, 120., true);
+        trial(&mut listener, Cue::Settle, t + 2., 8., true);
+    }
+    trial(&mut listener, Cue::Invite, 24., 0., false);
+    let before = listener.heard_reliability().unwrap();
+    let store =
+        crate::persistence::PersistenceStore::with_root(out.join("witness-fixture-storage"));
+    store
+        .save_collection(&crate::persistence::SavedCollection {
+            active_sanctuary: [&listener, &source, &clone]
+                .into_iter()
+                .map(Crawler::to_active)
+                .collect(),
+            ..Default::default()
+        })
+        .unwrap();
+    let saved = store.load_collection().unwrap();
+    let mut trio = saved
+        .active_sanctuary
+        .into_iter()
+        .zip([0., 100., 100.])
+        .map(|(a, x)| Crawler::from_active(a, at(x)));
+    let mut after = trio.next().unwrap();
+    let original = trio.next().unwrap();
+    let impostor = trio.next().unwrap();
+    let no_heard_cue_on_reopen =
+        after.heard.is_none() && after.heard_reliability().is_none() && after.lead.is_none();
+    let invite = phoneme::compose(&source.genome, Cue::Invite, 0.);
+    let witness = |c: &mut Crawler, peer: &Crawler| {
+        c.hear_from(peer.voice_id, invite, 100., None, Some(peer.individual_id))
+            .unwrap();
+        c.heard_reliability().unwrap()
+    };
+    let restored = witness(&mut after, &original);
+    let unheard_weight = |c: &Crawler, peer: &Crawler, cue: Cue| {
+        let p = phoneme::compose(&peer.genome, cue, 0.);
+        let heard = Heard::from_notes(p.notes, 100.).unwrap();
+        c.evidence_temper(peer.voice_id, Some(peer.individual_id), heard)
+            .strength
+            / heard.strength
+    };
+    let influence = [
+        unheard_weight(&after, &original, Cue::Invite),
+        unheard_weight(&after, &original, Cue::Settle),
+        unheard_weight(&after, &impostor, Cue::Invite),
+    ];
+    assert!(influence[0] < 0.06 && influence[1] > 0.99 && (influence[2] - 0.5).abs() < 1e-5);
+    let unknown = witness(&mut after, &impostor);
+    let portable = serde_json::to_vec(&after.to_bundle()).unwrap();
+    let mut portable_copy =
+        Crawler::from_bundle(serde_json::from_slice(&portable).unwrap(), at(0.));
+    let copied = witness(&mut portable_copy, &original);
+    after.profile.age_seconds += crate::witness::RETENTION;
+    let expired = witness(&mut after, &original);
+    assert_eq!(before, restored);
+    assert_eq!([unknown, copied, expired], [[(0.5, 0); 2]; 3]);
+    assert_eq!([before[0].1, before[1].1], [4, 4]);
+    assert!(before[0].0 < 0.2 && before[1].0 > 0.8);
+    assert!(no_heard_cue_on_reopen && original.voice_id != source.voice_id);
+    std::fs::write(
+        out.join("symphony-witness.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schema": "noema.witness.v1",
+            "before":before,"reopened":restored,"same_dna_stranger":unknown,
+            "portable_copy":copied,"expired":expired,
+            "no_heard_cue_on_reopen":no_heard_cue_on_reopen,
+            "fresh_routing_handle":original.voice_id != source.voice_id,
+            "cue_influence":influence,
+            "social_familiarity_written":!after.reply_evidence.is_empty()
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
 pub(crate) fn capture_breathing_room(out: &std::path::Path) {
     let make = |x, y| {
         let mut c = Crawler::from_seed(334, MqVec2::new(x, y));
@@ -2186,7 +2333,7 @@ pub(crate) fn capture_aural_field(out: &std::path::Path) {
     assert!(strong.1.chain.is_some() && strong.1.gain > weak.1.gain + 0.10);
     let source = phoneme::compose(&g, Cue::Greet, 0.);
     let (heard, _) = receiver
-        .hear_from(391, source, 165., Some(to_core(strong.0)))
+        .hear_from(391, source, 165., Some(to_core(strong.0)), None)
         .unwrap();
     receiver
         .nerve

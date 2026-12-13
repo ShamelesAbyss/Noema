@@ -1,4 +1,4 @@
-use crate::{individual::IndividualId, refrain::Refrain};
+use crate::{individual::IndividualId, refrain::Refrain, witness::Witness};
 use noema_core::{format_hex_seed, SpecimenBundle};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -97,18 +97,22 @@ pub struct ActiveSpecimen {
     pub individual_id: Option<IndividualId>,
     #[serde(default, skip_serializing_if = "Refrain::is_empty")]
     pub reply_evidence_v1: Refrain,
+    #[serde(default, skip_serializing_if = "Witness::is_empty")]
+    pub(crate) claim_evidence_v1: Witness,
 }
 
 impl ActiveSpecimen {
-    pub fn new(
+    pub(crate) fn new(
         bundle: SpecimenBundle,
         individual_id: IndividualId,
         reply_evidence_v1: Refrain,
+        claim_evidence_v1: Witness,
     ) -> Self {
         Self {
             bundle,
             individual_id: Some(individual_id),
             reply_evidence_v1,
+            claim_evidence_v1,
         }
     }
 }
@@ -120,6 +124,7 @@ impl From<SpecimenBundle> for ActiveSpecimen {
             bundle,
             individual_id: None,
             reply_evidence_v1: Refrain::default(),
+            claim_evidence_v1: Witness::default(),
         }
     }
 }
@@ -143,6 +148,12 @@ impl SavedCollection {
                 .validate(a.individual_id, a.bundle.profile.age_seconds)
         }) {
             return Err("Invalid persistent reply evidence".into());
+        }
+        if self.active_sanctuary.iter().any(|a| {
+            !a.claim_evidence_v1
+                .validate(a.individual_id, a.bundle.profile.age_seconds)
+        }) {
+            return Err("Invalid persistent claim evidence".into());
         }
         Ok(seen)
     }
