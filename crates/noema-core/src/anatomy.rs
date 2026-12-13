@@ -248,6 +248,10 @@ impl BodyRig {
         landed
     }
 
+    pub fn gait_gain(&self) -> f32 {
+        self.motor_gain
+    }
+
     pub fn set_motor_gain(&mut self, gain: f32) {
         self.motor_gain = if gain.is_finite() {
             gain.clamp(0.88, 1.12)
@@ -321,7 +325,7 @@ impl BodyRig {
         let speed = vel.length();
         if speed > 3.0 {
             self.gait_phase = (self.gait_phase
-                + dt_c * self.motor_gain * (1.1 + speed / 75.0).clamp(1.1, 4.0))
+                + dt_c * self.motor_gain * crate::motor_pulse::stride_hz(speed))
             .rem_euclid(1.0);
         }
         let mut leg_ordinals = [0_usize; 2];

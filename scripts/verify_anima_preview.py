@@ -208,6 +208,17 @@ assert lab["signals_only"]["delayed_matches"] == lab["silent"]["delayed_matches"
 assert lab["delayed_signals_vs_silent"] == {"gains":0, "losses":0}
 assert (capture / "symphony-live-scope.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 assert (capture / "symphony-wayfinder.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+motor = json.loads((capture / "symphony-motor-pulse.json").read_bytes())
+assert motor["schema"] == "noema.motor-pulse.v1" and motor["frames"] == 360
+assert [f["name"] for f in motor["forms"]] == ["Ant","Centipede","Dragonfly"]
+for f in motor["forms"]:
+    silent, quick, slow = f["arms"]
+    assert quick["gain_max"] > 1 and slow["gain_min"] < 1
+    assert all(a["max_bone_error"] < 0.015 for a in f["arms"])
+    if f["name"] == "Dragonfly":
+        assert all(a["footfalls"] == 0 for a in f["arms"])
+    else:
+        assert not quick["same_contact_frames_as_silent"] and not slow["same_contact_frames_as_silent"]
 rhythm = json.loads((capture / "symphony-rhythm.json").read_bytes())
 assert rhythm["schema"] == "noema.rhythm-weave.v1" and rhythm["pitch_cue"] == "invite"
 assert rhythm["quick_start_matches"] == rhythm["late_start_matches"] == rhythm["control_inherited"] == rhythm["paired_genomes"] == 32
@@ -305,7 +316,8 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json",
                 capture / "symphony-group-lab.json", capture / "symphony-palimpsest.json",
                 capture / "symphony-palimpsest.wav", capture / "symphony-rhythm.json", capture / "symphony-rhythm.wav",
-                capture / "symphony-multiverse.json", capture / "symphony-onset-study.json", *portraits, *genomes, brush])
+                capture / "symphony-multiverse.json", capture / "symphony-onset-study.json",
+                capture / "symphony-motor-pulse.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

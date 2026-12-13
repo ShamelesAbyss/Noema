@@ -66,6 +66,11 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--audit-motor-pulse") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a JSON output path"));
+        motion_study::pulse_audit(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-wayfinder") {
         let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
         std::fs::create_dir_all(&path).expect("Create output directory");
@@ -1400,6 +1405,9 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    motion_study::pulse_audit(
+                        &std::path::Path::new(out_dir).join("symphony-motor-pulse.json"),
+                    );
                     creature::capture_wayfinder(std::path::Path::new(out_dir));
                     creature::capture_rhythm(std::path::Path::new(out_dir));
                     creature::capture_palimpsest(std::path::Path::new(out_dir));

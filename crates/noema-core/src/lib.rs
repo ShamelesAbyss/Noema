@@ -12,6 +12,7 @@ pub mod habitat;
 pub mod lineage;
 pub mod microfauna;
 pub mod morph;
+pub mod motor_pulse;
 pub mod nerve;
 pub mod phoneme;
 pub mod profile;

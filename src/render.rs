@@ -1309,9 +1309,10 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
     if cy + 14.0 < y + panel_h {
         draw_text(
             format!(
-                "NERVE / head {:.0}% / motor ×{:.2}",
+                "NERVE / head {:.0}% / gait {:.3} / pulse {:.3}",
                 crawler.nerve.level(0) * 100.,
-                crawler.nerve.motor_gain()
+                crawler.rig.gait_gain(),
+                crawler.motor_pulse.gain()
             ),
             x + 14.,
             cy + 2.,

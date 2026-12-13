@@ -43,6 +43,81 @@ fn tick(c: &mut Crawler, t: f32, landed: &mut Vec<usize>) {
     );
 }
 
+pub fn pulse_audit(path: &std::path::Path) {
+    use noema_core::{motor_pulse::MotorPulse, phoneme, BodyRig, Vec2 as Core};
+    let mut results = Vec::new();
+    for (form, name) in [
+        (Form::Ant, "Ant"),
+        (Form::Centipede, "Centipede"),
+        (Form::Dragonfly, "Dragonfly"),
+    ] {
+        let g = form.generate(82);
+        let template = BodyRig::from_genome(&g, Core::ZERO, 1.);
+        let mut arms = Vec::new();
+        let mut reference = Vec::new();
+        for (label, spacing) in [("silent", 0), ("quick", 80), ("slow", 175)] {
+            let mut rig = template.clone();
+            let mut pulse = MotorPulse::default();
+            let mut landed = Vec::new();
+            let mut events = Vec::new();
+            let mut lower = 1_f32;
+            let mut upper = 1_f32;
+            let mut bone_error = 0_f32;
+            for frame in 0..360 {
+                if spacing > 0 && frame % 120 == 0 {
+                    let mut phrase = phoneme::compose(&g, phoneme::Cue::Greet, 0.);
+                    phrase.spacing_ms = spacing;
+                    assert!(pulse.hear(phrase.gaps(), 0.88));
+                }
+                let gain = pulse.step(1. / 60., 86., 0.85, true);
+                lower = lower.min(gain);
+                upper = upper.max(gain);
+                rig.set_motor_gain(gain);
+                rig.update_kinematics_into(
+                    &g,
+                    1. / 60.,
+                    frame as f32 * 0.055,
+                    Core::new(86., 0.),
+                    1.,
+                    &mut landed,
+                );
+                for &limb in &landed {
+                    events.push((frame, limb));
+                }
+                for l in &rig.limbs {
+                    let reach = l.rest_reach.max(1.);
+                    bone_error = bone_error
+                        .max((l.hip_pos.distance(l.knee_pos) - reach * 0.70).abs())
+                        .max((l.knee_pos.distance(l.ankle_pos) - reach * 0.61).abs())
+                        .max((l.ankle_pos.distance(l.foot_pos) - reach * 0.15).abs());
+                }
+            }
+            let frame_mean =
+                events.iter().map(|(f, _)| *f as f32).sum::<f32>() / events.len().max(1) as f32;
+            if label == "silent" {
+                reference.clone_from(&events);
+            }
+            assert!(
+                bone_error < 0.015
+                    && (0.935..=1.065).contains(&lower)
+                    && (0.935..=1.065).contains(&upper)
+            );
+            if name == "Dragonfly" {
+                assert!(events.is_empty());
+            } else if label != "silent" {
+                assert!(!events.is_empty() && events != reference);
+            }
+            arms.push(serde_json::json!({"arm":label,"footfalls":events.len(),"same_contact_frames_as_silent":events==reference,
+                "mean_contact_frame":frame_mean,"gain_min":lower,"gain_max":upper,"max_bone_error":bone_error,
+                "sample_first_contacts": events.into_iter().take(12).collect::<Vec<_>>() }));
+        }
+        results.push(serde_json::json!({"name":name,"arms":arms}));
+    }
+    let audit = serde_json::json!({"schema":"noema.motor-pulse.v1","frames":360,"physics_hz":60,
+        "forms":results,"claim":"Rate modulation in a scripted matched-motion assay; not phase synchronization."});
+    std::fs::write(path, serde_json::to_vec_pretty(&audit).unwrap()).unwrap();
+}
+
 pub fn audit(path: &std::path::Path) {
     let mut results = Vec::new();
     for (i, form) in FORMS.into_iter().enumerate() {

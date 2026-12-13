@@ -8,6 +8,7 @@ use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
 use noema_core::behavior::{approach_edge, Intent, Opportunity};
 use noema_core::dialogue::{EarMemory, Echo};
 use noema_core::experience::{Archive, Journal};
+use noema_core::motor_pulse::MotorPulse;
 use noema_core::nerve::ChamberNerve;
 use noema_core::phoneme::{self, Cue, Heard};
 use noema_core::propulsion::Propulsion;
@@ -91,6 +92,7 @@ pub struct Crawler {
     pub intent: Intent,
     brain: TinyBrain,
     pub(crate) nerve: ChamberNerve,
+    pub(crate) motor_pulse: MotorPulse,
     brain_tick: u64,
     pub(crate) thought: [f32; HIDDEN],
     voice_id: u64,
@@ -231,6 +233,7 @@ impl Crawler {
         Self {
             brain,
             nerve: ChamberNerve::default(),
+            motor_pulse: MotorPulse::default(),
             brain_tick: 0,
             thought: [0.; HIDDEN],
             voice_id: NEXT_VOICE_ID.fetch_add(1, Ordering::Relaxed),
@@ -387,6 +390,8 @@ impl Crawler {
         self.experience.heard(speaker, phrase);
         self.heard_cadence = rhythm::classify(phrase.gaps());
         self.pacing.observe(phrase.gaps(), heard.strength);
+        let motor = self.trust.temper(speaker, heard);
+        self.motor_pulse.hear(phrase.gaps(), motor.strength);
         let echo =
             self.ear_memory
                 .receive(speaker, heard, phrase.spacing_ms, self.profile.age_seconds);
@@ -654,8 +659,17 @@ impl Crawler {
     fn advance_nerve(&mut self, dt: f32) {
         self.nerve
             .advance(dt, self.rig.nodes.len(), &self.rig.links, self.thought[3]);
-        self.rig.set_motor_gain(self.nerve.motor_gain());
-        self.phase += dt * 3.3 * self.genome.speed_mul * self.nerve.motor_gain();
+        let sensitivity = self
+            .genome
+            .morph
+            .appendages
+            .first()
+            .map_or(0.54, |a| 0.45 + 0.55 * f32::from(a.speed) / 255.);
+        let rhythmic =
+            self.motor_pulse
+                .step(dt, self.vel.length(), sensitivity, self.guided_for <= 0.);
+        self.rig.set_motor_gain(self.nerve.motor_gain() * rhythmic);
+        self.phase += dt * 3.3 * self.genome.speed_mul * self.rig.gait_gain();
     }
 
     fn voice_contacts(&mut self, audio: &SoundEngine, center_x: f32, half_w: f32) {

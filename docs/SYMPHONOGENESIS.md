@@ -206,3 +206,23 @@ movement evidence and visible information without altering the retrieved
 article or sending any new network request. The staged screenshot uses a
 clearly labeled synthetic habitat and exercises the actual native selection
 and rendering paths.
+
+## Pulse Borrowing · a call can change the next stride
+
+A listener can now borrow a small amount of the timing it hears. The
+auditory path reads the same two actual note gaps as the musical renderer,
+compares twice the phrase duration against the natural speed-dependent
+stride period, and applies a bounded adjustment to the existing gait
+oscillator. Heard signal strength, evidence and inherited appendage speed
+set the sensitivity. The effect has a brief hold, fades, and is discarded
+under manual guidance. Weak or ambiguous timing is ignored. The meter in
+the Inspector separates the overall gait multiplier from the small
+auditory contribution.
+
+Matched 60 Hz trajectories replay the same ant, centipede and dragonfly
+under silence, a short phrase and a long phrase, with fixed velocity and
+pose clock. Both ground bodies change their actual contact frames. The
+dragonfly never generates planted contacts. Joint-length error and emitted
+contact samples are recorded in the attached JSON. These are rate
+changes, not synchronized phases, faster real-world movement, or a
+physical-device performance claim.
