@@ -56,6 +56,7 @@ pub struct Crawler {
     pub profile: OrganismProfile,
     pub rig: BodyRig,
     pub propulsion: Propulsion,
+    landed: Vec<usize>,
     pub vel: MqVec2,
     pub target_pos: MqVec2,
     pub phase: f32,
@@ -97,7 +98,8 @@ impl Crawler {
         profile: OrganismProfile,
         spawn_pos: MqVec2,
     ) -> Self {
-        let rig = BodyRig::from_genome(&genome, to_core(spawn_pos), profile.growth_stage);
+        let mut rig = BodyRig::from_genome(&genome, to_core(spawn_pos), profile.growth_stage);
+        rig.enable_development();
         let propulsion = Propulsion::from_genome(&genome);
         Self {
             instance_id,
@@ -105,6 +107,7 @@ impl Crawler {
             profile,
             rig,
             propulsion,
+            landed: Vec::with_capacity(32),
             vel: MqVec2::ZERO,
             target_pos: spawn_pos + MqVec2::new(-80.0, 20.0),
             phase: 0.0,
@@ -257,17 +260,18 @@ impl Crawler {
             dt_c,
         ));
 
-        let landed = self.rig.update_kinematics(
+        self.rig.update_kinematics_into(
             &self.genome,
             dt_c,
             self.phase,
             to_core(self.vel + ambient_flow),
             self.profile.growth_stage,
+            &mut self.landed,
         );
 
         let pan_head =
             ((h_pos.x - camera_center.x) / camera_half_width.max(200.0)).clamp(-0.9, 0.9);
-        for l_idx in landed {
+        for &l_idx in &self.landed {
             let limb = &self.rig.limbs[l_idx];
             let pan = ((limb.foot_pos.x - camera_center.x) / camera_half_width.max(200.0))
                 .clamp(-0.9, 0.9);

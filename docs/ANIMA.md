@@ -34,3 +34,20 @@ Authorized Wikipedia fetches now retain up to 24 distinct retrieved extracts in 
 ## Browser workstream · Shadeglass
 
 The extension retains the same user-activated overlay and permissions. Scans now exclude sensitive and hidden ancestors, including transparent and inert containers. Structural headings and links keep geometry, not unscreened text; image alt text is not extracted. Carried images are checked again before display, and per-scan node, text, range and result budgets limit the work. A real HTML fixture checks hidden and visible content in Chromium; bundle and golden-genome fixtures remain separate gates.
+
+## Developmental workstream · Delayed Bloom
+
+The desktop rig now expresses inherited anatomy over the organism's existing word-driven maturity. Flexibility and branch depth delay distal structures; chamber size, IK reach and chain spacing grow continuously rather than swapping the body or regenerating DNA. Core consumers that do not request desktop development retain the previous full-trait proportions, and saved bundles keep their original fields and identity. The desktop loop reuses the foot-contact event buffer. No new genes or browser format changes. Tests cover late distal expression, same-body growth, bounded contact storage and the previous anatomical mappings.
+
+## First controlled CPU reference
+
+Run `cargo run --locked --release -p noema-core --example measure_rig`. This exercises the inherited rigs, not desktop rendering, the knowledge map, hardware audio, or the GPU. Each binary warms up once per population, then runs nine 600-step trials. Three paired rounds alternated order between Metamorphosis and Shadeglass (before Delayed Bloom), with an identical harness on the same x86-64 AMD EPYC 9V74 cloud host. Median of the three round medians, in milliseconds:
+
+| Rigs | Metamorphosis | Shadeglass | End-state centroid sum (both) |
+| ---: | ---: | ---: | ---: |
+| 2 | 1.186 | 1.191 | 746.38770 |
+| 8 | 6.531 | 6.644 | 3302.14111 |
+| 32 | 23.552 | 24.351 | 14099.73047 |
+| 128 | 98.227 | 102.166 | 76275.95312 |
+
+128-rig p95 varied widely (102.185–170.893 ms baseline; 105.850–153.280 ms branch). No speedup claim. No physical Legion or RTX result. Add production-scene timing and allocation measurements before an optimization claim.

@@ -5,6 +5,20 @@ use std::collections::VecDeque;
 
 const MAX_TRAIL_SAMPLES: usize = 18;
 
+/// Derive development from an existing profile field: no DNA or save migration.
+/// Highly dependent distal organs keep proportionally more of their final size dormant.
+fn expression(growth: f32, branch: u8, regulation: u8) -> f32 {
+    let maturity = if growth.is_finite() {
+        ((growth - 1.0) / 0.38).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let delay = (0.12 * f32::from(branch.min(4)) + 0.22 * f32::from(regulation) / 255.0).min(0.7);
+    let t = ((maturity - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+    let reveal = t * t * (3.0 - 2.0 * t);
+    0.72 + 0.28 * reveal
+}
+
 #[derive(Clone, Debug)]
 pub struct BodyNode {
     pub pos: Vec2,
@@ -96,6 +110,8 @@ pub struct BodyRig {
     pub tendrils: Vec<TendrilChain>,
     pub trail: VecDeque<TrailSample>,
     pub trail_timer: f32,
+    birth_scale: f32,
+    development_enabled: bool,
 }
 
 impl BodyRig {
@@ -159,7 +175,15 @@ impl BodyRig {
             tendrils,
             trail: VecDeque::with_capacity(MAX_TRAIL_SAMPLES),
             trail_timer: 0.0,
+            birth_scale: scale,
+            development_enabled: false,
         }
+    }
+
+    /// Enable dynamic stages in the desktop Sanctuary; base rig callers retain
+    /// the original full-trait proportions.
+    pub fn enable_development(&mut self) {
+        self.development_enabled = true;
     }
 
     #[inline]
@@ -185,15 +209,35 @@ impl BodyRig {
         vel: Vec2,
         growth_scale: f32,
     ) -> Vec<usize> {
+        let mut landed = Vec::new();
+        self.update_kinematics_into(genome, dt, phase, vel, growth_scale, &mut landed);
+        landed
+    }
+
+    pub fn update_kinematics_into(
+        &mut self,
+        genome: &Genome,
+        dt: f32,
+        phase: f32,
+        vel: Vec2,
+        growth_scale: f32,
+        landed: &mut Vec<usize>,
+    ) {
+        landed.clear();
         let dt_c = dt.min(0.033);
         let scale = (genome.anatomy.base_scale * growth_scale.clamp(0.85, 1.45)).clamp(0.6, 2.0);
         if self.nodes.is_empty() {
-            return Vec::new();
+            return;
         }
 
         for (node, gene) in self.nodes.iter_mut().zip(&genome.morph.segments) {
-            node.width = gene.width_px() * scale;
-            node.length = gene.length_px() * scale;
+            let reveal = if self.development_enabled {
+                expression(growth_scale, node.branch_level, gene.flex)
+            } else {
+                1.0
+            };
+            node.width = gene.width_px() * scale * reveal;
+            node.length = gene.length_px() * scale * reveal;
         }
 
         // Advance core node 0
@@ -230,7 +274,6 @@ impl BodyRig {
         }
 
         // Update IK limbs and collect landed footsteps
-        let mut landed = Vec::new();
         let mut active_steps = self.limbs.iter().filter(|l| l.is_stepping).count();
         let max_concurrent_steps = (self.limbs.len() / 2).clamp(2, 6);
 
@@ -243,6 +286,17 @@ impl BodyRig {
             let right = forward.perp();
 
             let limb = &mut self.limbs[l_idx];
+            let reveal = if let Some(gene) = genome
+                .morph
+                .segments
+                .get(node_idx)
+                .filter(|_| self.development_enabled)
+            {
+                expression(growth_scale, seg.branch_level, gene.flex) * scale / self.birth_scale
+            } else {
+                1.0
+            };
+            let reach = limb.rest_reach * reveal;
             limb.hip_pos = seg_pos + right * (limb.side * seg.width * 0.48);
             limb.touch_offset *= (1.0 - dt_c * 8.0).max(0.0);
             limb.excite_knee = (limb.excite_knee - dt_c * 2.5).max(0.0);
@@ -258,13 +312,13 @@ impl BodyRig {
             };
 
             let ideal_foot = limb.hip_pos
-                + right * (limb.side * limb.rest_reach)
-                + forward * (limb.rest_forward + gait_wave)
+                + right * (limb.side * reach)
+                + forward * (limb.rest_forward * reveal + gait_wave)
                 + vel * 0.14;
 
             if !limb.is_stepping {
                 let err = limb.foot_pos.distance(ideal_foot);
-                if err > limb.rest_reach * 0.48 && active_steps < max_concurrent_steps {
+                if err > reach * 0.48 && active_steps < max_concurrent_steps {
                     limb.is_stepping = true;
                     limb.step_prog = 0.0;
                     limb.step_start = limb.foot_pos;
@@ -292,7 +346,7 @@ impl BodyRig {
             let span_len = span.length().max(1.0);
             let span_dir = span / span_len;
             let bend_perp = span_dir.perp() * limb.side;
-            let arch = (limb.rest_reach * 1.15 - span_len).max(12.0) * 0.42;
+            let arch = (reach * 1.15 - span_len).max(12.0) * 0.42;
 
             limb.knee_pos = limb.hip_pos + span * 0.36 + bend_perp * arch + limb.touch_offset * 0.6;
             limb.ankle_pos = if limb.three_segment {
@@ -304,7 +358,19 @@ impl BodyRig {
 
         // Update Verlet tendrils
         for (t_idx, tent) in self.tendrils.iter_mut().enumerate() {
-            let attach = &self.nodes[tent.attach_node.min(self.nodes.len() - 1)];
+            let node_idx = tent.attach_node.min(self.nodes.len() - 1);
+            let attach = &self.nodes[node_idx];
+            let spacing = if let Some(gene) = genome
+                .morph
+                .segments
+                .get(node_idx)
+                .filter(|_| self.development_enabled)
+            {
+                tent.spacing * expression(growth_scale, attach.branch_level, gene.flex) * scale
+                    / self.birth_scale
+            } else {
+                tent.spacing
+            };
             let forward = Vec2::from_angle(attach.angle);
             let right = forward.perp();
             let root_pos = attach.pos + forward * tent.side_offset.x + right * tent.side_offset.y;
@@ -325,15 +391,15 @@ impl BodyRig {
                     .sin())
                     * 28.0
                     * frac;
-                let desired = prev + base_dir * (tent.spacing * 1.05) + wave_perp * (wave * dt_c);
+                let desired = prev + base_dir * (spacing * 1.05) + wave_perp * (wave * dt_c);
                 let cur = &mut tent.nodes[n_i];
                 cur.pos += cur.vel * dt_c;
                 cur.vel *= (1.0 - dt_c * 6.0).max(0.0);
                 let offset = cur.pos - prev;
                 let clamped = if offset.length() > 85.0 {
-                    base_dir * tent.spacing
+                    base_dir * spacing
                 } else {
-                    offset.normalize_or_zero() * tent.spacing
+                    offset.normalize_or_zero() * spacing
                 };
                 cur.pos = prev + clamped + (desired - cur.pos) * (dt_c * 5.0).min(1.0);
                 cur.excite = (cur.excite - dt_c * 2.4).max(0.0);
@@ -353,8 +419,6 @@ impl BodyRig {
                 radius: self.nodes[0].width * 0.5,
             });
         }
-
-        landed
     }
 }
 
@@ -1410,4 +1474,44 @@ pub fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
         diff += std::f32::consts::TAU;
     }
     a + diff * t
+}
+
+#[cfg(test)]
+mod development_tests {
+    use super::*;
+
+    #[test]
+    fn distal_arms_mature_later_and_all_reach_adult_expression() {
+        assert!(expression(1.17, 4, 90) < expression(1.17, 0, 90));
+        assert!((expression(1.38, 4, 255) - 1.0).abs() < 1e-5);
+        assert!((expression(1.38, 0, 0) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn same_dna_grows_without_losing_nodes_or_appendages() {
+        let g = Genome::from_founding_id(17);
+        let mut rig = BodyRig::from_genome(&g, Vec2::ZERO, 1.0);
+        let dimensions = (rig.nodes.len(), rig.limbs.len(), rig.tendrils.len());
+        rig.enable_development();
+        let mut landed = Vec::with_capacity(32);
+        rig.update_kinematics_into(&g, 1.0 / 60.0, 0.0, Vec2::ZERO, 1.0, &mut landed);
+        let width = rig.nodes[0].width;
+        for frame in 0..180 {
+            rig.update_kinematics_into(
+                &g,
+                1.0 / 60.0,
+                frame as f32 * 0.05,
+                Vec2::new(40.0, 0.0),
+                1.38,
+                &mut landed,
+            );
+            assert!(rig.nodes.iter().all(|node| node.pos.is_finite()));
+            assert!(landed.capacity() == 32);
+        }
+        assert!(rig.nodes[0].width > width * 1.2);
+        assert_eq!(
+            dimensions,
+            (rig.nodes.len(), rig.limbs.len(), rig.tendrils.len())
+        );
+    }
 }
