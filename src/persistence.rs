@@ -1,7 +1,7 @@
 use noema_core::{format_hex_seed, SpecimenBundle};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -373,6 +373,67 @@ impl PersistenceStore {
             }
         }
         Err("Circuit atlas limit reached; existing files remain unchanged.".into())
+    }
+
+    pub(crate) fn export_experience(
+        &self,
+        archive: &noema_core::experience::Archive,
+    ) -> Result<PathBuf, String> {
+        let dir = self.root_dir.join("experience");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let bytes = archive.encode()?;
+        for serial in 0..128 {
+            let path = dir.join(format!(
+                "{}-{serial:03}.experience.json",
+                archive.seed_hex()
+            ));
+            if fs::symlink_metadata(&path).is_ok() {
+                continue;
+            }
+            return write_staged(&path, &bytes, true).map(|()| path);
+        }
+        Err(
+            "Experience archive limit reached for this genome; all previous versions were kept."
+                .into(),
+        )
+    }
+
+    pub(crate) fn review_experience(
+        &self,
+        genome: &noema_core::Genome,
+    ) -> Result<noema_core::experience::Archive, String> {
+        use noema_core::experience::{Archive, MAX_BYTES};
+        let dir = self.root_dir.join("experience");
+        let seed = format_hex_seed(genome.seed);
+        for serial in (0..128).rev() {
+            let path = dir.join(format!("{seed}-{serial:03}.experience.json"));
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
+                return Err(
+                    "Experience archive is not a regular file or exceeds the byte budget.".into(),
+                );
+            }
+            let mut bytes = Vec::new();
+            fs::File::open(&path)
+                .and_then(|file| file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes))
+                .map_err(|e| e.to_string())?;
+            let archive = Archive::decode(&bytes)?;
+            if !archive.matches_genome(genome) {
+                return Err(
+                    "Experience archive DNA differs from the active specimen; nothing was applied."
+                        .into(),
+                );
+            }
+            return Ok(archive);
+        }
+        Err(format!(
+            "No experience archive for {seed} in {}",
+            dir.display()
+        ))
     }
 
     pub fn import_latest_export(&self) -> Result<SpecimenBundle, String> {
@@ -819,5 +880,28 @@ mod tests {
         assert_eq!(imported.genome, genome);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn experience_versions_are_read_only_and_do_not_touch_saved_dna() {
+        let (store, dir) = isolated_store("experience");
+        let g = noema_core::microfauna::Form::Ant.generate(51);
+        let mut journal = noema_core::experience::Journal::default();
+        let first = store.export_experience(&journal.archive(&g, 10)).unwrap();
+        let bytes = fs::read(&first).unwrap();
+        journal.evidence(1, true, false);
+        let second = store.export_experience(&journal.archive(&g, 11)).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(&first).unwrap(), bytes);
+        assert_eq!(store.review_experience(&g).unwrap().observations().len(), 1);
+        let mut conflict = g.clone();
+        conflict.sonic.fm_ratio += 0.02;
+        assert!(store.review_experience(&conflict).is_err());
+        assert!(!dir.join("collection.json").exists());
+        fs::write(&second, b"broken").unwrap();
+        assert!(store.review_experience(&g).is_err());
+        assert_eq!(fs::read(&second).unwrap(), b"broken");
+        assert_eq!(fs::read(first).unwrap(), bytes);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

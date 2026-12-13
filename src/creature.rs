@@ -6,6 +6,7 @@ use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
 use noema_core::behavior::{approach_edge, Intent, Opportunity};
 use noema_core::dialogue::{EarMemory, Echo};
+use noema_core::experience::{Archive, Journal};
 use noema_core::nerve::ChamberNerve;
 use noema_core::phoneme::{self, Cue, Heard};
 use noema_core::propulsion::Propulsion;
@@ -94,6 +95,7 @@ pub struct Crawler {
     ear_memory: EarMemory,
     last_speaker: Option<u64>,
     trust: VoiceTrust,
+    experience: Journal,
     voice_trials: [Option<VoiceTrial>; 3],
     heard: Option<(Heard, f32)>,
     pending_chime: Option<ChimeVisual>,
@@ -228,6 +230,7 @@ impl Crawler {
             ear_memory: EarMemory::default(),
             last_speaker: None,
             trust: VoiceTrust::default(),
+            experience: Journal::default(),
             voice_trials: [None; 3],
             heard: None,
             pending_chime: None,
@@ -367,6 +370,7 @@ impl Crawler {
 
     fn hear(&mut self, speaker: u64, phrase: phoneme::Phrase, dist: f32) -> Option<(Heard, Echo)> {
         let heard = Heard::from_notes(phrase.notes, dist)?;
+        self.experience.heard(speaker, phrase);
         let echo =
             self.ear_memory
                 .receive(speaker, heard, phrase.spacing_ms, self.profile.age_seconds);
@@ -454,6 +458,10 @@ impl Crawler {
         })
     }
 
+    pub(crate) fn experience_archive(&self) -> Archive {
+        self.experience.archive(&self.genome, unix_timestamp_now())
+    }
+
     pub(crate) fn voice_evidence(&mut self, dt: f32, peers: &[PeerPosition]) {
         for slot in &mut self.voice_trials {
             let Some(mut trial) = slot.take() else {
@@ -467,7 +475,9 @@ impl Crawler {
                 TrialStep::Pending => *slot = Some(trial),
                 TrialStep::Cancelled => {}
                 TrialStep::Measured(result) => {
-                    self.trust.record(trial.speaker, trial.claim, result)
+                    self.trust.record(trial.speaker, trial.claim, result);
+                    self.experience
+                        .evidence(trial.speaker, trial.claim == Claim::Invite, result);
                 }
             }
         }
@@ -1622,6 +1632,60 @@ pub(crate) fn capture_symphony(out: &std::path::Path) {
     std::fs::write(
         out.join("symphony-group-lab.json"),
         serde_json::to_vec_pretty(&group).unwrap(),
+    )
+    .unwrap();
+}
+
+pub(crate) fn capture_palimpsest(out: &std::path::Path) {
+    let mut recipient = Crawler::from_seed(711, MqVec2::ZERO);
+    let speaker = Crawler::from_seed(142, MqVec2::new(140., 0.));
+    let phrase = phoneme::compose(&speaker.genome, Cue::Invite, 0.2);
+    assert!(recipient.hear(speaker.voice_id, phrase, 140.).is_some());
+    for _ in 0..20 {
+        recipient.voice_evidence(0.1, &[(speaker.voice_id, speaker.head_pos())]);
+    }
+    let store =
+        crate::persistence::PersistenceStore::with_root(out.join("isolated-experience-data"));
+    let archive = recipient.experience_archive();
+    let first = store
+        .export_experience(&archive)
+        .expect("export experience v1");
+    let second = store
+        .export_experience(&archive)
+        .expect("reserve a separate version");
+    assert_ne!(first, second);
+    assert_eq!(
+        std::fs::read(&first).unwrap(),
+        std::fs::read(second).unwrap()
+    );
+    let fresh = Crawler::from_seed(711, MqVec2::ZERO);
+    assert!(fresh.last_heard.is_none() && fresh.experience_archive().observations().is_empty());
+    let reviewed = store
+        .review_experience(&fresh.genome)
+        .expect("read archive in fresh specimen");
+    assert_eq!(reviewed.observations().len(), 2);
+    let recovered = reviewed
+        .latest_phrase()
+        .expect("recover a real heard motif");
+    assert_eq!(recovered.notes, phrase.notes);
+    crate::audio::capture_brush(
+        &out.join("symphony-palimpsest.wav"),
+        |audio, frame, rate| {
+            if frame == rate / 2 || frame == rate * 2 {
+                audio.tone_exchange((&fresh.genome.sonic, 0., recovered), None);
+            }
+        },
+    )
+    .expect("Audition the reloaded motif through the native mixer");
+    assert!(
+        fresh.last_heard.is_none()
+            && fresh.last_call.is_none()
+            && fresh.experience_archive().observations().is_empty()
+    );
+    let fixture = recipient.experience.archive(&recipient.genome, 1);
+    std::fs::write(
+        out.join("symphony-palimpsest.json"),
+        fixture.encode().unwrap(),
     )
     .unwrap();
 }

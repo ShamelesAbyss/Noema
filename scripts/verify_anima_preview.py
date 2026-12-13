@@ -203,6 +203,12 @@ assert lab["schema"] == "noema.signal-lab.v1" and lab["trials_per_arm"] == 288
 assert lab["signals_only"]["delayed_matches"] == lab["silent"]["delayed_matches"]
 assert lab["delayed_signals_vs_silent"] == {"gains":0, "losses":0}
 assert (capture / "symphony-live-scope.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+palimpsest = json.loads((capture / "symphony-palimpsest.json").read_bytes())
+assert palimpsest["schema"] == "noema.experience.v1" and len(palimpsest["events"]) == 2
+assert [e["type"] for e in palimpsest["events"]] == ["heard", "evidence"] and palimpsest["events"][1]["passed"]
+with wave.open(str(capture / "symphony-palimpsest.wav"), "rb") as replay:
+    assert (replay.getnchannels(), replay.getsampwidth(), replay.getframerate(), replay.getnframes()) == (2,2,44100,220500)
+    assert 400 < max(map(abs, struct.unpack("<441000h", replay.readframes(220500)))) < 20000
 group = json.loads((capture / "symphony-group-lab.json").read_bytes())
 assert group["schema"] == "noema.spatial-stations.v1"
 assert [d["listeners"] for d in group["densities"]] == [4, 10]
@@ -256,7 +262,8 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "anima-encounter-duets.wav", capture / "anima-contact-choir.wav", capture / "anima-tone-exchange.wav",
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
                 capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json",
-                capture / "symphony-group-lab.json", *portraits, *genomes, brush])
+                capture / "symphony-group-lab.json", capture / "symphony-palimpsest.json",
+                capture / "symphony-palimpsest.wav", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

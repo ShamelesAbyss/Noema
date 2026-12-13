@@ -65,6 +65,12 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-experience") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
+        std::fs::create_dir_all(&path).expect("Create output directory");
+        creature::capture_palimpsest(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-symphony") {
         let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
         std::fs::create_dir_all(&path).expect("Create output directory");
@@ -672,7 +678,15 @@ async fn main() {
                 toast_timer = 3.5;
             }
 
-            if is_key_pressed(KeyCode::E) || is_key_pressed(KeyCode::F5) {
+            if shift && is_key_pressed(KeyCode::F5) {
+                let archive = crawlers[focal_idx].experience_archive();
+                toast_message = store.export_experience(&archive).map_or_else(
+                    |e| e,
+                    |path| format!("Saved read-only experience: {}", path.display()),
+                );
+                toast_timer = 4.5;
+            }
+            if is_key_pressed(KeyCode::E) || (!shift && is_key_pressed(KeyCode::F5)) {
                 let bundle = crawlers[focal_idx].to_bundle();
                 match store.export_bundle(&bundle) {
                     Ok(path) => {
@@ -691,7 +705,28 @@ async fn main() {
                 toast_timer = 4.5;
             }
 
-            if is_key_pressed(KeyCode::I) {
+            if shift && is_key_pressed(KeyCode::I) {
+                toast_message = store.review_experience(&crawlers[focal_idx].genome).map_or_else(|e| e, |archive| {
+                    let heard = archive.observations().iter().filter(|event| matches!(event, noema_core::experience::Event::Heard{..})).count();
+                    format!("Palimpsest | {heard} calls / {} observations | Shift+Enter to audition", archive.observations().len())
+                });
+                toast_timer = 4.5;
+            }
+            if shift && is_key_pressed(KeyCode::Enter) {
+                let c = &crawlers[focal_idx];
+                toast_message = match store.review_experience(&c.genome) {
+                    Ok(a) => match a.latest_phrase() {
+                        Some(phrase) => {
+                            audio.tone_exchange((&c.genome.sonic, 0., phrase), None);
+                            "Playing an archived motif through the active creature’s voice; no live signal sent.".into()
+                        }
+                        None => "This experience archive has no call to audition.".into(),
+                    },
+                    Err(e) => e,
+                };
+                toast_timer = 4.5;
+            }
+            if !shift && is_key_pressed(KeyCode::I) {
                 match store.import_latest_export() {
                     Ok(bundle) => {
                         let pos = crawlers[focal_idx].head_pos() + Vec2::new(70.0, 40.0);
@@ -1348,6 +1383,7 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    creature::capture_palimpsest(std::path::Path::new(out_dir));
                     creature::capture_symphony(std::path::Path::new(out_dir));
                     creature::capture_tone_exchange(
                         &std::path::Path::new(out_dir).join("anima-tone-exchange.wav"),

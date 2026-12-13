@@ -111,3 +111,22 @@ respectively, at the cost of five true arrivals in each density and slightly
 longer paths. It did not restore the lower false-arrival counts of plain
 signals. These are descriptive counts from a scripted task, not a generalized
 improvement claim or evidence for a population-wide dialect.
+
+## Palimpsest · keep an experience without changing the genome
+
+The last 24 locally observed calls and completed movement checks can now be
+exported to a separate, versioned archive (**Shift+F5**). The full genome
+and seed bind the archive to the intended kind of specimen. Each export
+gets a new file in the local `experience/` folder. An old or damaged copy
+is not replaced. **Shift+I** previews the newest numbered archive for the
+active genome; **Shift+Enter** auditions its last motif through the active
+creature's synth at the original pitches and spacing. Standard DNA import
+and export keys are unchanged.
+
+The archive contains no profile name, learned words, account identifiers,
+microphone audio, or URLs. Voice indices belong to the recording session;
+even a byte-identical clone cannot identify the original singer. This is
+inspectable observation history, not a way to restore live trust, nervous
+state, or a whole Sanctuary. Audition never sends a social call or applies
+learned data. Descendants start with a fresh journal. The preview includes an
+actual capture that exports, opens and synthesizes a previously decoded motif.
