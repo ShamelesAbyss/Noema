@@ -12,6 +12,16 @@ use noema_core::{
 };
 
 pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSettings, is_focal: bool) {
+    draw_crawler_view(crawler, web, settings, is_focal, None);
+}
+
+pub fn draw_crawler_view(
+    crawler: &Crawler,
+    web: &KnowledgeWeb,
+    settings: &AppSettings,
+    is_focal: bool,
+    view: Option<crate::visual::View>,
+) {
     let (pr, pg, pb) = crawler.primary_rgb();
     let (sr, sg, sb) = crawler.secondary_rgb();
     let (ar, ag, ab) = crawler.accent_rgb();
@@ -161,7 +171,13 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
     }
 
     if let Some(form) = noema_core::microfauna::Form::identify(&crawler.genome) {
-        crate::microfauna_view::draw(crawler, form);
+        if view.is_some_and(|v| !crate::visual::body_visible(crawler, form, v)) {
+            return;
+        }
+        let detail = view.map_or(crate::visual::Detail::Full, |v| {
+            crate::visual::Detail::for_form(crawler, settings.quality, v, is_focal)
+        });
+        crate::microfauna_view::draw(crawler, form, detail);
         if is_focal {
             let head = crawler.head_pos();
             draw_circle_lines(head.x, head.y, 28.0, 1.0, Color::new(ar, ag, ab, 0.38));

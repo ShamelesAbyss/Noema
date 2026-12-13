@@ -867,7 +867,12 @@ impl KnowledgeWeb {
         false
     }
 
-    pub fn draw(&mut self, lexicon: &LexiconEngine, primary_rgb: (f32, f32, f32)) {
+    pub fn draw(
+        &mut self,
+        lexicon: &LexiconEngine,
+        primary_rgb: (f32, f32, f32),
+        view: Option<crate::visual::View>,
+    ) {
         self.infobox.clickables.clear();
 
         // 1. Section Divider Lines
@@ -917,6 +922,14 @@ impl KnowledgeWeb {
 
         // 5. Render In-Page Words, Shadow Carve, & In-Page Highlight Boxes
         for w in &self.words {
+            if view.is_some_and(|v| {
+                let pad = (w.width + w.height) * 0.76 + 39.0;
+                let local = !v.around(w.pos, pad) && !v.around(w.home_pos, pad);
+                local && !(w.box_excite > 0.12 && w.tether_anchor.is_some())
+            }) {
+                continue;
+            }
+
             match w.state {
                 WordState::InPage => {
                     // Deep organic shadow carve under/behind the creature, matching 002439.jpg & 002455.jpg
@@ -1086,6 +1099,14 @@ impl KnowledgeWeb {
 
         // 7. Plucked & Tethered Floating Word Chips
         for w in &self.words {
+            if matches!(w.state, WordState::InPage) {
+                continue;
+            }
+
+            if view.is_some_and(|v| !v.around(w.pos, (w.width + w.height) * 0.76 + 39.0)) {
+                continue;
+            }
+
             match w.state {
                 WordState::Tethered { .. } => {
                     let (cr, cg, cb) = w.chip_rgb;

@@ -311,8 +311,11 @@ impl Scope {
             );
             set_camera(&self.camera(size));
         }
+        let view = crate::visual::View::camera(&self.camera(size), size.x, size.y);
         for (i, (node, circuit)) in c.rig.nodes.iter().zip(&self.circuits).enumerate() {
-            if self.solo && self.selected != Some(i) {
+            if (self.solo && self.selected != Some(i))
+                || !view.around(to_mq(node.pos), node.width.max(node.length))
+            {
                 continue;
             }
             let width_px = node.width.min(node.length) * self.scale;
@@ -396,6 +399,9 @@ impl Scope {
                 continue;
             };
             let (x, y) = (to_mq(x), to_mq(y));
+            if !view.intersects(x.min(y) - Vec2::splat(4.0), x.max(y) + Vec2::splat(4.0)) {
+                continue;
+            }
             let alpha = self
                 .wave
                 .as_ref()
@@ -475,6 +481,23 @@ impl Scope {
             17.0,
             paper,
         );
+        if width >= 740.0 {
+            let hi = width - 22.0;
+            let unit = if self.scale * 10.0 < 68.0 { 25.0 } else { 5.0 };
+            let lo = hi - (unit * self.scale).min(190.0);
+            draw_line(lo, 40.0, hi, 40.0, 1.2, cyan);
+            for i in 0..=5 {
+                let x = lo + (hi - lo) * (i as f32 / 5.0);
+                draw_line(x, 36.0, x, 44.0, 1.0, cyan);
+            }
+            draw_text(
+                format!("{:.0} world units", (hi - lo) / self.scale),
+                lo,
+                58.0,
+                13.0,
+                paper,
+            );
+        }
         if let Some(message) = &self.message {
             draw_text(message, width * 0.54, 25.0, 15.0, cyan);
         }

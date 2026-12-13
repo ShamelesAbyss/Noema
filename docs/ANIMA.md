@@ -142,3 +142,11 @@ The native scope derives ground traces, branch traces and the finest interconnec
 6. **Specimen Register.** Export a versioned and reconstructible local atlas without modifying DNA or replacing existing snapshots. Capture and package native proof and software-mixed sound.
 
 These build on Circuit Scope and Sensory Loom, not substitutes for the six milestones.
+
+## Vesper Light · Rendering study
+
+The default article habitat skips fully offscreen words and current traces before sending draw commands. It keeps moving words, visible home slots, and live tethers, including offscreen endpoints whose connecting line may cross the view. The arthropod renderer also skips fully offscreen posed bodies using joints and wing extents; sound, physics and touch continue. Compact / standard / full display detail reduces redundant halos, tendons and rings on small specimens; key joints, membranes and playable contacts remain. Polygon outlines reuse each computed vertex. Scope clips unrelated chamber detail and shows a magnification ruler.
+
+Pelagic observation (**F10**) adds an animated, low-resolution atmosphere with interpolation on display, using a cached render target and a refresh cap tied to quality. Ultra also enables the gentler atmosphere in the article habitat. Low keeps the ordinary background. The optional **F1** meter reports rolling median and p95 wall-frame time, at most twice a second.
+
+Reproduce the native workload with `noema --benchmark-visual path.json`. It alternates full-detail uncropped submission, tuned view, and tuned view with the optional atmosphere, using the same eight rigs, 2,302 text tokens and camera path. Both CPU submission and wall-frame quantiles are recorded. The reference is a switch in the same executable, not timing of the published executable. These are software-rendered Linux measurements and cannot predict the owner's Windows hardware. Frame pacing and graphics-driver results vary.

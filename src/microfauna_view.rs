@@ -35,11 +35,17 @@ fn wire(a: Vec2, b: Vec2, w: f32, c: Color, level: f32, halo: bool) {
 fn polygon(p: Vec2, a: Vec2, b: Vec2, count: usize, rot: f32, w: f32, c: Color) {
     let point = |i: usize| {
         let spin = i as f32 * std::f32::consts::TAU / count as f32 + rot;
-        p + a * spin.cos() + b * spin.sin()
+        let (sin, cos) = spin.sin_cos();
+        p + a * cos + b * sin
     };
-    for i in 0..count {
-        stroke(point(i), point(i + 1), w, c);
+    let first = point(0);
+    let mut last = first;
+    for i in 1..count {
+        let next = point(i);
+        stroke(last, next, w, c);
+        last = next;
     }
+    stroke(last, first, w, c);
 }
 fn jewel(p: Vec2, r: f32, sides: usize, angle: f32, c: Color) {
     polygon(
@@ -122,7 +128,7 @@ fn outline(form: Form, i: usize, outer: u8) -> &'static [(f32, f32)] {
     }
 }
 
-pub fn draw(c: &Crawler, form: Form) {
+pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
     let palette = [
         neon(c.primary_rgb()),
         neon(c.secondary_rgb()),
@@ -151,10 +157,14 @@ pub fn draw(c: &Crawler, form: Form) {
             draw_triangle(r, l, t, glow(main, 0.043));
             draw_triangle(r, t, b, glow(counter, 0.033));
             for (x, y) in [(r, l), (l, t), (t, b), (b, r)] {
-                wire(x, y, 1.4, main, 0.82, true);
+                wire(x, y, 1.4, main, 0.82, detail.halo());
             }
-            wire(r, t, 1.2, counter, 0.86, true);
-            let veins = 5 + usize::from(gene.joints).min(6);
+            wire(r, t, 1.2, counter, 0.86, detail.halo());
+            let veins = if detail.ornaments() {
+                5 + usize::from(gene.joints).min(6)
+            } else {
+                4
+            };
             for i in 0..veins {
                 let f = (i as f32 + 0.5) / veins as f32;
                 let upstream = l.lerp(t, f);
@@ -162,7 +172,7 @@ pub fn draw(c: &Crawler, form: Form) {
                 let knot = r.lerp(t, f * 0.80 + 0.03);
                 wire(knot, upstream, 0.76, counter, 0.60, false);
                 wire(knot, downstream, 0.76, main, 0.59, false);
-                if i % 2 == 0 {
+                if detail.ornaments() && i % 2 == 0 {
                     let far = knot.lerp(upstream, 0.59);
                     wire(
                         far,
@@ -210,12 +220,21 @@ pub fn draw(c: &Crawler, form: Form) {
             .into_iter()
             .enumerate()
         {
-            wire(a, b, if j == 0 { 1.55 } else { 1.14 }, pigment, 0.92, true);
+            wire(
+                a,
+                b,
+                if j == 0 { 1.55 } else { 1.14 },
+                pigment,
+                0.92,
+                detail.halo(),
+            );
             let stem = (b - a).normalize_or_zero();
             let cross = vec2(-stem.y, stem.x) * limb.side * (2.2 + j as f32 * 0.7);
             let mid = a.lerp(b, 0.43) + cross;
-            wire(a, mid, 0.7, alt, 0.70, false);
-            wire(mid, b, 0.7, alt, 0.70, false);
+            if detail.ornaments() {
+                wire(a, mid, 0.7, alt, 0.70, false);
+                wire(mid, b, 0.7, alt, 0.70, false);
+            }
         }
         for (j, (p, ex)) in [
             (knee, limb.excite_knee),
@@ -237,7 +256,7 @@ pub fn draw(c: &Crawler, form: Form) {
             let e = Expression::from_gene(gene);
             let scaffold = e.terminal(limb.foot_pos, limb.foot_pos - limb.ankle_pos, 1.10, c.phase);
             for bone in scaffold.edges() {
-                wire(to_mq(bone.a), to_mq(bone.b), 1.4, alt, 0.94, true);
+                wire(to_mq(bone.a), to_mq(bone.b), 1.4, alt, 0.94, detail.halo());
                 if bone.terminal {
                     jewel(to_mq(bone.b), 3.2, 3, c.phase, pigment);
                 }
@@ -255,7 +274,7 @@ pub fn draw(c: &Crawler, form: Form) {
         let ink = palette[(i + 2) % 4];
         for (j, pair) in chain.nodes.windows(2).enumerate() {
             let [a, b] = [to_mq(pair[0].pos), to_mq(pair[1].pos)];
-            wire(a, b, 1.2, ink, 0.92, true);
+            wire(a, b, 1.2, ink, 0.92, detail.halo());
             let ex = pair[1].excite;
             jewel(
                 b,
@@ -339,7 +358,7 @@ pub fn draw(c: &Crawler, form: Form) {
             let (a, b) = (point(x, y), point(xx, yy));
             // No opaque hull. Sparse luminous seams retain intersections.
             draw_triangle(p, a, b, glow(shell, 0.026 + node.excite * 0.036));
-            wire(a, b, 1.50, shell, 0.92, true);
+            wire(a, b, 1.50, shell, 0.92, detail.halo());
             wire(
                 point(x * 0.81, y * 0.81),
                 point(xx * 0.81, yy * 0.81),
@@ -368,7 +387,11 @@ pub fn draw(c: &Crawler, form: Form) {
                 false,
             );
         }
-        for layer in 0..usize::from(gene.layers).clamp(2, 4) {
+        for layer in 0..if detail.ornaments() {
+            usize::from(gene.layers).clamp(2, 4)
+        } else {
+            2
+        } {
             let shrink = 0.59 - layer as f32 * 0.12;
             let rotation =
                 phase * (0.24 + layer as f32 * 0.14) * if layer % 2 == 0 { 1. } else { -1. };
@@ -390,15 +413,17 @@ pub fn draw(c: &Crawler, form: Form) {
             let pigment = mixed(palette[(organ.voice + 1) % 4], pale, receive * 0.85);
             wire(p, center, 0.65, pigment, 0.47, false);
             // Secondary chamber around a rotating, individually pitched core.
-            polygon(
-                center,
-                vec2(organ.radius * 1.37, 0.),
-                vec2(0., organ.radius * 1.18),
-                usize::from(organ.sides),
-                -organ.angle * 0.53,
-                0.70,
-                glow(pigment, 0.63),
-            );
+            if detail.ornaments() {
+                polygon(
+                    center,
+                    vec2(organ.radius * 1.37, 0.),
+                    vec2(0., organ.radius * 1.18),
+                    usize::from(organ.sides),
+                    -organ.angle * 0.53,
+                    0.70,
+                    glow(pigment, 0.63),
+                );
+            }
             jewel(
                 center,
                 organ.radius * (0.78 + receive * 0.40),

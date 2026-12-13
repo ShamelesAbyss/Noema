@@ -8,6 +8,7 @@ mod navigation;
 mod persistence;
 mod render;
 mod trail;
+mod visual;
 mod web;
 
 use ::rand::Rng;
@@ -29,7 +30,7 @@ use persistence::{
     copy_to_clipboard, read_from_clipboard, unix_timestamp_now, PersistenceStore, SavedCollection,
 };
 use render::{
-    draw_crawler, draw_gallery_overlay, draw_inspection_overlay, draw_lineage_overlay,
+    draw_crawler_view, draw_gallery_overlay, draw_inspection_overlay, draw_lineage_overlay,
     draw_settings_overlay, quality_preset_names_used,
 };
 use web::{open_url_in_browser, KnowledgeWeb};
@@ -49,6 +50,12 @@ fn window_conf() -> Conf {
         window_height: 940,
         high_dpi: true,
         sample_count: 4,
+        platform: macroquad::miniquad::conf::Platform {
+            swap_interval: std::env::args()
+                .any(|a| a == "--benchmark-visual")
+                .then_some(0),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -57,6 +64,17 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-visual") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a visual PNG path"));
+        visual::capture_scene(&path);
+        return;
+    }
+    if subcommand.as_deref() == Some("--benchmark-visual") {
+        let path =
+            std::path::PathBuf::from(args.next().expect("Supply a visual benchmark JSON path"));
+        visual::benchmark(&path).await;
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-circuit-scope") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a scope capture directory"));
         std::fs::create_dir_all(&path).expect("Set up circuit scope capture");
@@ -146,6 +164,8 @@ async fn main() {
     let mut breeding_parent: Option<Genome> = None;
 
     let mut navigation = Navigation::default();
+    let mut atmosphere = visual::Atmosphere::new();
+    let mut frame_meter = visual::FrameMeter::default();
     let mut scope: Option<circuit_scope::Scope> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
@@ -171,7 +191,9 @@ async fn main() {
     let mut autosave_timer: f32 = 0.0;
 
     loop {
-        let dt = get_frame_time().min(0.04);
+        let frame_time = get_frame_time();
+        frame_meter.observe(frame_time);
+        let dt = frame_time.min(0.04);
         let sw = screen_width();
         let sh = screen_height();
         let aspect = sw / sh.max(1.0);
@@ -179,6 +201,9 @@ async fn main() {
         autosave_timer += dt;
         habitat_time += dt;
 
+        if is_key_pressed(KeyCode::F1) && modal == ModalInput::None {
+            frame_meter.enabled = !frame_meter.enabled;
+        }
         if focal_idx >= crawlers.len() {
             focal_idx = 0;
         }
@@ -196,6 +221,7 @@ async fn main() {
                 view.input(&crawlers[focal_idx], viewport, dt, &audio, &store);
                 view.draw(&crawlers[focal_idx], &web, &settings, viewport);
             }
+            frame_meter.draw(viewport.x);
             next_frame().await;
             continue;
         }
@@ -987,19 +1013,29 @@ async fn main() {
         // RENDER WORLD SPACE
         // =====================================================================
         clear_background(Color::new(0.020, 0.018, 0.030, 1.0));
+        if pelagic_view || settings.quality == persistence::QualityPreset::Ultra {
+            atmosphere.draw(
+                habitat,
+                habitat_time,
+                pelagic_view,
+                settings.quality,
+                Vec2::new(sw, sh),
+            );
+        }
         set_camera(&camera);
-
-        draw_current(habitat, habitat_time);
+        let view = visual::View::camera(&camera, sw, sh);
+        draw_current(habitat, habitat_time, Some(view));
         if !pelagic_view {
-            web.draw(&lexicon, crawlers[focal_idx].primary_rgb());
+            web.draw(&lexicon, crawlers[focal_idx].primary_rgb(), Some(view));
         }
 
         for (i, crawler) in crawlers.iter().enumerate() {
-            draw_crawler(
+            draw_crawler_view(
                 crawler,
                 &web,
                 &settings,
                 i == focal_idx && crawlers.len() > 1,
+                Some(view),
             );
         }
 
@@ -1072,7 +1108,9 @@ async fn main() {
             );
 
             // Top thin sanctuary bar
-            draw_rectangle(0.0, 0.0, sw, 106.0, Color::new(0.02, 0.018, 0.035, 0.92));
+            draw_rectangle(0.0, 0.0, sw, 106.0, Color::new(0.018, 0.019, 0.042, 0.94));
+            draw_rectangle(0.0, 104.0, sw, 2.0, Color::new(ar, ag, ab, 0.53));
+            draw_rectangle(0.0, 0.0, 3.0, 104.0, Color::new(pr, pg, pb, 0.82));
             draw_text(
                 format!(
                     "NOEMA ({}/{}) | {} | {:.0} Hz {} | Wiki: [{}] | {}",
@@ -1206,6 +1244,8 @@ async fn main() {
 
         set_default_camera();
 
+        frame_meter.draw(screen_width());
+
         if let Some(out_dir) = &capture_demo_dir {
             demo_elapsed += dt;
             match demo_frame {
@@ -1287,6 +1327,9 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    visual::capture_scene(
+                        &std::path::Path::new(out_dir).join("anima-vesper-light.png"),
+                    );
                     circuit_scope::capture(std::path::Path::new(out_dir));
                     microfauna_view::capture_prism(
                         &std::path::Path::new(out_dir).join("open-circuits"),
@@ -1302,7 +1345,7 @@ async fn main() {
     }
 }
 
-fn draw_current(habitat: Habitat, time: f32) {
+fn draw_current(habitat: Habitat, time: f32, view: Option<visual::View>) {
     let pigment = match habitat {
         Habitat::Glass => return,
         Habitat::VesperGyre => Color::new(0.55, 0.35, 1.0, 0.19),
@@ -1314,6 +1357,9 @@ fn draw_current(habitat: Habitat, time: f32) {
                 -735.0 + col as f32 * 105.0 + (row % 2) as f32 * 44.0,
                 -520.0 + row as f32 * 92.0,
             );
+            if view.is_some_and(|v| !v.around(Vec2::new(point.x, point.y), 55.0)) {
+                continue;
+            }
             for _ in 0..3 {
                 let next = point + habitat.flow(point, time) * 0.39;
                 draw_line(point.x, point.y, next.x, next.y, 1.2, pigment);
