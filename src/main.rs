@@ -2,6 +2,7 @@ mod audio;
 mod chart;
 mod creature;
 mod lexicon;
+mod navigation;
 mod persistence;
 mod render;
 mod trail;
@@ -18,6 +19,7 @@ use macroquad::prelude::{
     screen_height, screen_width, set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode,
     MouseButton, Vec2,
 };
+use navigation::Navigation;
 use noema_core::habitat::Habitat;
 use noema_core::{parse_seed_input, Genome, OrganismProfile, SeedSpec, FOUNDING_CATALOG_COUNT};
 use persistence::{
@@ -106,9 +108,7 @@ async fn main() {
     let mut founding_cursor: usize = 7;
     let mut breeding_parent: Option<Genome> = None;
 
-    let mut cam_target = Vec2::new(0.0, -120.0);
-    let cam_zoom: f32 = 0.0011;
-    let mut prev_mouse_world: Option<Vec2> = None;
+    let mut navigation = Navigation::default();
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
     let mut habitat = if capture_demo_dir.is_some() {
@@ -120,6 +120,7 @@ async fn main() {
     let mut pelagic_view = false;
     let mut demo_frame: u32 = 0;
     let mut demo_elapsed: f32 = 0.0;
+    let mut demo_wheel_seen = false;
 
     let mut modal = ModalInput::None;
     let mut modal_buffer = String::new();
@@ -154,7 +155,7 @@ async fn main() {
                 c.release_all_tethers(&mut web);
                 c.profile.record_habitat(&web.current_title, now);
             }
-            cam_target = Vec2::new(0.0, -100.0);
+            navigation.chapter();
         }
 
         if modal != ModalInput::None {
@@ -274,7 +275,7 @@ async fn main() {
                     }
                     if let Some(page) = trail.entries().get(chart_focus).cloned() {
                         web.open_cached(page, &mut lexicon);
-                        cam_target = Vec2::new(0.0, -100.0);
+                        navigation.chapter();
                         pelagic_view = false;
                         show_chart = false;
                     }
@@ -628,7 +629,7 @@ async fn main() {
                 );
                 toast_timer = 3.0;
             }
-            if is_key_pressed(KeyCode::F12) {
+            if shift && is_key_pressed(KeyCode::F12) {
                 let dir = store.screenshots_dir();
                 if std::fs::create_dir_all(&dir).is_ok() {
                     let path = dir.join(format!("noema-{}.png", unix_timestamp_now()));
@@ -667,7 +668,7 @@ async fn main() {
                 }
                 web.cycle_preset_article(&mut lexicon);
             }
-            if is_key_pressed(KeyCode::F12) {
+            if !shift && is_key_pressed(KeyCode::F12) {
                 chart_focus = trail
                     .entries()
                     .iter()
@@ -699,7 +700,7 @@ async fn main() {
                     let origin = page.arrived_from.as_deref().unwrap_or("first discovery");
                     toast_message = format!("Offline trail: {} | from {origin}", page.title);
                     web.open_cached(page, &mut lexicon);
-                    cam_target = Vec2::new(0.0, -100.0);
+                    navigation.chapter();
                 } else {
                     toast_message =
                         "No offline discoveries yet. Try a Wikipedia search with Tab.".into();
@@ -720,32 +721,54 @@ async fn main() {
                 while get_char_pressed().is_some() {}
             }
 
-            let scroll_speed = 700.0 * dt;
-            if is_key_down(KeyCode::W) || is_key_down(KeyCode::Up) {
-                cam_target.y -= scroll_speed;
+            let direction = (is_key_down(KeyCode::S) || is_key_down(KeyCode::Down)) as u8 as f32
+                - (is_key_down(KeyCode::W) || is_key_down(KeyCode::Up)) as u8 as f32;
+            navigation.keyboard(direction, dt);
+            if is_key_pressed(KeyCode::F) {
+                navigation.following = !navigation.following;
+                toast_message = if navigation.following {
+                    "Following focused companion; scroll or drag to regain control.".into()
+                } else {
+                    "Free camera".into()
+                };
+                toast_timer = 4.0;
             }
-            if is_key_down(KeyCode::S) || is_key_down(KeyCode::Down) {
-                cam_target.y += scroll_speed;
+            if is_key_pressed(KeyCode::Home) {
+                navigation.home();
             }
         }
-
-        let (_, wheel_y) = mouse_wheel();
-        if wheel_y != 0.0 && !show_chart {
-            cam_target.y -= wheel_y * 70.0;
-        }
-        cam_target.y = cam_target.y.clamp(-600.0, web.scroll_limit_y);
 
         let mouse_screen = Vec2::from(mouse_position());
-        if !show_chart
-            && (is_mouse_button_down(MouseButton::Right)
-                || is_mouse_button_down(MouseButton::Middle))
-        {
-            let delta = mouse_screen - last_mouse_screen;
-            cam_target.x -= delta.x / (cam_zoom * sw * 0.5);
-            cam_target.y -= delta.y / (cam_zoom * sw * 0.5);
-            cam_target.y = cam_target.y.clamp(-600.0, web.scroll_limit_y);
+        let raw_wheel = Vec2::from(mouse_wheel());
+        let camera_before_input = navigation.position;
+        if !show_chart && modal == ModalInput::None && !show_settings {
+            let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+            navigation.wheel(raw_wheel, ctrl, mouse_screen, Vec2::new(sw, sh));
+            if is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle)
+            {
+                navigation.drag(mouse_screen - last_mouse_screen, sw);
+            }
         }
-        last_mouse_screen = mouse_screen;
+        navigation.update(dt, web.scroll_limit_y, crawlers[focal_idx].head_pos());
+        let cam_target = navigation.position;
+        let cam_zoom = navigation.zoom;
+        if let Some(out_dir) = &capture_demo_dir {
+            if !demo_wheel_seen && raw_wheel.y != 0.0 {
+                demo_wheel_seen = true;
+                std::fs::create_dir_all(out_dir).expect("Set up navigation capture");
+                let result = serde_json::json!({
+                    "raw": raw_wheel.y,
+                    "before_y": camera_before_input.y,
+                    "after_y": cam_target.y,
+                    "bottom": web.scroll_limit_y,
+                });
+                std::fs::write(
+                    std::path::Path::new(out_dir).join("navigation-event.json"),
+                    result.to_string(),
+                )
+                .expect("Write navigation event");
+            }
+        }
 
         let camera = Camera2D {
             target: cam_target,
@@ -754,10 +777,9 @@ async fn main() {
         };
 
         let mouse_world = camera.screen_to_world(mouse_screen);
-        let mouse_vel = prev_mouse_world
-            .map(|previous| (mouse_world - previous) / dt.max(0.001))
-            .unwrap_or(Vec2::ZERO);
-        prev_mouse_world = Some(mouse_world);
+        // A moving camera is not mouse locomotion and must not brush the creature.
+        let mouse_vel = (mouse_world - camera.screen_to_world(last_mouse_screen)) / dt.max(0.001);
+        last_mouse_screen = mouse_screen;
 
         let camera_half_w = 1.0 / cam_zoom;
 

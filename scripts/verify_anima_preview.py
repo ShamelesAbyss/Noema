@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import struct
 import wave
 from zipfile import ZipFile
@@ -54,7 +55,50 @@ if win:
 else:
     cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *cmd]
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-subprocess.run(cmd, check=True, timeout=75, env=env)
+if win:
+    # Target only the window owned by the just-launched package. Miniquad must
+    # deliver a signed Win32 detent to the actual release-build input path.
+    import ctypes
+    from ctypes import wintypes
+
+    ui = ctypes.WinDLL("user32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    ui.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    ui.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    ui.IsWindowVisible.argtypes = [wintypes.HWND]
+    ui.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    with subprocess.Popen(cmd, env=env) as proc:
+        hwnds = []
+
+        @callback_type
+        def collect(hwnd, _):
+            pid = wintypes.DWORD()
+            ui.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == proc.pid and ui.IsWindowVisible(hwnd):
+                hwnds.append(hwnd)
+            return True
+
+        try:
+            deadline = time.monotonic() + 15
+            while not hwnds and time.monotonic() < deadline and proc.poll() is None:
+                ui.EnumWindows(collect, 0)
+                if not hwnds:
+                    time.sleep(0.05)
+            assert hwnds, "Could not find the verified package's Win32 window"
+            time.sleep(0.3)  # Let the packaged window render its first frame.
+            # WM_MOUSEWHEEL, one downward detent encoded in the high word.
+            assert ui.PostMessageW(hwnds[0], 0x020A, ((-120) & 0xffff) << 16, 0)
+            assert proc.wait(timeout=75) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    move = json.loads((capture / "navigation-event.json").read_text(encoding="utf-8"))
+    assert move["raw"] == -120
+    assert 0 < move["after_y"] - move["before_y"] < 120, move
+    assert -600 < move["after_y"] < move["bottom"], move
+    print("ANIMA_NATIVE_WIN32_WHEEL_OK", move)
+else:
+    subprocess.run(cmd, check=True, timeout=75, env=env)
 for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene

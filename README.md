@@ -30,7 +30,8 @@ Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA 
 | --- | --- |
 | Click companion / empty canvas | Focus companion / set its waypoint |
 | Mouse brush | Touch joints and trigger FM chimes |
-| Wheel, W/S, Up/Down | Scroll the habitat; right/middle drag pans |
+| Wheel, W/S, Up/Down | Ease through the habitat; right/middle drag pans |
+| Ctrl+wheel / F / Home | Zoom toward the cursor / follow the focused creature / return to the starting view |
 | R or Space / Shift+R | Generate a companion / spawn alongside |
 | C / G | Copy seed / enter hex seed or founding ID `#1`–`#1111` |
 | U | Create a mutated descendant |
@@ -42,7 +43,7 @@ Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA 
 | A/D or Left/Right | Browse the founding catalog; Shift jumps by 17 |
 | 1–6 / 7–9 | Summon signature founders / first three saved companions |
 | V / L / H | Inspector / Gallery / Pure Observation |
-| F2 / F6 / F7 / F12 | Settings / smaller UI / larger UI / screenshot |
+| F2 / F6 / F7 / Shift+F12 | Settings / smaller UI / larger UI / screenshot |
 | F8 / F10 | Cycle currents / enter or leave the text-free Pelagic view |
 | F9 | Revisit a locally cached Wikipedia discovery without a network request |
 | F3 | Save an independent, portable Sanctuary snapshot |
