@@ -1,6 +1,6 @@
 //! Stateless movement actuators derived from stored morphology.
 //! Units are visual simulation pixels and seconds, not physical measurements.
-use crate::{morph::AppendageClass, Genome, LocomotionStyle, Vec2};
+use crate::{expression::Expression, morph::AppendageClass, Genome, LocomotionStyle, Vec2};
 
 /// Phenotype measured once when a specimen enters the Sanctuary.
 /// Neither the old genome nor its serialized representation is rewritten.
@@ -42,7 +42,7 @@ impl Propulsion {
             total += reach;
             match gene.class() {
                 AppendageClass::Limb => feet += reach,
-                AppendageClass::Flap => flaps += reach,
+                AppendageClass::Flap => flaps += reach * Expression::from_gene(gene).surface(),
                 AppendageClass::Chain => chains += reach,
             }
             sided += match gene.side % 4 {
@@ -180,6 +180,25 @@ mod tests {
         let v = |p: Propulsion| p.steer(Vec2::ZERO, Vec2::new(100.0, 0.0), 1.5, 1.0, 0.016);
         assert!(light.inertia() < heavy.inertia());
         assert!(v(light).x > v(heavy).x);
+    }
+
+    #[test]
+    fn wings_and_fins_do_not_have_identical_thrust() {
+        let mut genome = Genome::from_seed(55);
+        genome.locomotion = LocomotionStyle::GyroscopicGlide;
+        for gene in &mut genome.morph.appendages {
+            gene.kind = 8;
+        }
+        let fin = Propulsion::from_genome(&genome);
+        for gene in &mut genome.morph.appendages {
+            gene.kind = 10;
+        }
+        let wing = Propulsion::from_genome(&genome);
+        let speed = |p: Propulsion| {
+            p.steer(Vec2::ZERO, Vec2::new(350.0, 0.0), 0.2, 1.0, 0.016)
+                .x
+        };
+        assert!(speed(wing) > speed(fin));
     }
 
     #[test]

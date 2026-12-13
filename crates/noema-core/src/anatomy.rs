@@ -1,4 +1,6 @@
+use crate::expression::Expression;
 use crate::genome::{BodyTopology, ChamberGeometry, Genome, LocomotionStyle, SymmetryMode};
+use crate::morph::AppendageClass;
 use crate::rng::SplitMix64;
 use crate::vec2::Vec2;
 use std::collections::VecDeque;
@@ -357,7 +359,17 @@ impl BodyRig {
         }
 
         // Update Verlet tendrils
+        let mut chain_genes = genome
+            .morph
+            .appendages
+            .iter()
+            .filter(|gene| gene.class() == AppendageClass::Chain)
+            .flat_map(|gene| std::iter::repeat_n(gene, gene.physical_count()));
         for (t_idx, tent) in self.tendrils.iter_mut().enumerate() {
+            let expressed = chain_genes
+                .next()
+                .filter(|_| self.development_enabled)
+                .map(Expression::from_gene);
             let node_idx = tent.attach_node.min(self.nodes.len() - 1);
             let attach = &self.nodes[node_idx];
             let spacing = if let Some(gene) = genome
@@ -391,17 +403,26 @@ impl BodyRig {
                     .sin())
                     * 28.0
                     * frac;
-                let desired = prev + base_dir * (spacing * 1.05) + wave_perp * (wave * dt_c);
+                let (aim, stiffness) = if let Some(expression) = expressed {
+                    let (bend, stiffness) = expression.chain_pose(phase, frac);
+                    let sign = if tent.side_offset.y < 0.0 { -1.0 } else { 1.0 };
+                    (base_dir.rotate(bend * sign), stiffness)
+                } else {
+                    (base_dir, 0.62)
+                };
+                let desired = prev + aim * (spacing * 1.05) + wave_perp * (wave * dt_c);
                 let cur = &mut tent.nodes[n_i];
                 cur.pos += cur.vel * dt_c;
                 cur.vel *= (1.0 - dt_c * 6.0).max(0.0);
                 let offset = cur.pos - prev;
                 let clamped = if offset.length() > 85.0 {
-                    base_dir * spacing
+                    aim * spacing
                 } else {
                     offset.normalize_or_zero() * spacing
                 };
-                cur.pos = prev + clamped + (desired - cur.pos) * (dt_c * 5.0).min(1.0);
+                cur.pos = prev
+                    + clamped
+                    + (desired - cur.pos) * (dt_c * (5.0 / 0.62) * stiffness).min(1.0);
                 cur.excite = (cur.excite - dt_c * 2.4).max(0.0);
             }
         }
@@ -1485,6 +1506,45 @@ mod development_tests {
         assert!(expression(1.17, 4, 90) < expression(1.17, 0, 90));
         assert!((expression(1.38, 4, 255) - 1.0).abs() < 1e-5);
         assert!((expression(1.38, 0, 0) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn whiskers_and_tentacles_solve_to_different_positions_without_rewriting_dna() {
+        let mut first = Genome::from_seed(123);
+        first.morph.appendages.truncate(1);
+        let a = &mut first.morph.appendages[0];
+        a.side = 1;
+        a.segment = 0;
+        a.kind = 1;
+        a.joints = 6;
+        let mut second = first.clone();
+        second.morph.appendages[0].kind = 7;
+        let copy = first.morph.clone();
+        let mut rigs = [
+            BodyRig::from_genome(&first, Vec2::ZERO, 1.0),
+            BodyRig::from_genome(&second, Vec2::ZERO, 1.0),
+        ];
+        let mut contact = Vec::with_capacity(32);
+        for (rig, genome) in rigs.iter_mut().zip([&first, &second]) {
+            rig.enable_development();
+            for frame in 0..240 {
+                rig.update_kinematics_into(
+                    genome,
+                    1.0 / 60.0,
+                    frame as f32 * 0.05,
+                    Vec2::ZERO,
+                    1.22,
+                    &mut contact,
+                );
+                assert!(rig.tendrils[0]
+                    .nodes
+                    .iter()
+                    .all(|node| node.pos.is_finite()));
+            }
+        }
+        assert_eq!(first.morph, copy);
+        let [a, b] = rigs.map(|rig| rig.tendrils[0].nodes.last().unwrap().pos);
+        assert!(a.distance(b) > 5.0, "{a:?} vs {b:?}");
     }
 
     #[test]

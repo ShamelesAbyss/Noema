@@ -6,6 +6,7 @@ use macroquad::prelude::{
     draw_rectangle_lines, draw_text, draw_triangle, Color, Vec2,
 };
 use noema_core::{
+    expression::{section_profile, EndForm, Expression},
     BodyTopology, ChamberGeometry, DorsalStructure, GenomeOrigin, HeadMorphology, LinkKind,
     MaterialAppearance,
 };
@@ -192,6 +193,16 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
         .flat_map(|g| std::iter::repeat_n(g, g.physical_count()));
     for tent in &crawler.rig.tendrils {
         let gene = chain_genes.next();
+        if let (Some(gene), [.., prev, tip]) = (gene, tent.nodes.as_slice()) {
+            draw_terminal(
+                gene,
+                to_mq(tip.pos),
+                to_mq(tip.pos - prev.pos),
+                (tip.pos.distance(prev.pos) / 13.0).clamp(0.55, 1.42),
+                crawler.phase,
+                Color::new(ar, ag, ab, 0.91),
+            );
+        }
         for i in 0..tent.nodes.len().saturating_sub(1) {
             let a = to_mq(tent.nodes[i].pos);
             let b = to_mq(tent.nodes[i + 1].pos);
@@ -299,39 +310,14 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
         );
 
         if let Some(gene) = gene {
-            let direction = (foot - ankle).normalize_or_zero();
-            let normal = Vec2::new(-direction.y, direction.x);
-            let reach = 8. + gene.taper as f32 / 32.;
-            let col = Color::new(ar, ag, ab, 0.96);
-            match gene.kind {
-                2 | 9 => {
-                    for side in [-1., 1.] {
-                        let elbow = foot + direction * reach * 0.6 + normal * side * reach * 0.65;
-                        let tip = foot + direction * reach * 1.25 + normal * side * reach * 0.22;
-                        draw_line(foot.x, foot.y, elbow.x, elbow.y, 1.5, col);
-                        draw_line(elbow.x, elbow.y, tip.x, tip.y, 1.2, col);
-                    }
-                }
-                3 => {
-                    for side in [-1., 0., 1.] {
-                        let tip = foot + direction * reach + normal * side * reach * 0.6;
-                        draw_line(foot.x, foot.y, tip.x, tip.y, 1.2, col);
-                    }
-                }
-                4 => {
-                    let a = foot + normal * reach * 0.5;
-                    let b = foot - normal * reach * 0.5;
-                    let tip = foot + direction * reach;
-                    draw_triangle(a, b, tip, Color::new(ar, ag, ab, 0.35));
-                    draw_circle_lines(tip.x, tip.y, 3., 1., col);
-                }
-                11 => {
-                    let a = foot + normal * reach * 0.55;
-                    let b = foot - normal * reach * 0.55;
-                    draw_line(a.x, a.y, b.x, b.y, 2., col);
-                }
-                _ => {}
-            }
+            draw_terminal(
+                gene,
+                foot,
+                foot - ankle,
+                ((foot - hip).length() / 105.0).clamp(0.60, 1.45),
+                crawler.phase,
+                Color::new(ar, ag, ab, 0.91),
+            );
         }
 
         if let Some(wid) = limb.tethered_word_id {
@@ -447,49 +433,87 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
         }
     }
 
-    // Membrane appendages flap around their inherited attachment and side.
+    // A fin is a short rounded sail, while a wing has a long feathered edge.
+    // Both flex from the same genes used by the force estimator.
     for gene in &crawler.genome.morph.appendages {
         if gene.class() != noema_core::morph::AppendageClass::Flap {
             continue;
         }
+        let expression = Expression::from_gene(gene);
+        let wing = expression.form == EndForm::Wing;
         if let Some(node) = crawler.rig.nodes.get(gene.segment as usize) {
             let sides: &[f32] = match gene.side {
                 0 => &[-1.],
                 1 => &[1.],
                 2 => &[-1., 1.],
-                _ => &[1.],
+                _ => &[0.],
             };
             for &side in sides {
-                let root = to_mq(node.pos);
-                let phase =
-                    crawler.phase * (0.6 + gene.speed as f32 / 128.) + gene.phase as f32 / 40.;
-                let angle = node.angle + side * (1.1 + phase.sin() * 0.32);
-                let tip = root
-                    + Vec2::from_angle(angle)
-                        * gene.length_px()
-                        * crawler.genome.anatomy.base_scale;
-                let edge = root + Vec2::from_angle(angle + side * 0.65) * gene.length_px() * 0.7;
-                let color = Color::new(ar, ag, ab, 0.22);
-                draw_triangle(root, tip, edge, color);
-                draw_line(
-                    root.x,
-                    root.y,
-                    tip.x,
-                    tip.y,
-                    1.2,
-                    inner_membrane_color(ar, ag, ab),
-                );
-                draw_line(
-                    tip.x,
-                    tip.y,
-                    edge.x,
-                    edge.y,
-                    1.2,
-                    inner_membrane_color(ar, ag, ab),
-                );
-                for rib in 1..4 {
-                    let p = tip.lerp(edge, rib as f32 / 4.);
-                    draw_line(root.x, root.y, p.x, p.y, 0.7, color);
+                let phase = crawler.phase * expression.rate + expression.phase;
+                let heading = node.angle
+                    + if side == 0.0 {
+                        std::f32::consts::PI
+                    } else {
+                        side * (1.18 + phase.sin() * 0.33)
+                    };
+                let axis = Vec2::from_angle(heading);
+                let normal = Vec2::new(-axis.y, axis.x) * if side < 0.0 { -1.0 } else { 1.0 };
+                let root = to_mq(node.pos) + axis * node.width * 0.28;
+                let span = gene.length_px() * (node.width / 42.0).clamp(0.52, 1.45);
+                let ribs = if wing {
+                    6 + usize::from(gene.branch)
+                } else {
+                    4 + usize::from(gene.branch)
+                };
+                let mut old = root;
+                for i in 0..=ribs {
+                    let u = i as f32 / ribs as f32;
+                    let (reach, camber) = if wing {
+                        (
+                            u * (1.0 - 0.15 * u),
+                            (u * std::f32::consts::PI).sin() * 0.34 + u * phase.cos() * 0.24,
+                        )
+                    } else {
+                        (
+                            0.54 * (u * std::f32::consts::PI * 0.94).sin(),
+                            (u - 0.12) * 0.66,
+                        )
+                    };
+                    let flex = (phase - u * 3.7).sin() * expression.curl * u * 0.15;
+                    let edge = root + axis * span * reach + normal * span * (camber + flex);
+                    if i > 0 {
+                        draw_triangle(root, old, edge, Color::new(ar * 0.72, ag * 0.82, ab, 0.31));
+                        draw_line(
+                            old.x,
+                            old.y,
+                            edge.x,
+                            edge.y,
+                            if wing { 1.7 } else { 1.25 },
+                            Color::new(ar, ag, ab, 0.81),
+                        );
+                    }
+                    if i % 2 == 1 {
+                        draw_line(
+                            root.x,
+                            root.y,
+                            edge.x,
+                            edge.y,
+                            0.9,
+                            Color::new(sr, sg, sb, 0.52),
+                        );
+                        if wing {
+                            let quill = edge + axis * (8.0 + expression.profile * 8.0) * u;
+                            draw_line(
+                                edge.x,
+                                edge.y,
+                                quill.x,
+                                quill.y,
+                                1.25,
+                                Color::new(ar, ag, ab, 0.67),
+                            );
+                        }
+                    }
+                    old = edge;
                 }
             }
         }
@@ -503,8 +527,43 @@ pub fn draw_crawler(crawler: &Crawler, web: &KnowledgeWeb, settings: &AppSetting
     }
 }
 
-fn inner_membrane_color(r: f32, g: f32, b: f32) -> Color {
-    Color::new(r, g, b, 0.85)
+fn draw_terminal(
+    gene: &noema_core::morph::AppendageGene,
+    root: Vec2,
+    tangent: Vec2,
+    scale: f32,
+    phase: f32,
+    color: Color,
+) {
+    let expression = Expression::from_gene(gene);
+    let scaffold = expression.terminal(
+        noema_core::Vec2::new(root.x, root.y),
+        noema_core::Vec2::new(tangent.x, tangent.y),
+        scale,
+        phase,
+    );
+    for edge in scaffold.edges() {
+        draw_line(edge.a.x, edge.a.y, edge.b.x, edge.b.y, edge.width, color);
+        if edge.terminal
+            && matches!(
+                expression.form,
+                EndForm::Whisker | EndForm::Crown | EndForm::Suckers | EndForm::Pad
+            )
+        {
+            let radius = edge.width
+                * if expression.form == EndForm::Pad {
+                    1.20
+                } else {
+                    0.85
+                };
+            draw_circle(
+                edge.b.x,
+                edge.b.y,
+                radius.max(1.2),
+                Color::new(color.r, color.g, color.b, 0.69),
+            );
+        }
+    }
 }
 
 /// Draw the quantized genome directly: silhouette, nested membranes, partitions and sensors.
@@ -522,8 +581,11 @@ fn draw_morph_segment(
     let axis = Vec2::from_angle(angle);
     let normal = Vec2::new(-axis.y, axis.x);
     let breath = 1.0 + (0.025 + f32::from(gene.membrane.min(3)) * 0.018) * phase.sin();
-    let point =
-        |x: f32, y: f32| center + axis * (x * length * 0.5) + normal * (y * width * 0.5 * breath);
+    let point = |x: f32, y: f32| {
+        // Rigid compartments, domes, pleats and keels keep distinct profiles.
+        let (x, y) = section_profile(gene, x, y, phase);
+        center + axis * (x * length * 0.5) + normal * (y * width * 0.5 * breath)
+    };
     let outline: &[(f32, f32)] = match gene.outer {
         0 => &[(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)],
         1 => &[(-1., 0.), (0., -1.), (1., 0.), (0., 1.)],
@@ -591,7 +653,15 @@ fn draw_morph_segment(
                     b,
                     Color::new(stroke.r, stroke.g, stroke.b, gene.alpha() * 0.34),
                 );
-                let shimmer = 0.08 + 0.12 * (phase + i as f32 * 0.7).cos().max(0.0);
+                let shoulder = (phase + i as f32 * 0.44).cos().max(0.0);
+                let shimmer = 0.12 + 0.17 * shoulder;
+                if gene.membrane == 1 || gene.membrane == 3 {
+                    let aa = center.lerp(a, 0.81);
+                    let bb = center.lerp(b, 0.81);
+                    let seam = Color::new(inner.r, inner.g, inner.b, 0.24 + shoulder * 0.16);
+                    draw_triangle(a, b, bb, seam);
+                    draw_triangle(a, bb, aa, seam);
+                }
                 draw_triangle(
                     center + normal * (width * 0.07),
                     center.lerp(a, 0.77),

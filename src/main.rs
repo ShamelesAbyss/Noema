@@ -750,8 +750,11 @@ async fn main() {
             }
         }
         navigation.update(dt, web.scroll_limit_y, crawlers[focal_idx].head_pos());
-        let cam_target = navigation.position;
-        let cam_zoom = navigation.zoom;
+        let (cam_target, cam_zoom) = if capture_demo_dir.is_some() && demo_frame == 6 {
+            (crawlers[focal_idx].centroid(), 0.00245)
+        } else {
+            (navigation.position, navigation.zoom)
+        };
         if let Some(out_dir) = &capture_demo_dir {
             if !demo_wheel_seen && raw_wheel.y != 0.0 {
                 demo_wheel_seen = true;
@@ -1146,6 +1149,11 @@ async fn main() {
                 }
                 5 if demo_elapsed >= 14.0 => {
                     get_screen_data().export_png(&format!("{out_dir}/anima-constellation.png"));
+                    demo_frame = 6;
+                    show_chart = false;
+                }
+                6 if demo_elapsed >= 15.8 => {
+                    get_screen_data().export_png(&format!("{out_dir}/anima-anatomy.png"));
                     audio::capture_duets(
                         &std::path::Path::new(out_dir).join("anima-encounter-duets.wav"),
                         [

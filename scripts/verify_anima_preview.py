@@ -99,7 +99,7 @@ if win:
     print("ANIMA_NATIVE_WIN32_WHEEL_OK", move)
 else:
     subprocess.run(cmd, check=True, timeout=75, env=env)
-for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation"):
+for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage", "constellation", "anatomy"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
 with wave.open(str(capture / "anima-encounter-duets.wav"), "rb") as audio:

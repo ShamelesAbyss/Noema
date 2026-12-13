@@ -91,3 +91,11 @@ The package capture renders a seven-second stereo WAV through the native mixer u
 ## Navigation workstream · Drift Camera
 
 Miniquad sends a normal Windows wheel detent as a raw signed delta of 120, while X11 sends one. Previously NOEMA multiplied both by 70 and clamped the result to the article bounds, so a single Windows notch could jump directly to the top or bottom. Native desktop input is now normalized before a bounded, frame-rate-independent camera ease. High-resolution deltas keep their fractional input and bursts cannot bank an entire-page jump. Ctrl+wheel zooms about the cursor; F follows the focused companion until manual navigation, and Home resets. Camera movement no longer counts as brushing with the pointer. Shift+F12 preserves screenshot capture while plain F12 opens the article chart.
+
+## Anatomy workstream · Branchborne
+
+A deterministic expression layer derives secondary joints and branches from each specimen's stored appendage genes. Antennae can fork into sensory crowns; a pincer closes around a central axis, and feet and pad supports end in different structures. Moving fins and wings have distinct ribbed geometry and different thrust coefficients. Appendage curl and speed change the desktop's actual chain rest pose, not just its drawing. Body membrane profiles warp the existing section geometry into separate domes, pleats, and flared keels. Structure is recomputed from the inherited genes and solved attachment points; no generated appendage data is written into v2 DNA. The deterministic test samples 400 genomes and checks finite, bounded branching graphs. The executable capture now includes a close-up of the actual fixture descendant.
+
+Scope changed by the owner after the camera fix: this workstream now covers anatomy, its own mechanical and visual effects, and compatible review builds only. Other feature work is deferred.
+
+Drift Camera verification: run 49053112932 launched both exact packages. Its packaged Win32 window received a raw -120 detent; camera Y eased from -120.0 to -90.15 in the recorded frame, still strictly inside the -600 to 1100 page range. Both downloads matched artifact and inner SHA-256 values, and both README memorials matched the baseline bytes. This was a runner input test, not a physical mouse or trackpad test.
