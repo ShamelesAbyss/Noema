@@ -2,6 +2,15 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.8.0] — VINCULUM
+
+- Connect actual foot contacts and antenna-received signals to live chamber activity, bounded gait modulation and generative FM synthesis.
+- Resolve call/reply timing against moving specimens; reserve complete phrases in the mixer and show nearby conversation slots in Sound Scope.
+- Add stable desktop identity, restart-safe directed familiarity and cue reliability, with bounded approach and bystander clearance.
+- Add observed waypoint leads, page-local route learning, and nearby shared-survey reservations.
+- Add optional cadence-linked breeding with fresh identity and empty acquired experience; preserve full v2 browser DNA exchange.
+- Package the headless experiment lab and authentic captures. Keep prior specimens, attribution and memorial intact.
+
 ## [0.7.0] — Luminous Atlas
 
 - Circuit Scope with close-up, cursor-centered zoom and three detail levels.

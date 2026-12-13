@@ -6,7 +6,7 @@
 
 Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanctuary with a Chromium browser habitat: geometric companions explore words, respond to touch, and turn movement into generative FM sound.
 
-**Luminous Atlas 0.7.0.** Creatures swim, glide, step, and reach differently. Their inherited proportions shape movement, their limbs sound individual motifs, and Sanctuary currents move both the organisms and the visible flow tracers. [Development ledger](docs/ANIMA.md) · [Earlier builds](https://github.com/ShamelesAbyss/Noema/releases)
+**VINCULUM 0.8.0.** Footsteps excite living circuitry. Calls carry invitations in three notes. Companions learn where to look and remember individuals they’ve met. [Download VINCULUM](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.8.0) · [Experiments and controls](docs/SYMPHONOGENESIS.md) · [Development ledger](docs/ANIMA.md)
 
 **Artistic inspiration:** [Crawlers by Slava Rybin](https://opensea.io/collection/crawlers-by-slava-rybin/overview), presented by [The Daily Program](https://x.com/dailydotxyz) and OpenSea. NOEMA is an independent work.
 
@@ -45,7 +45,7 @@ Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA 
 | C / G | Copy seed / enter hex seed or founding ID `#1`–`#1111` |
 | U | Create a mutated descendant |
 | F4, then click another companion, then X | Select parent DNA and crossbreed deliberately |
-| Shift+X | Create same-line offspring from the focused companion |
+| Shift+X / Ctrl+X | Same-line offspring / link cadence traits in an anatomically compatible cross |
 | F5 or E / I | Save full DNA bundle / import latest export |
 | N / B | Name / toggle favorite and save to the collection |
 | + / - | Add or remove an organism; in Settings, adjust population limit |
