@@ -429,7 +429,11 @@ impl Crawler {
 
         let micro = noema_core::microfauna::Form::identify(&self.genome);
         let chamber_played = micro.and_then(|form| {
-            self.play_resonators(form, mouse_c, dt_c, pan_mouse, brush_intensity, audio)
+            let stroke = noema_core::resonance::BrushStroke::new(
+                mouse_c - mouse_vel_c * dt.max(0.001),
+                mouse_c,
+            );
+            self.play_resonators(form, stroke, dt_c, pan_mouse, brush_intensity, audio)
         });
         for (s_i, node) in self.rig.nodes.iter_mut().enumerate() {
             let hit_r = (node.width * 0.55).max(16.0);
@@ -513,7 +517,7 @@ impl Crawler {
     pub(crate) fn play_resonators(
         &mut self,
         form: noema_core::microfauna::Form,
-        mouse: CoreVec2,
+        stroke: noema_core::resonance::BrushStroke,
         dt: f32,
         pan: f32,
         pressure: f32,
@@ -532,10 +536,14 @@ impl Crawler {
             .enumerate()
         {
             let (organs, count) = resonance::chambers(node, gene, i, self.phase);
-            if let Some(j) = resonance::chamber_hit(&organs[..count], mouse) {
-                let distance = mouse.distance(organs[j].at);
-                if closest.as_ref().is_none_or(|(_, _, _, d)| distance < *d) {
-                    closest = Some((i, j, organs[j], distance));
+            for (j, organ) in organs.into_iter().take(count).enumerate() {
+                if let Some(score) = stroke.score(organ.at, (organ.radius * 0.76).max(2.6)) {
+                    if closest
+                        .as_ref()
+                        .is_none_or(|(_, _, _, other)| resonance::better_contact(score, *other))
+                    {
+                        closest = Some((i, j, organ, score));
+                    }
                 }
             }
         }
@@ -557,6 +565,7 @@ impl Crawler {
                 );
             }
         } else {
+            let mut wing = None;
             for (j, gene) in self
                 .genome
                 .morph
@@ -574,18 +583,30 @@ impl Crawler {
                         resonance::foil(node, gene, self.phase, left, resonance::foil_aspect(form));
                     for (k, at) in resonance::wing_notes(frame).into_iter().enumerate() {
                         let id = j * 6 + usize::from(!left) * 3 + k;
-                        if self.wing_light[id] < 0.40 && at.distance(mouse) < 7.0 {
-                            self.wing_light[id] = 1.0;
-                            audio.play_genome_sound(
-                                NodeSoundKind::MembraneTone,
-                                &self.genome.sonic,
-                                (j * 7 + k * 5 + usize::from(!left) * 2) % 24,
-                                pan,
-                                pressure * 0.62,
-                            );
-                            return None;
+                        if let Some(score) = stroke.score(at, 7.0) {
+                            if wing.as_ref().is_none_or(|(_, _, other)| {
+                                resonance::better_contact(score, *other)
+                            }) {
+                                wing = Some((
+                                    id,
+                                    (j * 7 + k * 5 + usize::from(!left) * 2) % 24,
+                                    score,
+                                ));
+                            }
                         }
                     }
+                }
+            }
+            if let Some((id, pitch, _)) = wing {
+                if self.wing_light[id] < 0.40 {
+                    self.wing_light[id] = 1.0;
+                    audio.play_genome_sound(
+                        NodeSoundKind::MembraneTone,
+                        &self.genome.sonic,
+                        pitch,
+                        pan,
+                        pressure * 0.62,
+                    );
                 }
             }
         }

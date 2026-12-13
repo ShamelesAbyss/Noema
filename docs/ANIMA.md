@@ -117,3 +117,7 @@ Grounded silhouettes now use cut shell faces, tapered joint plates, diamond eyes
 ## Anima 0.6.0 · Review package gate
 
 The workspace, browser manifest and native binary identify the same version. The review workflow builds Windows x64 standalone and portable forms, a Linux x64 executable TAR.GZ with executable mode intact, and a Manifest V3 Chromium package. The packaged browser source is rechecked in Chromium. Each platform's manifest pins the commit, packaged assets, PNG and WAV evidence, SHA-256 values and the dedication digest. Windows runtime verification uses a known software OpenGL driver confined to the runner's extracted staging directory. No tag, merge or GitHub release is part of this gate.
+
+## Anatomy workstream · Threaded Touch
+
+Fast pointer strokes can now play small chamber and membrane contacts they pass between frames, not only the point where the pointer stops. Hit testing follows the animated, shared organ coordinates. The current endpoint has priority within each anatomy class, and chamber contacts retain priority over wing contacts. Long pointer jumps are treated as hover, not a swipe, and the stroke never adds more than one new chamber or wing event per creature per frame. Existing FM voices, legacy brush interactions and the Open Circuits renderer are preserved. The native capture uses cross-organ strokes; DNA and save formats are unchanged.

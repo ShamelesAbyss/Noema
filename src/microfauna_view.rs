@@ -694,7 +694,9 @@ pub async fn capture_prism(directory: &std::path::Path) {
                     resonance::wing_notes(frame)[note as usize % 3]
                 };
                 let pan = if note.is_multiple_of(2) { -0.58 } else { 0.58 };
-                c.play_resonators(form, point, 0.42, pan, 0.95, audio);
+                let offset = noema_core::Vec2::new(8., 0.);
+                let stroke = resonance::BrushStroke::new(point - offset, point + offset);
+                c.play_resonators(form, stroke, 0.42, pan, 0.95, audio);
             })
             .expect("Render scripted brush through the native FM mixer");
             c.phase = portrait_phase;

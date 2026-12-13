@@ -86,17 +86,56 @@ pub fn wing_notes(frame: [Vec2; MAX_WING_PARTS]) -> [Vec2; 3] {
     [r.lerp(lead, 0.58), r.lerp(tip, 0.65), aft.lerp(tip, 0.39)]
 }
 
-pub fn chamber_hit(organs: &[Resonator], pointer: Vec2) -> Option<usize> {
-    organs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, organ)| {
-            let range = (organ.radius * 0.76).max(2.6);
-            let distance = pointer.distance(organ.at);
-            (distance < range).then_some((i, distance))
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i)
+/// Pointer segment in a common world coordinate frame. UI jumps and tab
+/// refocus can teleport the pointer; those frames get ordinary hover only.
+#[derive(Clone, Copy, Debug)]
+pub struct BrushStroke {
+    end: Vec2,
+    delta: Vec2,
+    inverse_len_sq: f32,
+}
+
+impl BrushStroke {
+    pub fn new(from: Vec2, end: Vec2) -> Self {
+        let delta = end - from;
+        let len_sq = delta.length_squared();
+        if (0.25..=96.0 * 96.0).contains(&len_sq) {
+            Self {
+                end,
+                delta,
+                inverse_len_sq: len_sq.recip(),
+            }
+        } else {
+            Self {
+                end,
+                delta: Vec2::ZERO,
+                inverse_len_sq: 0.0,
+            }
+        }
+    }
+
+    /// The current endpoint wins over a pass-through. Among crossed targets,
+    /// favour the closest traversal, breaking equal distances toward the
+    /// endpoint. One contact can win regardless of frame rate or path length.
+    pub fn score(self, center: Vec2, radius: f32) -> Option<(bool, f32, f32)> {
+        let offset = center - self.end;
+        let end_sq = offset.length_squared();
+        let limit = radius * radius;
+        if end_sq < limit {
+            return Some((false, end_sq, end_sq));
+        }
+        let t = (offset.dot(self.delta) * self.inverse_len_sq).clamp(-1.0, 0.0);
+        let miss_sq = (offset - self.delta * t).length_squared();
+        (miss_sq < limit).then_some((true, miss_sq, end_sq))
+    }
+}
+
+pub fn better_contact(left: (bool, f32, f32), right: (bool, f32, f32)) -> bool {
+    left.0
+        .cmp(&right.0)
+        .then(left.1.total_cmp(&right.1))
+        .then(left.2.total_cmp(&right.2))
+        .is_lt()
 }
 
 pub fn foil_aspect(form: crate::microfauna::Form) -> f32 {
@@ -126,9 +165,39 @@ mod tests {
             assert_eq!(a, chambers(node, &g.morph.segments[0], 0, 0.91).0);
             for (i, organ) in a.iter().take(n).enumerate() {
                 assert!(organ.at.is_finite() && organ.radius > 0.0);
-                assert_eq!(chamber_hit(&a[..n], organ.at), Some(i));
+                assert_eq!(
+                    BrushStroke::new(organ.at, organ.at).score(organ.at, organ.radius),
+                    Some((false, 0.0, 0.0))
+                );
                 assert!(a[..i].iter().all(|other| other.pitch != organ.pitch));
             }
         }
+    }
+
+    #[test]
+    fn stroke_brush_recovers_a_crossed_cell_and_keeps_endpoint_priority() {
+        let sweep = BrushStroke::new(Vec2::new(-9.0, 0.0), Vec2::new(9.0, 0.0));
+        let crossed = sweep.score(Vec2::ZERO, 2.6).unwrap();
+        let trailing = sweep.score(Vec2::new(-3.0, 0.0), 2.6).unwrap();
+        let hovered = sweep.score(Vec2::new(9.0, 0.75), 2.6).unwrap();
+        assert_eq!(crossed, (true, 0.0, 81.0));
+        assert!(better_contact(crossed, trailing));
+        assert!(better_contact(hovered, crossed));
+        assert!(sweep.score(Vec2::new(0.0, 2.61), 2.6).is_none());
+        assert!(sweep.score(Vec2::new(-13.0, 0.0), 2.6).is_none());
+        assert!(sweep.score(Vec2::new(13.0, 0.0), 2.6).is_none());
+    }
+
+    #[test]
+    fn invalid_and_teleported_strokes_do_not_strum_the_habitat() {
+        let end = Vec2::new(100.0, 0.0);
+        for from in [Vec2::new(-100.0, 0.0), Vec2::new(f32::NAN, 0.0), end] {
+            let sweep = BrushStroke::new(from, end);
+            assert!(sweep.score(Vec2::ZERO, 2.6).is_none());
+            assert_eq!(sweep.score(end, 2.6), Some((false, 0.0, 0.0)));
+        }
+        assert!(BrushStroke::new(Vec2::ZERO, Vec2::new(f32::INFINITY, 0.0))
+            .score(Vec2::ZERO, 2.6)
+            .is_none());
     }
 }
