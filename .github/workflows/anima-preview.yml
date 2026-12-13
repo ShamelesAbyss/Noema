@@ -43,6 +43,12 @@ jobs:
       - run: cargo test --locked --workspace --all-targets
       - run: node scripts/test_genome_parity.mjs
       - run: node scripts/test_extension_bundle.mjs
+      - name: Validate browser visibility in Chromium
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          google-chrome --headless --no-sandbox --disable-gpu --allow-file-access-from-files --window-size=1440,1000 --dump-dom "file://$PWD/scripts/test_habitat_visibility.html" > browser-result.html
+          grep -F '<output id="result">NOEMA_VISIBILITY_OK</output>' browser-result.html
       - run: cargo build --locked --release
       - name: Verify generated review package and native window
         run: python scripts/verify_anima_preview.py ${{ matrix.platform }}

@@ -857,7 +857,8 @@
         }
 
         // Carried visual image proxy
-        if (org.carriedImage) {
+        if (org.carriedImage && org.carriedImage.el.isConnected &&
+            !globalScope.NoemaHabitat.isSensitiveElement(org.carriedImage.el)) {
           const head = org.rig.nodes[0];
           const px = head.x - Math.cos(head.ang) * 56;
           const py = head.y - Math.sin(head.ang) * 56 - 24;

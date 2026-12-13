@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>NOEMA visibility regression fixture</title>
+<style>body { font: 22px sans-serif; }</style>
+<h1>Visible Heading <span hidden>HIDDENHEADING</span><span data-sensitive>PROTECTEDHEADING</span></h1>
+<p>Visible observation <a href="#article">Visible link <span style="opacity:0">HIDDENLINK</span></a></p>
+<div style="opacity:0"><span>TRANSPARENTANCESTOR</span><img id="hidden-image" width="90" height="90" alt="HIDDENIMAGE"></div>
+<section contenteditable><span>EDITABLEDESCENDANT</span></section>
+<section inert><p>INERTDESCENDANT</p></section>
+<section aria-hidden="true"><p>ACCESSIBILITYHIDDEN</p></section>
+<section style="content-visibility:hidden"><p>CSSCONTENTHIDDEN</p></section>
+<form><input type="password" value="PASSWORDVALUE"></form>
+<img id="visible-image" width="90" height="90" alt="UNNEEDEDALTTEXT">
+<output id="result">not run</output>
+<script src="../extension/src/dom_habitat.js"></script>
+<script>
+const checks = (message, passed) => { if (!passed) throw new Error(message); };
+try {
+  const habitat = NoemaHabitat.scanVisibleHabitat();
+  const tokens = habitat.words.map(w => w.text);
+  const structural = JSON.stringify([habitat.headings, habitat.links, habitat.images]);
+  checks("expected visible words, link, heading", tokens.includes("observation") && habitat.headings.length === 1 && habitat.links.length === 1);
+  checks("forbidden text", !tokens.some(t => /^[A-Z]{6,}$/.test(t)));
+  checks("labels must not leak", !/HIDDEN|PROTECTED|UNNEEDED/.test(structural));
+  checks("hidden image excluded", habitat.images.length === 1 && habitat.images[0].el.id === "visible-image");
+  document.querySelector("#visible-image").style.opacity = "0";
+  checks("previously visible image is rechecked", NoemaHabitat.isSensitiveElement(document.querySelector("#visible-image")));
+  checks("zero budget disables words", NoemaHabitat.scanVisibleHabitat({maxWords: 0}).words.length === 0);
+  document.querySelector("#result").textContent = "NOEMA_VISIBILITY_OK";
+} catch (e) {
+  document.querySelector("#result").textContent = "FAILED: " + e.message;
+}
+</script>
