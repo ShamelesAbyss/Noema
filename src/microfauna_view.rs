@@ -26,12 +26,6 @@ fn neon(c: (f32, f32, f32)) -> Color {
 fn stroke(a: Vec2, b: Vec2, width: f32, c: Color) {
     draw_line(a.x, a.y, b.x, b.y, width, c);
 }
-fn wire(a: Vec2, b: Vec2, w: f32, c: Color, level: f32, halo: bool) {
-    if halo {
-        stroke(a, b, w + 2.9, glow(c, level * 0.13));
-    }
-    stroke(a, b, w, glow(c, level));
-}
 fn polygon(p: Vec2, a: Vec2, b: Vec2, count: usize, rot: f32, w: f32, c: Color) {
     let point = |i: usize| {
         let spin = i as f32 * std::f32::consts::TAU / count as f32 + rot;
@@ -129,6 +123,12 @@ fn outline(form: Form, i: usize, outer: u8) -> &'static [(f32, f32)] {
 }
 
 pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
+    let wire = |a, b, w, c, level, halo| {
+        if halo && detail.bloom > 0.01 {
+            stroke(a, b, w + 2.9, glow(c, level * 0.13 * detail.bloom));
+        }
+        stroke(a, b, w, glow(c, level));
+    };
     let palette = [
         neon(c.primary_rgb()),
         neon(c.secondary_rgb()),
@@ -156,32 +156,56 @@ pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
             let counter = palette[(j + 2) % 4];
             draw_triangle(r, l, t, glow(main, 0.043));
             draw_triangle(r, t, b, glow(counter, 0.033));
-            for (x, y) in [(r, l), (l, t), (t, b), (b, r)] {
-                wire(x, y, 1.4, main, 0.82, detail.halo());
+            // Angle-dependent, transparent spectral panes. Their borders are
+            // carried by the real wing oscillator, not a separate animation.
+            if detail.spectral > 0.01 {
+                let axis = (t - r).normalize_or_zero();
+                let stroke_phase = resonance::wing_stroke(gene, c.phase);
+                let incidence = (axis.dot(vec2(0.44, -0.90)) * 0.52 + stroke_phase * 0.31 + 0.17)
+                    .clamp(-1., 1.);
+                let near = r.lerp(t, 0.40 + 0.13 * incidence.abs());
+                let far = r.lerp(t, 0.80);
+                let cool = mixed(counter, palette[(j + 3) % 4], (incidence + 1.) * 0.5);
+                let warm = mixed(main, palette[3], (1. - incidence) * 0.42);
+                draw_triangle(
+                    near,
+                    l.lerp(t, 0.58),
+                    t,
+                    glow(cool, detail.spectral * (0.055 + incidence.abs() * 0.078)),
+                );
+                draw_triangle(
+                    near,
+                    t,
+                    b.lerp(t, 0.45),
+                    glow(warm, detail.spectral * 0.065),
+                );
+                wire(near, far, 0.85, cool, detail.spectral * 0.66, false);
             }
-            wire(r, t, 1.2, counter, 0.86, detail.halo());
-            let veins = if detail.ornaments() {
-                5 + usize::from(gene.joints).min(6)
-            } else {
-                4
-            };
-            for i in 0..veins {
-                let f = (i as f32 + 0.5) / veins as f32;
-                let upstream = l.lerp(t, f);
-                let downstream = b.lerp(t, f);
+            for (x, y) in [(r, l), (l, t), (t, b), (b, r)] {
+                wire(x, y, 1.4, main, 0.82, true);
+            }
+            wire(r, t, 1.2, counter, 0.86, true);
+            // Primary veins never change spacing. Secondary strands fade in
+            // between them instead of replacing the old step count at a cutoff.
+            for n in 0..4 {
+                let f = (n as f32 + 0.5) / 4.0;
                 let knot = r.lerp(t, f * 0.80 + 0.03);
-                wire(knot, upstream, 0.76, counter, 0.60, false);
-                wire(knot, downstream, 0.76, main, 0.59, false);
-                if detail.ornaments() && i % 2 == 0 {
-                    let far = knot.lerp(upstream, 0.59);
+                wire(knot, l.lerp(t, f), 0.76, counter, 0.60, false);
+                wire(knot, b.lerp(t, f), 0.76, main, 0.59, false);
+            }
+            if detail.ornaments() {
+                for n in 1..=usize::from(gene.joints).clamp(2, 6) {
+                    let f = (n as f32 - 0.07) / (usize::from(gene.joints).clamp(2, 6) + 1) as f32;
+                    let knot = r.lerp(t, f * 0.80 + 0.08);
                     wire(
-                        far,
-                        r.lerp(t, (f + 0.16).min(1.0)),
-                        0.65,
+                        knot,
+                        l.lerp(t, f),
+                        0.64,
                         palette[3],
-                        0.44,
+                        0.47 * detail.fine,
                         false,
                     );
+                    wire(knot, b.lerp(t, f), 0.64, counter, 0.44 * detail.fine, false);
                 }
             }
             for (i, pt) in resonance::wing_notes(frame).into_iter().enumerate() {
@@ -220,20 +244,13 @@ pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
             .into_iter()
             .enumerate()
         {
-            wire(
-                a,
-                b,
-                if j == 0 { 1.55 } else { 1.14 },
-                pigment,
-                0.92,
-                detail.halo(),
-            );
+            wire(a, b, if j == 0 { 1.55 } else { 1.14 }, pigment, 0.92, true);
             let stem = (b - a).normalize_or_zero();
             let cross = vec2(-stem.y, stem.x) * limb.side * (2.2 + j as f32 * 0.7);
             let mid = a.lerp(b, 0.43) + cross;
             if detail.ornaments() {
-                wire(a, mid, 0.7, alt, 0.70, false);
-                wire(mid, b, 0.7, alt, 0.70, false);
+                wire(a, mid, 0.7, alt, 0.70 * detail.fine, false);
+                wire(mid, b, 0.7, alt, 0.70 * detail.fine, false);
             }
         }
         for (j, (p, ex)) in [
@@ -256,7 +273,7 @@ pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
             let e = Expression::from_gene(gene);
             let scaffold = e.terminal(limb.foot_pos, limb.foot_pos - limb.ankle_pos, 1.10, c.phase);
             for bone in scaffold.edges() {
-                wire(to_mq(bone.a), to_mq(bone.b), 1.4, alt, 0.94, detail.halo());
+                wire(to_mq(bone.a), to_mq(bone.b), 1.4, alt, 0.94, true);
                 if bone.terminal {
                     jewel(to_mq(bone.b), 3.2, 3, c.phase, pigment);
                 }
@@ -274,7 +291,7 @@ pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
         let ink = palette[(i + 2) % 4];
         for (j, pair) in chain.nodes.windows(2).enumerate() {
             let [a, b] = [to_mq(pair[0].pos), to_mq(pair[1].pos)];
-            wire(a, b, 1.2, ink, 0.92, detail.halo());
+            wire(a, b, 1.2, ink, 0.92, true);
             let ex = pair[1].excite;
             jewel(
                 b,
@@ -358,7 +375,18 @@ pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
             let (a, b) = (point(x, y), point(xx, yy));
             // No opaque hull. Sparse luminous seams retain intersections.
             draw_triangle(p, a, b, glow(shell, 0.026 + node.excite * 0.036));
-            wire(a, b, 1.50, shell, 0.92, detail.halo());
+            let rim_light = if detail.spectral > 0.01 {
+                let edge = (b - a).normalize_or_zero();
+                let incidence = edge.perp().dot(vec2(-0.41, -0.91)).max(0.).powi(2);
+                mixed(
+                    shell,
+                    mixed(rim, pale, 0.30),
+                    incidence * detail.spectral * 0.63,
+                )
+            } else {
+                shell
+            };
+            wire(a, b, 1.50, rim_light, 0.92, true);
             wire(
                 point(x * 0.81, y * 0.81),
                 point(xx * 0.81, yy * 0.81),
@@ -403,7 +431,10 @@ pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
                 sides,
                 rotation,
                 0.88,
-                glow(palette[(layer + i + 1) % 4], 0.72 - layer as f32 * 0.10),
+                glow(
+                    palette[(layer + i + 1) % 4],
+                    (0.72 - layer as f32 * 0.10) * if layer < 2 { 1.0 } else { detail.fine },
+                ),
             );
         }
         let (organs, count) = resonance::chambers(node, gene, i, c.phase);
@@ -421,7 +452,7 @@ pub fn draw(c: &Crawler, form: Form, detail: crate::visual::Detail) {
                     usize::from(organ.sides),
                     -organ.angle * 0.53,
                     0.70,
-                    glow(pigment, 0.63),
+                    glow(pigment, 0.63 * detail.fine),
                 );
             }
             jewel(

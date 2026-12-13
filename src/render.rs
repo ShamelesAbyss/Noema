@@ -174,7 +174,7 @@ pub fn draw_crawler_view(
         if view.is_some_and(|v| !crate::visual::body_visible(crawler, form, v)) {
             return;
         }
-        let detail = view.map_or(crate::visual::Detail::Full, |v| {
+        let detail = view.map_or(crate::visual::Detail::FULL, |v| {
             crate::visual::Detail::for_form(crawler, settings.quality, v, is_focal)
         });
         crate::microfauna_view::draw(crawler, form, detail);
@@ -1215,6 +1215,37 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
         cy += 19.0;
     }
 
+    if cy + 29.0 < y + panel_h {
+        let label = if crawler.intent == noema_core::behavior::Intent::Guided {
+            "TINY BRAIN / MANUAL"
+        } else {
+            "TINY BRAIN / CHOICE"
+        };
+        draw_text(
+            label,
+            x + 14.0,
+            cy + 5.0,
+            11.5,
+            Color::new(0.73, 0.80, 0.96, 1.0),
+        );
+        let weights = crawler.thought_links();
+        let out = Vec2::new(x + 288., cy + 5.);
+        for (i, (value, weight)) in crawler.thought.iter().zip(weights).enumerate() {
+            let from = Vec2::new(x + 150. + (i / 2) as f32 * 25., cy + (i % 2) as f32 * 12.);
+            let signal = (value * weight).abs().clamp(0., 1.);
+            let mut hue = if weight >= 0. {
+                Color::new(0.42, 0.94, 1., 1.)
+            } else {
+                Color::new(0.91, 0.56, 1., 1.)
+            };
+            hue.a = 0.10 + signal * 0.85;
+            draw_line(from.x, from.y, out.x, out.y, 0.65 + signal, hue);
+            hue.a = 0.40 + value.abs() * 0.60;
+            draw_circle(from.x, from.y, 2.7 + 2.4 * value.abs(), hue);
+        }
+        draw_circle_lines(out.x, out.y, 5.5, 1.0, Color::new(0.73, 0.94, 1.0, 0.86));
+        cy += 21.;
+    }
     cy += 6.0;
     draw_text(
         "MODULAR CAPABILITIES:",

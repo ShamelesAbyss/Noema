@@ -43,6 +43,16 @@ pub struct Opportunity {
 }
 
 pub fn choose(seed: u64, age: f64, personality: PersonalityVector, scene: Opportunity) -> Intent {
+    choose_shaped(seed, age, personality, scene, [0.0; 5])
+}
+
+pub(crate) fn choose_shaped(
+    seed: u64,
+    age: f64,
+    personality: PersonalityVector,
+    scene: Opportunity,
+    bias: [f32; 5],
+) -> Intent {
     let safe = |x: f32| {
         if x.is_finite() {
             x.clamp(0.0, 1.0)
@@ -106,6 +116,8 @@ pub fn choose(seed: u64, age: f64, personality: PersonalityVector, scene: Opport
     ];
     signals
         .into_iter()
+        .zip(bias)
+        .filter_map(|((intent, base), bias)| (base >= 0.0).then_some((intent, base + bias)))
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(Intent::Drift, |x| x.0)
 }

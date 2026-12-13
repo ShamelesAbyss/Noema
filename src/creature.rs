@@ -4,8 +4,9 @@ use crate::persistence::unix_timestamp_now;
 use crate::web::{KnowledgeWeb, WordState, WordStyle};
 use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
-use noema_core::behavior::{approach_edge, choose, Intent, Opportunity};
+use noema_core::behavior::{approach_edge, Intent, Opportunity};
 use noema_core::propulsion::Propulsion;
+use noema_core::temperament::{TinyBrain, HIDDEN};
 use noema_core::{
     BodyRig, CapabilityKind, Genome, OrganismProfile, SpecimenBundle, Vec2 as CoreVec2,
     FOUNDING_CATALOG_COUNT,
@@ -68,6 +69,9 @@ pub struct Crawler {
     pub vel: MqVec2,
     target_pos: MqVec2,
     pub intent: Intent,
+    brain: TinyBrain,
+    brain_tick: u64,
+    pub(crate) thought: [f32; HIDDEN],
     guided_for: f32,
     pub phase: f32,
     pub action_cooldown: f32,
@@ -81,6 +85,74 @@ pub struct Crawler {
     wander_timer: f32,
     curiosity_flux: f32,
     vitality_flux: f32,
+}
+
+pub(crate) fn capture_minds(path: &std::path::Path) {
+    use macroquad::prelude::*;
+    let mut lexicon = LexiconEngine::new();
+    let web = KnowledgeWeb::new(&mut lexicon);
+    let mut organisms: Vec<_> = [
+        noema_core::microfauna::Form::Moth,
+        noema_core::microfauna::Form::Ant,
+        noema_core::microfauna::Form::Beetle,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, form)| {
+        let g = form.generate(42 + i as u64 * 72);
+        let profile = OrganismProfile::new_for_genome(&g, 1);
+        Crawler::from_genome_and_profile(
+            i + 1,
+            g,
+            profile,
+            MqVec2::new((i as f32 - 1.) * 135., -35.),
+        )
+    })
+    .collect();
+    let mut targets = Vec::new();
+    for c in &mut organisms {
+        let head = c.head_pos();
+        c.choose_waypoint(head, Some(head + MqVec2::new(76., 24.)), 8.2, &web, true);
+        targets.push(c.target_pos);
+        assert!(c.thought.iter().any(|x| x.abs() > 0.001));
+    }
+    assert!(targets[0].distance(targets[1]) > 1. && targets[1].distance(targets[2]) > 1.);
+    let (w, h) = (screen_width(), screen_height());
+    clear_background(Color::new(0.018, 0.015, 0.037, 1.0));
+    set_camera(&Camera2D {
+        target: MqVec2::new(0., 0.),
+        zoom: MqVec2::new(0.0020, 0.0020 * w / h.max(1.)),
+        ..Default::default()
+    });
+    for (i, c) in organisms.iter().enumerate() {
+        let start = c.head_pos();
+        let target = start + ((c.target_pos - start).clamp_length_max(270.));
+        let ink = Color::new(0.54, 0.82, 1., 0.55);
+        for l in 0..11 {
+            let a = start.lerp(target, l as f32 / 11.);
+            let b = start.lerp(target, (l as f32 + 0.51) / 11.);
+            draw_line(a.x, a.y, b.x, b.y, 1.4, ink);
+        }
+        draw_circle_lines(target.x, target.y, 10., 1.3, ink);
+        crate::render::draw_crawler(c, &web, &crate::persistence::AppSettings::default(), i == 0);
+    }
+    set_default_camera();
+    draw_text(
+        "NOEMA / TINY BRAIN",
+        24.,
+        43.,
+        27.,
+        Color::new(0.80, 0.74, 1., 1.),
+    );
+    draw_text(
+        "SAME HABITAT / THREE GENOME-DERIVED PATHS",
+        25.,
+        66.,
+        15.,
+        Color::new(0.75, 0.90, 1., 1.),
+    );
+    crate::render::draw_inspection_overlay(&organisms[0], w, h);
+    get_screen_data().export_png(&path.to_string_lossy());
 }
 
 impl Crawler {
@@ -111,7 +183,11 @@ impl Crawler {
         let mut rig = BodyRig::from_genome(&genome, to_core(spawn_pos), profile.growth_stage);
         rig.enable_development(&genome);
         let propulsion = Propulsion::from_genome(&genome);
+        let brain = TinyBrain::from_genome(&genome);
         Self {
+            brain,
+            brain_tick: 0,
+            thought: [0.; HIDDEN],
             organ_light: [0.0; noema_core::morph::MAX_SEGMENTS * noema_core::resonance::MAX_ORGANS],
             wing_light: [0.0; 24],
             sensory_light: [0.0; SENSORY_SLOTS],
@@ -214,6 +290,14 @@ impl Crawler {
         }
     }
 
+    fn ready_for_autonomy(&self) -> bool {
+        self.guided_for <= 0.0 && self.wander_timer <= 0.0
+    }
+
+    pub(crate) fn thought_links(&self) -> [f32; HIDDEN] {
+        self.brain.intent_wiring(self.intent)
+    }
+
     fn choose_waypoint(
         &mut self,
         head: MqVec2,
@@ -223,8 +307,12 @@ impl Crawler {
         allowed: bool,
     ) {
         let len = if allowed { web.words.len() } else { 0 };
-        let mut rng = ::rand::thread_rng();
-        let start = if len > 0 { rng.gen_range(0..len) } else { 0 };
+        let start = if len == 0 {
+            0
+        } else {
+            (noema_core::SplitMix64::mix_u64(self.genome.seed ^ self.brain_tick) % len as u64)
+                as usize
+        };
         let familiar = (0..len.min(384))
             .map(|index| &web.words[(start + index) % len])
             .find(|word| {
@@ -236,8 +324,7 @@ impl Crawler {
                         .iter()
                         .any(|name| name.eq_ignore_ascii_case(&word.clean_word))
             });
-        self.intent = choose(
-            self.genome.seed,
+        let choice = self.brain.choose(
             self.profile.age_seconds,
             self.profile.personality,
             Opportunity {
@@ -246,19 +333,33 @@ impl Crawler {
                 neighbor_distance: peer.map(|pos| head.distance(pos)),
                 current_speed,
             },
+            self.intent,
+            self.brain_tick,
         );
-        self.wander_timer = self.intent.dwell_seconds() * rng.gen_range(0.92..1.09);
+        self.brain_tick = self.brain_tick.wrapping_add(1);
+        self.thought = choice.hidden;
+        self.intent = choice.intent;
+        self.wander_timer = self.intent.dwell_seconds() * choice.dwell_scale;
+        let heading = to_mq(choice.heading);
         self.target_pos = match self.intent {
             Intent::Revisit => familiar.map_or(head, |word| word.home_pos),
             Intent::Explore if len > 0 => {
-                web.words[start].home_pos
-                    + MqVec2::new(rng.gen_range(-70.0..70.0), rng.gen_range(-55.0..55.0))
+                let suggested = head + heading * 270.;
+                (0..len.min(96))
+                    .map(|i| &web.words[(start + i) % len])
+                    .filter(|word| word.state == WordState::InPage)
+                    .min_by(|a, b| {
+                        a.home_pos
+                            .distance_squared(suggested)
+                            .total_cmp(&b.home_pos.distance_squared(suggested))
+                    })
+                    .map_or(suggested, |word| word.home_pos + heading * 38.)
             }
             Intent::Socialize => peer.map_or(head, |pos| {
                 to_mq(approach_edge(to_core(head), to_core(pos), self.genome.seed))
             }),
             Intent::Rest => head,
-            _ => head + MqVec2::new(rng.gen_range(-335.0..335.0), rng.gen_range(-200.0..200.0)),
+            _ => head + heading * MqVec2::new(335.0, 200.0),
         };
     }
 
@@ -313,7 +414,7 @@ impl Crawler {
         {
             self.guide_to(mouse_world);
         }
-        if self.guided_for == 0.0 && self.wander_timer <= 0.0 {
+        if self.ready_for_autonomy() {
             self.choose_waypoint(
                 h_pos,
                 nearest_peer,
@@ -1093,5 +1194,17 @@ mod tests {
         assert_eq!(first.rig.nodes.len(), second.rig.nodes.len());
         assert!(!first.rig.nodes.is_empty());
         assert!(first.genome.sonic.root_freq.is_finite());
+    }
+
+    #[test]
+    fn a_pointer_waypoint_gates_autonomy_until_the_manual_window_ends() {
+        let mut c = Crawler::from_seed(194, MqVec2::ZERO);
+        let target = MqVec2::new(99., 45.);
+        c.guide_to(target);
+        assert!(!c.ready_for_autonomy());
+        assert_eq!(c.intent, Intent::Guided);
+        assert_eq!(c.target_pos, target);
+        c.guided_for = 0.0;
+        assert!(c.ready_for_autonomy());
     }
 }

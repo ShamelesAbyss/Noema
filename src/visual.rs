@@ -40,14 +40,23 @@ impl View {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Detail {
-    Compact,
-    Standard,
-    Full,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Detail {
+    pub fine: f32,
+    pub bloom: f32,
+    pub spectral: f32,
 }
-
 impl Detail {
+    pub const COMPACT: Self = Self {
+        fine: 0.,
+        bloom: 0.,
+        spectral: 0.,
+    };
+    pub const FULL: Self = Self {
+        fine: 1.,
+        bloom: 1.,
+        spectral: 1.,
+    };
     pub fn for_form(c: &Crawler, quality: QualityPreset, view: View, focal: bool) -> Self {
         let projected = c
             .rig
@@ -56,26 +65,33 @@ impl Detail {
             .map(|n| n.width.max(n.length))
             .fold(0., f32::max)
             * view.scale;
-        match quality {
-            QualityPreset::Low => Self::Compact,
-            QualityPreset::Ultra => {
-                if projected >= 25. {
-                    Self::Full
-                } else {
-                    Self::Standard
-                }
-            }
-            _ if projected > 50. || (focal && projected > 30.) => Self::Full,
-            _ if projected >= 24. || focal => Self::Standard,
-            _ => Self::Compact,
+        Self::projected(projected, quality, focal)
+    }
+    fn projected(size: f32, quality: QualityPreset, focal: bool) -> Self {
+        if quality == QualityPreset::Low {
+            return Self::COMPACT;
+        }
+        let pixels = size
+            + if focal { 9.0 } else { 0.0 }
+            + if quality == QualityPreset::Ultra {
+                10.0
+            } else {
+                0.0
+            };
+        Self {
+            fine: fade(pixels, 20.0, 37.0),
+            bloom: fade(pixels, 30.0, 55.0),
+            spectral: fade(pixels, 45.0, 85.0),
         }
     }
-    pub fn halo(self) -> bool {
-        self == Self::Full
-    }
     pub fn ornaments(self) -> bool {
-        self != Self::Compact
+        self.fine > 0.01
     }
+}
+
+fn fade(value: f32, lo: f32, hi: f32) -> f32 {
+    let z = ((value - lo) / (hi - lo)).clamp(0.0, 1.0);
+    z * z * (3.0 - 2.0 * z)
 }
 
 pub fn body_visible(c: &Crawler, form: Form, view: View) -> bool {
@@ -501,7 +517,7 @@ mod tests {
         assert!(!body_visible(&c, Form::Moth, far));
         assert_eq!(
             Detail::for_form(&c, QualityPreset::Low, narrow, true),
-            Detail::Compact
+            Detail::COMPACT
         );
         assert_eq!(
             Detail::for_form(
@@ -513,7 +529,29 @@ mod tests {
                 },
                 true
             ),
-            Detail::Full
+            Detail::FULL
         );
+    }
+
+    #[test]
+    fn thin_detail_reveals_gradually_and_only_close_up() {
+        for quality in [
+            QualityPreset::Balanced,
+            QualityPreset::High,
+            QualityPreset::Ultra,
+        ] {
+            let a = Detail::projected(0., quality, false);
+            let b = Detail::projected(28., quality, false);
+            let c = Detail::projected(120., quality, false);
+            assert_eq!(a, Detail::COMPACT);
+            assert!(b.fine > 0. && b.bloom < 1. && b.spectral == 0.);
+            assert_eq!(c, Detail::FULL);
+            for p in 0..120 {
+                let a = Detail::projected(p as f32, quality, false);
+                let b = Detail::projected(p as f32 + 1., quality, false);
+                assert!((0.0..0.1).contains(&(b.fine - a.fine)));
+                assert!((0.0..0.065).contains(&(b.bloom - a.bloom)));
+            }
+        }
     }
 }

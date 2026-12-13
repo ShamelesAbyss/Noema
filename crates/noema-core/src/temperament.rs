@@ -1,0 +1,232 @@
+//! A small genome-derived controller for simulated choices and local pathing.
+//! It is not trained, has no external inputs, and writes no new save fields.
+use crate::{
+    behavior::{choose_shaped, Intent, Opportunity},
+    rng::SplitMix64,
+    Genome, PersonalityVector, Vec2,
+};
+
+pub const INPUTS: usize = 12;
+pub const HIDDEN: usize = 6;
+pub const OUTPUTS: usize = 8;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TinyBrain {
+    key: u64,
+    sensors: [[f32; INPUTS + 1]; HIDDEN],
+    projections: [[f32; HIDDEN + 1]; OUTPUTS],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Choice {
+    pub intent: Intent,
+    pub heading: Vec2,
+    pub dwell_scale: f32,
+    pub hidden: [f32; HIDDEN],
+}
+
+fn squash(x: f32) -> f32 {
+    x / (1.0 + x.abs())
+}
+fn sensor(x: f32) -> f32 {
+    if x.is_finite() {
+        x.clamp(0., 1.)
+    } else {
+        0.5
+    }
+}
+
+impl TinyBrain {
+    pub fn from_genome(g: &Genome) -> Self {
+        // Anchor weights mostly to each actual inherited gene slot; add a
+        // smaller seed-specific term so a child isn't a copy of its parent.
+        let traits: Vec<u8> = g
+            .morph
+            .segments
+            .iter()
+            .flat_map(|s| s.to_bytes())
+            .chain(g.morph.appendages.iter().flat_map(|a| a.to_bytes()))
+            .collect();
+        let salt = 0x534d_414c_4c4d_494e_u64;
+        let mut seed = SplitMix64::new(g.seed ^ salt);
+        let coefficient = |index: usize, seed: &mut SplitMix64| {
+            let coded = traits
+                .get(index % traits.len().max(1))
+                .copied()
+                .unwrap_or(128);
+            let archetype =
+                SplitMix64::mix_u64(salt ^ (index as u64) << 16 ^ u64::from(coded / 16));
+            let inherited = ((archetype >> 40) as f32 / 16_777_215.) * 2. - 1.;
+            inherited * 0.73 + (seed.next_f32() * 2. - 1.) * 0.27
+        };
+        let sensors = std::array::from_fn(|i| {
+            std::array::from_fn(|j| coefficient(i * (INPUTS + 1) + j, &mut seed))
+        });
+        let projections = std::array::from_fn(|i| {
+            std::array::from_fn(|j| coefficient(193 + i * (HIDDEN + 1) + j, &mut seed))
+        });
+        Self {
+            key: g.seed,
+            sensors,
+            projections,
+        }
+    }
+
+    pub fn intent_wiring(&self, intent: Intent) -> [f32; HIDDEN] {
+        let i = match intent {
+            Intent::Drift => 0,
+            Intent::Explore => 1,
+            Intent::Revisit => 2,
+            Intent::Socialize => 3,
+            Intent::Rest => 4,
+            Intent::Guided => return [0.; HIDDEN],
+        };
+        std::array::from_fn(|j| self.projections[i][j])
+    }
+
+    pub fn choose(
+        &self,
+        age: f64,
+        p: PersonalityVector,
+        env: Opportunity,
+        prior: Intent,
+        ordinal: u64,
+    ) -> Choice {
+        let age = if age.is_finite() { age.max(0.) } else { 0. };
+        let phase = (age / (19.0 + (self.key & 15) as f64)).fract() as f32;
+        let peer = env
+            .neighbor_distance
+            .filter(|x| x.is_finite() && *x >= 0.0)
+            .map_or(0., |x| 1. - sensor(x / 460.));
+        let inputs = [
+            sensor(p.curiosity),
+            sensor(p.boldness),
+            sensor(p.sociability),
+            sensor(p.playfulness),
+            sensor(p.contemplation),
+            if env.words { 1. } else { 0. },
+            if env.familiar { 1. } else { 0. },
+            peer,
+            sensor(env.current_speed / 38.),
+            phase,
+            if prior == Intent::Rest { 1. } else { 0. },
+            (SplitMix64::mix_u64(self.key ^ ordinal) >> 40) as f32 / 16_777_215.,
+        ];
+        let hidden = std::array::from_fn(|i| {
+            squash(
+                inputs
+                    .iter()
+                    .zip(self.sensors[i])
+                    .map(|(x, w)| (2. * x - 1.) * w)
+                    .sum::<f32>()
+                    + self.sensors[i][INPUTS],
+            )
+        });
+        let values: [f32; OUTPUTS] = std::array::from_fn(|i| {
+            squash(
+                hidden
+                    .iter()
+                    .zip(self.projections[i])
+                    .map(|(x, w)| x * w)
+                    .sum::<f32>()
+                    + self.projections[i][HIDDEN],
+            )
+        });
+        let bias = std::array::from_fn(|i| values[i] * 0.28);
+        let turn = (values[5] + values[6] * 0.34) * 2.8;
+        let base = (SplitMix64::mix_u64(self.key ^ ordinal.wrapping_mul(0xc32d_0e9a_76b8_cd43))
+            >> 40) as f32
+            / 16_777_215.0;
+        Choice {
+            intent: choose_shaped(self.key, age, p, env, bias),
+            heading: Vec2::from_angle(base * std::f32::consts::TAU + turn)
+                * (0.69 + values[6] * 0.24),
+            dwell_scale: 1.0 + values[7] * 0.23,
+            hidden,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{microfauna::Form, OrganismProfile};
+
+    #[test]
+    fn same_dna_gives_same_circuit_after_save_and_children_are_not_clones() {
+        let a = Form::Beetle.generate(886);
+        let b = Form::Beetle.generate(887);
+        let profile = OrganismProfile::new_for_genome(&a, 1);
+        let bundle = crate::SpecimenBundle::new(a.clone(), profile);
+        let bytes = bundle.to_json_pretty().unwrap();
+        let restored = crate::SpecimenBundle::from_json_str(&bytes).unwrap();
+        let a_brain = TinyBrain::from_genome(&a);
+        assert_eq!(a_brain, TinyBrain::from_genome(&restored.genome));
+        assert_ne!(
+            a_brain,
+            TinyBrain::from_genome(&Genome::crossbreed(&a, &b, 9001))
+        );
+        assert_eq!(bundle.to_json_pretty().unwrap(), bytes);
+    }
+
+    #[test]
+    fn controls_vary_by_creature_and_scene_but_cannot_invent_targets() {
+        let a = Form::Mantis.generate(100);
+        let b = Form::Mantis.generate(101);
+        let p = OrganismProfile::new_for_genome(&a, 1).personality;
+        let brain = TinyBrain::from_genome(&a);
+        let empty = Opportunity {
+            current_speed: f32::NAN,
+            neighbor_distance: Some(f32::NAN),
+            ..Opportunity::default()
+        };
+        let rich = Opportunity {
+            words: true,
+            familiar: true,
+            neighbor_distance: Some(40.),
+            current_speed: 22.,
+        };
+        let one = brain.choose(f64::NAN, p, empty, Intent::Drift, 7);
+        assert!(matches!(one.intent, Intent::Rest | Intent::Drift));
+        assert!(one.hidden.iter().all(|h| h.is_finite() && h.abs() <= 1.0));
+        assert!(one.heading.is_finite() && one.heading.length() < 1.);
+        assert!((0.77..=1.23).contains(&one.dwell_scale));
+        assert_eq!(one, brain.choose(0., p, empty, Intent::Drift, 7));
+        assert_ne!(
+            one.hidden,
+            brain.choose(0., p, rich, Intent::Drift, 7).hidden
+        );
+        assert_ne!(
+            one.heading,
+            TinyBrain::from_genome(&b)
+                .choose(0., p, empty, Intent::Drift, 7)
+                .heading
+        );
+    }
+
+    #[test]
+    fn coexisting_specimens_do_not_make_one_universal_choice() {
+        let p = PersonalityVector {
+            boldness: 0.55,
+            curiosity: 0.52,
+            sociability: 0.59,
+            playfulness: 0.12,
+            contemplation: 0.48,
+        };
+        let scene = Opportunity {
+            words: true,
+            familiar: true,
+            neighbor_distance: Some(32.0),
+            current_speed: 3.0,
+        };
+        let mut intents = Vec::new();
+        for seed in 46..110 {
+            let brain = TinyBrain::from_genome(&Form::Beetle.generate(seed));
+            let result = brain.choose(9.0, p, scene, Intent::Drift, 3);
+            if !intents.contains(&result.intent) {
+                intents.push(result.intent);
+            }
+        }
+        assert!(intents.len() >= 3, "same scene choices {intents:?}");
+    }
+}

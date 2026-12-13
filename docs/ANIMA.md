@@ -160,3 +160,12 @@ Flying microfauna fold their feet back rather than generating phantom footsteps.
 ### Inherited motion
 
 Motion selection follows the specimen's actual anatomy and locomotion genes, not its save version or a display label. A winged glider without a standard family marker still folds its feet and receives wing-driven effort; leg-bearing serpentine rigs recover the traveling gait and articulated crawlers use alternating planting. Other older morphologies retain their motion family while declared three-joint limbs use bounded lengths. Imported historical DNA is not rewritten. Tests exercise a historical imported bundle, parents and two descendant generations, and a glider without a family marker.
+## Tiny Brain · Inherited decisions
+
+Every native companion gets a bounded, deterministic 12-input / six-hidden-node / eight-output network derived from existing DNA. The weights are mostly tied to inherited morphology with a smaller seed-specific term. The network reads simulated personality, word/familiar-word availability, peer distance, current, activity cycle and recent behavior. It nudges the existing valid intent scores, drift heading, and how long the creature sticks with a choice. It cannot select a missing target. Click-to-guide suspends autonomous choices during the manual waypoint interval.
+
+**V** exposes the live hidden activations and the real weights feeding the current intent. Brightness follows activation and weight; violet and cyan distinguish signs. This is a tiny generated controller, not training or consciousness. It sends no data externally and requires no changed DNA/save format; the same imported genome generates the same network.
+
+## Spectral Weave · Close-range rendering
+
+Primary wing veins, joints and outline topology stay visible while secondary veins, tendons, nested organ rings, and optical halos fade in continuously with projected size. In close views, moving wing foils carry thin angle-dependent cyan/violet/amber glints. Their stroke is the same oscillator used for Living Gait, and contact coordinates still match the underlying wing. The body contours gain direction-based rim highlights, with no opaque surface or changes to DNA. Compact views avoid the additional panes. F1 reports wall-frame pacing; the benchmark uses the same controlled moving-camera scene and separately times the optional atmosphere.

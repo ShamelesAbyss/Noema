@@ -13,6 +13,7 @@ pub mod profile;
 pub mod propulsion;
 pub mod resonance;
 pub mod rng;
+pub mod temperament;
 pub mod vec2;
 
 pub const GENOME_VERSION: u32 = 3;
