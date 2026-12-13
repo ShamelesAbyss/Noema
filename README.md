@@ -1,145 +1,239 @@
-# NOEMA // ANIMA
+<div align="center">
 
-![NOEMA Metamorphosis](assets/noema-metamorphosis.svg)
+<img src="assets/branding/noema-aetherium.svg" alt="NOEMA AETHERIUM — Synthetic Natural History" width="100%">
 
-[![NOEMA CI](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Stable release](https://img.shields.io/badge/STABLE-v0.9.0%20%7C%20AETHERIUM-a88be8?style=flat-square)](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.9.0)
+[![CI](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/ENGINE-Rust-8bc9cf?style=flat-square&logo=rust&logoColor=white)](Cargo.toml)
+[![Platforms](https://img.shields.io/badge/PLATFORMS-Windows%20%7C%20Linux%20%7C%20Chromium-687dba?style=flat-square)](#enter-the-world)
+[![License](https://img.shields.io/badge/LICENSE-MIT-b69add?style=flat-square)](LICENSE)
 
-Procedural life inhabits human knowledge. NOEMA pairs a native Rust desktop Sanctuary with a Chromium browser habitat: geometric companions explore words, respond to touch, and turn movement into generative FM sound.
+**A native artificial-life observatory of geometric bodies, musical signals, memory and inherited form.**
 
-**VINCULUM 0.8.0.** Footsteps excite living circuitry. Calls carry invitations in three notes. Companions learn where to look and remember individuals they’ve met. [Download VINCULUM](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.8.0) · [Experiments and controls](docs/SYMPHONOGENESIS.md) · [Development ledger](docs/ANIMA.md)
+[Enter the world](#enter-the-world) · [AETHERIUM](#aetherium--the-living-world) · [Living systems](#the-anatomy-of-noema) · [Research](#the-observatory) · [Field manual](docs/FIELD-MANUAL.md)
 
-**Artistic inspiration:** [Crawlers by Slava Rybin](https://opensea.io/collection/crawlers-by-slava-rybin/overview), presented by [The Daily Program](https://x.com/dailydotxyz) and OpenSea. NOEMA is an independent work.
+</div>
 
-## AETHERIUM: the world beyond the page
+---
 
-A sapphire river crosses an obsidian landscape from the Mnemonic Forest to the Resonance Cathedral. Press **Shift+F10** to enter the native world, **End** for its clickable atlas, **F** to follow your companion, and **F10** to return to Sanctuary. Use **Ctrl+wheel** to zoom and right/middle drag to pan.
+## Synthetic natural history
 
-Follow a companion into the shade of Genesis Groves, watch it drift with the river, or strike the Cathedral chime with **T** (**Shift+T** for the dry control). **Page Down** selects a Forest waystone; **Enter** guides your companion and opens the cached Wikipedia extract once the creature has surveyed it. The atlas remembers where creatures actually stayed, not where you moved the camera. AETHERIUM runs offline and keeps separate world state; the Chromium habitat is unchanged.
+NOEMA is an experimental, local-first artificial-life environment written in Rust. Its mathematical organisms inhabit knowledge, explore their surroundings, play their own anatomical instruments, exchange three-note signals, and develop individual histories. Their bodies are generated from inherited genomes; their behavior is shaped by small neural controllers and bounded experience-dependent mechanisms.
 
-[World guide, controls, and capture protocol](docs/AETHERIUM.md)
+The original Wikipedia Sanctuary is still here. AETHERIUM opens an additional connected landscape where a creature can drift with a river, seek a crystalline waystone, rest under a canopy, or encounter another musical organism. The browser habitat brings related procedural companions to ordinary webpages.
 
-## Circuit Scope
+**This is computational life as an artistic and scientific experiment, not a claim of biological life or subjective experience.**
 
-Focus a companion and press **K**. Zoom with the wheel or **+ / -**, drag to pan, and click or use the arrows to select a chamber. **I** isolates its traces, **0** fits the full specimen, and **Esc** returns to the Sanctuary. **Shift-click** plays a circuit junction; **Enter** plays the focused chamber from the keyboard. **B** enables or disables signal bridges along actual body links. **E** writes a new, non-overwriting circuit atlas JSON export; it is separate from saved DNA.
+| Founding catalog | Structural topologies | Microfauna families | Musical palette | World regions |
+| :---: | :---: | :---: | :---: | :---: |
+| **1,111** | **8** | **8** | **48 voices · 12 scales · 6 timbres** | **5** |
 
-The lattice, honeycomb, ring, and branching circuits are generated from each chamber's existing DNA. Pulses traverse connected traces in discrete hops, not simulated electronics or biology. Circuit Scope and its synth controls are native desktop features; Chromium still supports full v2 DNA transfer.
+## Enter the world
 
-## A living genome
+**Latest stable: [v0.9.0 · AETHERIUM](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.9.0)**
 
-- **Shape at every segment.** Generator 3 extends the existing eight body topologies with quantized segment dimensions, nine outer-shape codes, nested membranes, partitions, organelles, sensors, and six pigmentation patterns. Segment dimensions reach the desktop physics rig; the renderer reads the inherited anatomy directly.
-- **Appendages with structure.** Twelve appendage kinds combine attachment segments, mirrored or individual sides, joint counts, length, taper, curl, and phase. Existing IK limbs, flexible Verlet chains, and animated membrane plates bring them into the desktop simulation.
-- **Descendants retain their DNA.** Mutation varies inherited anatomy; crossbreeding recombines parental segments and records lineage. A seed reproduces a generated founder, but a descendant's exact inherited traits require its full `.noema.json` bundle. Save DNA with **F5** before transferring or archiving a companion.
-- **Companionship beyond appearance.** Names, favorites, personality drift, growth, visited habitats, vocabulary, and memory journals persist locally. Multiple organisms coexist, exchange harmonic encounters, and share the Sanctuary.
-- **Sound and language.** A 48-voice desktop FM synthesizer combines 12 scales and six timbre families. Wikipedia extracts and returned article links form an explorable canvas; generated mutations remain distinct from source content.
+| Platform | Package |
+| :--- | :--- |
+| Windows x64 | [Standalone EXE](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-windows-x64.exe) · [Portable ZIP](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-windows-x64.zip) |
+| Linux x64 | [TAR.GZ](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-linux-x64.tar.gz) |
+| Chromium | [Extension ZIP](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-chromium-extension.zip) |
+| Research & visuals | [AETHERIUM field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-aetherium-field-kit.zip) |
+| Verification | [SHA-256 checksums](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/SHA256SUMS.txt) · [Release manifest](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/release-manifest.json) |
 
-Morphology is bounded to 18 segments, 16 appendage genes, and 22 expanded physical appendages per specimen. Complexity limits keep generated and imported anatomy manageable; they are not a measured frame-rate guarantee.
+On Windows, launch the EXE or extract the portable ZIP and run `noema.exe`. On Linux, extract the archive and run `./noema` in a graphical session with working OpenGL and ALSA runtime support. The browser package is loaded unpacked in Developer Mode; see the [extension guide](extension/README.md).
 
-**Distinct habits.** Companions decide when to explore words, revisit a familiar word, seek a neighbor, rest, or drift. Their saved personality and session age influence those choices. The Inspector shows what the simulation chose, and pointer waypoints take priority.
+**Shift+F10** opens AETHERIUM. **End** opens the atlas. **F** follows a companion. **F10** returns to Sanctuary. Start offline; Wikipedia fetches require an explicit search or topic selection.
 
-## Desktop: enter the Sanctuary
+## AETHERIUM · The living world
 
-Download and extract `NOEMA-<version>-windows-x64.zip` or `NOEMA-<version>-linux-x64.tar.gz` from [Releases](https://github.com/ShamelesAbyss/Noema/releases). Run `noema.exe` on Windows or `./noema` on Linux. Compare the downloaded asset with `SHA256SUMS.txt` (older releases use checksum sidecars). Branch review builds are available separately on the [Anima workflow](https://github.com/ShamelesAbyss/Noema/actions/workflows/anima-preview.yml) once their checks finish. They are not official releases.
+<img src="assets/branding/aetherium-biomes.svg" alt="Original illustrated biome emblems for the five regions" width="100%">
 
-Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA runtime support (`libasound2`, or the distribution's replacement package), a graphical session, and working OpenGL drivers. Source builds also need the development packages listed below.
+*Illustrated region identities, not screenshots. Authentic v0.9.0 native renderer captures are included in the [field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-aetherium-field-kit.zip).*
 
-| Input | Action |
-| --- | --- |
-| Click companion / empty canvas | Focus companion / set its waypoint |
-| Mouse brush | Touch joints and trigger FM chimes |
-| Wheel, W/S, Up/Down | Ease through the habitat; right/middle drag pans |
-| Ctrl+wheel / F / Home | Zoom toward the cursor / follow the focused creature / return to the starting view |
-| J / Shift+J | Add the next arthropod body plan / generate another of the same family |
-| R or Space / Shift+R | Generate a companion / spawn alongside |
-| C / G | Copy seed / enter hex seed or founding ID `#1`–`#1111` |
-| U | Create a mutated descendant |
-| F4, then click another companion, then X | Select parent DNA and crossbreed deliberately |
-| Shift+X / Ctrl+X | Same-line offspring / link cadence traits in an anatomically compatible cross |
-| F5 or E / I | Save full DNA bundle / import latest export |
-| N / B | Name / toggle favorite and save to the collection |
-| + / - | Add or remove an organism; in Settings, adjust population limit |
-| A/D or Left/Right | Browse the founding catalog; Shift jumps by 17 |
-| 1–6 / 7–9 | Summon signature founders / first three saved companions |
-| V / L / H | Inspector / Gallery / Pure Observation |
-| F2 / F6 / F7 / Shift+F12 | Settings / smaller UI / larger UI / screenshot |
-| F8 / F10 | Cycle currents / enter or leave the text-free Pelagic view |
-| F9 | Revisit a locally cached Wikipedia discovery without a network request |
-| F3 | Save an independent, portable Sanctuary snapshot |
-| F11 | View recorded parent and ancestor links for the selected companion |
-| F12 | Chart cached discoveries; choose with arrows or a click, Enter reopens offline |
-| Tab / P / O | Search Wikipedia / featured topic / open article in browser |
-| M / [ / ] | Mute / decrease or increase volume |
+Five regions share one seeded landscape and a four-minute simulated light cycle. The atlas records actual companion stays, not camera movement; world persistence is independent of creature DNA.
 
-Breeding adds a child and preserves its parents. If the Sanctuary is full, raise the limit in **F2** or remove a companion first. The UI defaults to 120% and saves adjustments from 80–180%. The selected F4 parent is a DNA snapshot retained for the current session. Mutation also preserves its parent and requires an available slot.
+| Region | Landscape and implemented behavior |
+| :--- | :--- |
+| **01 · Mnemonic Forest** | Emerald fractal branches and crystalline waystones. Cached Wikipedia entries supply real inscriptions; a creature must approach and survey a stone before its extract opens offline. |
+| **02 · Harmonic River** | Sapphire ribbons follow the same bounded local flow field that nudges a companion's motion. |
+| **03 · Genesis Groves** | Translucent seeded crystal canopies. Shade reduces voluntary movement locally by up to 26%; it is not yet a breeding or nesting system. |
+| **04 · Obsidian Expanse** | Crimson fissures and angular crystals. Ominous but safe to cross: damage and survival hazards are not implemented. |
+| **05 · Resonance Cathedral** | Nine pylons shape a synthetic chime with up to three delayed stereo reflections. Actual modeled paths light up separately from ambient decoration. |
 
-Collections, settings, and DNA exports stay in `%APPDATA%\NOEMA` on Windows or `~/.local/share/noema` on Linux. Exports are in the `exports` subdirectory. Use `--data-dir <directory>` to carry settings and companions in a chosen portable directory. F5 also adds the saved DNA to your collection; entering a known saved seed restores its inherited genome. **A copied seed is not a substitute for an inherited companion's DNA file.**
+**Explore:** Page Down selects a Forest waystone; Enter guides your companion. Y toggles terrain fields. T strikes the Cathedral chime; Shift+T plays its dry control. The atlas retains up to 24 observed stays (at least 1.75 simulated seconds).
 
-**Microfauna (J).** Add a wireframe ant, beetle, centipede, spider, gnat, mantis, moth, or dragonfly. These are mathematical organisms with arthropod-inspired skeletons, nested moving chambers, and playable internal resonators. See the [Open Circuits study](docs/OPEN-CIRCUITS-STUDY.md). Native same-family breeding blends parental traits while preserving the body plan. Shift+J rerolls proportions and pigments inside the chosen family. These creatures join without replacing existing companions. Save full DNA with F5; a bare seed alone does not encode the chosen family. Limb, chamber, foot and antenna sounds remain interactive.
+[World guide & measurement protocol](docs/AETHERIUM.md) · [Download the ten native captures, wet/dry WAVs and measurement reports](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-aetherium-field-kit.zip)
 
-**Grown anatomy.** A companion can have feathery antennae, jointed claw tips, curled tentacles, swept wings or ribbed fins. The same inherited genes shape the silhouette, flex and thrust. Existing DNA is not rewritten.
+## The anatomy of NOEMA
 
-When creatures meet, they trade an FM call and answer. Each voice keeps its inherited scale, timbre and stereo position; a new partner changes the interval. The encounter filament takes on both creatures' colors.
+<table>
+<tr><td width="50%">
 
-The desktop starts offline. Tab searches Wikipedia, P fetches a selected topic, and the source links work when clicked. F9 reopens up to 24 previously retrieved extracts; they are labeled as cached Wikipedia content. F12 charts the saved extracts. Cyan arrows indicate links present in an API response; violet arrows show recorded visit steps, which are not source claims. Word mutations and handmade habitats are not facts or source excerpts.
+### ANIMA · Form & motion
 
-**Take your Sanctuary with you.** F3 makes a fresh folder under `sanctuary-archives` with your live collection, settings, cached discoveries, and DNA exports. Open the folder as a separate session with `--data-dir <archive-folder>`. A snapshot never restores over your current Sanctuary.
+Eight structural topologies, eight arthropod-inspired families, nested membranes, independently playable organs, articulated limbs and inherited gaits. The same DNA informs the body rig and its rendering. Add an ant, beetle, centipede, spider, gnat, mantis, moth or dragonfly with **J**.
 
-## Browser: inhabit a webpage
+[Development ledger](docs/ANIMA.md) · [Open Circuits study](docs/OPEN-CIRCUITS-STUDY.md)
 
-The Manifest V3 extension uses `activeTab`, `scripting`, and `storage` when activated. Companions traverse visible words, headings, links, and image proxies inside a removable Shadow-DOM canvas overlay. Web Audio synthesis requires a user gesture. Form, password, and editable fields are excluded from the habitat scan.
+</td><td width="50%">
 
-1. Extract `NOEMA-<version>-chromium-extension.zip` from [Releases](https://github.com/ShamelesAbyss/Noema/releases), or use this repository's `extension/` directory.
-2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) and enable **Developer mode**.
-3. Select **Load unpacked**, then select the extracted extension directory.
-4. Visit a standard HTTP(S) webpage, open NOEMA from the toolbar, and choose **Release on Page**. Use **Recall & Restore** to remove the overlay.
+### SYMPHONOGENESIS · Body & voice
 
-The popup provides seed tools, mutation, crossbreeding, naming, a local collection, and `.noema.json` import/export. The shared Rust/JavaScript generator is checked for deterministic parity; browser and desktop rendering and physics are separate implementations. See the [extension guide](extension/README.md).
+Tiny Brain uses a genome-derived 12-input, six-hidden-unit, eight-output controller with additional auditory and vocal pathways. Chamber activity responds to actual foot contacts and received signals, influencing gait and FM sound. Three-note pitch cues carry greetings, invitations and settling signals; cadence can adapt with exposure.
 
-## Metamorphosis in motion
+[Neural and acoustic research](docs/SYMPHONOGENESIS.md)
 
-![NOEMA v0.5.0 — four companions with inherited segment anatomy in the neon Wikipedia habitat](assets/screenshots/v0.5.0-emergence.png)
+</td></tr>
+<tr><td>
 
-| Anatomy inspector | Companion gallery |
-| --- | --- |
-| ![v0.5.0 anatomy inspector](assets/screenshots/v0.5.0-inspector.png) | ![v0.5.0 companion gallery](assets/screenshots/v0.5.0-gallery.png) |
+### VINCULUM · Memory & kinship
 
-These are captures from the compiled Windows v0.5.0 app. The [browser habitat preview from v0.4.0](assets/screenshots/v0.4.0-web-habitat.png) and [earlier audio demonstration](https://github.com/ShamelesAbyss/Noema/blob/main/assets/demo.mp4) remain available as historical references.
+Signet separates individual identity from DNA. Refrain preserves directed familiarity; Witness evaluates distinct call outcomes; Harbor and Breathing Room regulate mutual approach. Marginalia adapts route choice from observed novelty and Counterpoint reserves distinct survey targets. These are bounded, measurable mechanisms, not subjective emotions.
 
-## Build and validate
+[Relationship and learning experiments](docs/SYMPHONOGENESIS.md#vinculum-review-checkpoint)
+
+</td><td>
+
+### CANTUS · Inheritance & individuality
+
+Standard crossbreeding recombines parental genome traits. An optional compatible-family cross links two existing cadence loci so a child can inherit a parent's inborn rhythm without copying learned preferences or memories. Full v2 DNA remains portable; a founder seed alone cannot reconstruct a crossbred descendant.
+
+[Inheritance mechanism](crates/noema-core/src/rhythm.rs)
+
+</td></tr>
+</table>
+
+### Follow the signal
+
+```mermaid
+flowchart LR
+  A["Inherited anatomy"] --> B["Sensors and contacts"]
+  B --> C["Chamber activity / Tiny Brain"]
+  C --> D["Movement and FM calls"]
+  D --> E["Observed encounters"]
+  E --> F["Bounded experience / reliability"]
+  F --> C
+  G["AETHERIUM fields"] --> D
+  H["Parental genomes"] --> A
+```
+
+The chamber network advances independently of display and audio timing at 30 Hz. Auditory experience influences controller inputs and behavioral choices; acquired synaptic weight training and explicit neural-network crossover remain research goals.
+
+## The specimen gallery
+
+<img src="assets/screenshots/v0.5.0-emergence.png" alt="Authentic v0.5.0 native capture of multiple intricate geometric organisms in the original text Sanctuary" width="100%">
+
+| Anatomical inspection | Companion collection |
+| :---: | :---: |
+| ![Native v0.5.0 inspector](assets/screenshots/v0.5.0-inspector.png) | ![Native v0.5.0 gallery](assets/screenshots/v0.5.0-gallery.png) |
+| **Structure revealed** | **Inherited individuality** |
+
+*Historical native v0.5.0 captures, preserved to show NOEMA's visual evolution. For current AETHERIUM scenes, download the [v0.9.0 field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-aetherium-field-kit.zip). The [original browser habitat](assets/screenshots/v0.4.0-web-habitat.png) and [early video](assets/demo.mp4) remain available.*
+
+## The observatory
+
+Inspect the mechanisms behind the artwork instead of inferring intelligence from visual effects.
+
+| Instrument | Purpose |
+| :--- | :--- |
+| **Inspector · V** | Examine the selected specimen, behavioral choice, neural activity and inherited traits. |
+| **Circuit Scope · K** | Zoom into chambers, inspect actual topology and activity, play contacts, export the circuit atlas. |
+| **Sound Scope · Shift+V** | Inspect conversational reservations and reciprocal approach links. |
+| **Palimpsest · Shift+F5 / Shift+I / Shift+Enter** | Export, inspect and audition bounded recorded observations without applying them as live memory. |
+| **Descent Atlas · F11** | Inspect recorded genetic ancestry without inventing missing parents. |
+| **Mnemonic Constellation · F12** | Distinguish returned article links from recorded exploration paths. |
+| **World Atlas · End** | Explore the world map and actual companion stays. |
+| **Multiverse · noema-lab** | Run bounded, reproducible headless experiments across independent seeded scenarios. |
+
+### Evidence, not mythology
+
+| Controlled study | Reported result | Boundary |
+| :--- | :--- | :--- |
+| Glass Ear | 18/18 familiar calls matched; 18/18 distinct unfamiliar calls rejected | Known pitch/onset marks; an unlisted acoustic twin can fool it. |
+| Counterpoint | Two distinct sites inspected versus one without reservations | Staged travel; not a free-roaming efficiency result. |
+| Cantus | 32/32 linked crosses express one parent's inborn cadence | Two linked genetic loci, not full neural recombination. |
+| Spatial Counterpoint | At ten listeners: 181 valid and 164 false arrivals with evidence filtering, versus 186 and 176 with memory alone | Scripted task; tradeoffs remain. |
+| AETHERIUM | Native fixed-scene render assays and matched terrain/audio controls | Software-rendered CI; no physical GPU or sound-card claim. |
+
+[Full experiment ledger](docs/SYMPHONOGENESIS.md) · [World qualification](docs/AETHERIUM.md#world-qualification-and-performance) · [Field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-aetherium-field-kit.zip)
+
+## Field controls
+
+| Action | Controls |
+| :--- | :--- |
+| Explore and follow | Shift+F10, End, F, F10; Ctrl+wheel to zoom |
+| Focus / guide / play | Click a creature / click empty space / brush joints |
+| Generate / mutate | J, Shift+J / U |
+| Breed | F4 selects parent DNA, focus mate, X; Ctrl+X links cadence in compatible crosses |
+| Save / import / snapshot | F5 / I / F3 |
+| Inspect / gallery / quiet observation | V / L / H |
+| Cached knowledge / chart | F9 / F12 |
+| Settings / text size / screenshot | F2 / F6 & F7 / Shift+F12 |
+| Audio | M mute, [ and ] volume |
+
+[Complete field manual](docs/FIELD-MANUAL.md)
+
+Save the full **.noema.json** bundle before moving a descendant between environments. Use F3 for an independent Sanctuary snapshot. Local data lives under `%APPDATA%\NOEMA` or `~/.local/share/noema`; `--data-dir <directory>` opens a portable instance. The desktop world has separate versioned persistence and a previous-checkpoint fallback.
+
+## Two habitats · one genome
+
+The native desktop runs the world, neural behavior, anatomy, audio, and research instruments. The Chromium Manifest V3 extension activates a removable Shadow DOM overlay on ordinary webpages with visible text, links and image proxies. It excludes form, password and editable fields, requests no persistent broad host permissions, and uses Web Audio after a user gesture.
+
+Full v2 DNA is interchangeable between Rust and JavaScript. The two renderers and physics implementations are separate; advanced desktop relationship, world and laboratory features are not implemented in the browser.
+
+[Browser installation](extension/README.md) · [Architecture](docs/ARCHITECTURE.md)
+
+## Build the observatory
+
+Native Rust · Macroquad/OpenGL · Rodio FM synthesis · Serde · shared procedural core.
 
 ```sh
 git clone https://github.com/ShamelesAbyss/Noema.git
 cd Noema
-cargo run --release
+cargo run --locked --release --bin noema
 ```
 
-On Debian/Ubuntu, install build dependencies first:
-
-```sh
-sudo apt-get install build-essential pkg-config libasound2-dev
-```
-
-Release checks:
+On Debian/Ubuntu install `build-essential pkg-config libasound2-dev` before building.
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --all-targets
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-targets
 cargo build --locked --release
 node scripts/test_genome_parity.mjs
 node scripts/test_extension_bundle.mjs
 ```
 
-The tag-triggered release workflow builds Windows and Linux separately, packages the browser extension, and verifies every archive's SHA-256 before publishing. Downloadable source archives do not replace compiled executable packages.
+[CI](https://github.com/ShamelesAbyss/Noema/actions) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
 
-## Boundaries and next steps
+## The evolving universe
 
-- The extension is distributed for unpacked Developer Mode; it is not on the Chrome Web Store. Restricted browser pages cannot host it.
-- Cross-origin images without CORS headers appear as geometric proxies.
-- Wikipedia extracts are session-only; persistent offline article caching is still planned.
-- Appendage families reuse IK, Verlet, and membrane animation solvers rather than individual biomechanical simulations for every named kind.
-- Seed-only regeneration does not recreate a descendant's inherited genome. Transfer its complete DNA bundle.
+| Epoch | Milestone |
+| :--- | :--- |
+| [Genesis · 0.3.0](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.3.0) | Compositional genomes and Sanctuary |
+| [Habitat · 0.4.0](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.4.0) | Chromium and cross-runtime DNA |
+| Metamorphosis · 0.5.0 | Richer inherited anatomy |
+| [Open Circuits · 0.6.0](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.6.0) | Transparent arthropod-inspired forms |
+| [Luminous Atlas · 0.7.0](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.7.0) | Playable chamber circuitry |
+| [VINCULUM · 0.8.0](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.8.0) | Embodied signals, relationships and cadence inheritance |
+| [AETHERIUM · 0.9.0](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.9.0) | Five-region connected world, environmental fields and atlas |
 
-See the [changelog](CHANGELOG.md), [roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE.md), and [contributor guide](CONTRIBUTING.md).
+**Next horizons (research, not shipped):** richer environmental ecology, adaptive synaptic parameters, explicit compatible neural-module inheritance, autonomous reproduction, parental care, protective behavior, persistent family structures and multigenerational musical culture.
+
+Current boundaries: AETHERIUM has no resource economy, damage system, territory ownership or construction; its modeled chime reflections do not simulate acoustic propagation between creatures. Automatic decoding of arbitrary polyphonic native FM audio remains unresolved. Offline cached articles are available; generated language is not factual source content. The browser is distributed unpacked, and cross-origin images can appear as geometric proxies.
+
+[Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [All releases](https://github.com/ShamelesAbyss/Noema/releases)
+
+## Artistic lineage
+
+NOEMA is an independent work inspired by [Crawlers by Slava Rybin](https://opensea.io/collection/crawlers-by-slava-rybin/overview), presented by [The Daily Program](https://x.com/dailydotxyz) and OpenSea. Its own procedural artwork, experiments and software continue in that spirit of exploration.
+
+<div align="center">
+<img src="assets/branding/noema-sigil.svg" alt="NOEMA observatory sigil" width="80">
+<p><em>Mathematics takes form. Memory finds a voice. Music inhabits a world.</em></p>
+</div>
+
+---
 
 ## In Loving Memory of Ashlan Haley Rapponotti
 
