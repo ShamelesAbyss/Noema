@@ -65,6 +65,12 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-rhythm") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
+        std::fs::create_dir_all(&path).expect("Create output directory");
+        creature::capture_rhythm(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-experience") {
         let path = std::path::PathBuf::from(args.next().expect("Supply an output directory"));
         std::fs::create_dir_all(&path).expect("Create output directory");
@@ -1383,6 +1389,7 @@ async fn main() {
                             &trail,
                         )
                         .expect("Capture Sanctuary snapshot failed");
+                    creature::capture_rhythm(std::path::Path::new(out_dir));
                     creature::capture_palimpsest(std::path::Path::new(out_dir));
                     creature::capture_symphony(std::path::Path::new(out_dir));
                     creature::capture_tone_exchange(

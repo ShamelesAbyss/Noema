@@ -799,12 +799,12 @@ impl SoundEngine {
                     fm_index: index * finite_clamp(tone.fm_brightness, 0.42, 1.52, 0.9),
                     fm_ratio: fm,
                     noise_mix: noise,
-                    delay_ms: start.saturating_add(i as u16 * phrase.spacing_ms),
+                    delay_ms: start.saturating_add(phrase.offset_ms(i)),
                 }
             })
         };
         if let Some(tx) = &self.tx {
-            let sleep = call.2.spacing_ms.saturating_mul(2).saturating_add(225);
+            let sleep = call.2.offset_ms(2).saturating_add(225);
             let _ = tx.try_send(AudioEvent::ToneExchange(
                 voice(call, 0),
                 answer.map(|a| voice(a, sleep)),

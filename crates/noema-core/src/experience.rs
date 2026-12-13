@@ -10,6 +10,9 @@ use std::collections::VecDeque;
 pub const MAX_BYTES: usize = 192 * 1024;
 const MAX_EVENTS: usize = 24;
 const SCHEMA: &str = "noema.experience.v1";
+fn is_zero(x: &i8) -> bool {
+    *x == 0
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -18,6 +21,8 @@ pub enum Event {
         voice: u64,
         notes_hz: [f32; 3],
         spacing_ms: u16,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        swing_ms: i8,
     },
     Evidence {
         voice: u64,
@@ -33,11 +38,17 @@ pub struct Journal {
 
 impl Journal {
     pub fn heard(&mut self, voice: u64, phrase: Phrase) {
-        if decode(phrase.notes).is_some() && (72..=184).contains(&phrase.spacing_ms) {
+        if voice != 0
+            && decode(phrase.notes).is_some()
+            && (72..=184).contains(&phrase.spacing_ms)
+            && phrase.swing_ms.unsigned_abs() <= 45
+            && crate::rhythm::classify(phrase.gaps()).is_some()
+        {
             self.record(Event::Heard {
                 voice,
                 notes_hz: phrase.notes,
                 spacing_ms: phrase.spacing_ms,
+                swing_ms: phrase.swing_ms,
             });
         }
     }
@@ -94,9 +105,21 @@ impl Archive {
                     voice,
                     notes_hz,
                     spacing_ms,
+                    swing_ms,
                 } if *voice > 0
                     && decode(*notes_hz).is_some()
-                    && (72..=184).contains(spacing_ms) => {}
+                    && (72..=184).contains(spacing_ms)
+                    && swing_ms.unsigned_abs() <= 45
+                    && crate::rhythm::classify(
+                        Phrase {
+                            notes: *notes_hz,
+                            spacing_ms: *spacing_ms,
+                            swing_ms: *swing_ms,
+                            chamber: 0,
+                        }
+                        .gaps(),
+                    )
+                    .is_some() => {}
                 Event::Evidence { voice, .. } if *voice > 0 => (),
                 _ => return Err("Invalid pitch, pulse or voice observation.".into()),
             }
@@ -136,10 +159,12 @@ impl Archive {
             Event::Heard {
                 notes_hz,
                 spacing_ms,
+                swing_ms,
                 ..
             } => Some(Phrase {
                 notes: *notes_hz,
                 spacing_ms: *spacing_ms,
+                swing_ms: *swing_ms,
                 chamber: 0,
             }),
             Event::Evidence { .. } => None,
@@ -158,7 +183,8 @@ mod tests {
     fn archived_history_is_bounded_lossless_and_gated_by_full_dna() {
         let g = Form::Moth.generate(71);
         let mut j = Journal::default();
-        let phrase = phoneme::compose(&g, Cue::Invite, 0.7);
+        let phrase =
+            phoneme::compose(&g, Cue::Invite, 0.7).with_cadence(crate::rhythm::Cadence::LateStart);
         for id in 1..=50 {
             j.heard(id, phrase);
         }
@@ -171,6 +197,7 @@ mod tests {
         assert!(!a.matches_genome(&conflict));
         assert_eq!(a.observations().len(), 24);
         assert_eq!(a.latest_phrase().unwrap().notes, phrase.notes);
+        assert_eq!(a.latest_phrase().unwrap().gaps(), phrase.gaps());
         let child = Genome::crossbreed(&g, &conflict, 99);
         assert!(Journal::default()
             .archive(&child, 101)
@@ -196,5 +223,15 @@ mod tests {
             assert!(Archive::decode(&serde_json::to_vec(&modified).unwrap()).is_err());
         }
         assert!(Archive::decode(&vec![b' '; MAX_BYTES + 1]).is_err());
+    }
+    #[test]
+    fn legacy_unswung_archives_still_play_even_time() {
+        let g = Form::Spider.generate(92);
+        let mut j = Journal::default();
+        j.heard(1, phoneme::compose(&g, Cue::Settle, 0.));
+        let bytes = j.archive(&g, 5).encode().unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("swing_ms"));
+        let p = Archive::decode(&bytes).unwrap().latest_phrase().unwrap();
+        assert_eq!(p.gaps()[0], p.gaps()[1]);
     }
 }

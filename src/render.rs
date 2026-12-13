@@ -1315,6 +1315,20 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
         );
         cy += 15.0;
     }
+    if cy + 14. < y + panel_h && crawler.heard_cadence.is_some() {
+        let heard = crawler.heard_cadence.map_or("—", |style| style.label());
+        draw_text(
+            format!(
+                "RHYTHM / voice {} / heard {heard}",
+                crawler.voice_cadence().label()
+            ),
+            x + 14.,
+            cy + 2.,
+            12.,
+            Color::new(0.70, 0.90, 0.78, 1.),
+        );
+        cy += 15.;
+    }
     if let Some([(invite, n_invite), (settle, n_settle)]) = crawler.heard_reliability() {
         if cy + 14. < y + panel_h && (n_invite > 0 || n_settle > 0) {
             draw_text(

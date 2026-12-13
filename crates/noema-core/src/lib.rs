@@ -17,6 +17,7 @@ pub mod phoneme;
 pub mod profile;
 pub mod propulsion;
 pub mod resonance;
+pub mod rhythm;
 pub mod rng;
 pub mod signal_lab;
 pub mod temperament;

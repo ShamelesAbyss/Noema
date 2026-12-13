@@ -119,6 +119,7 @@ mod tests {
         let phrase = Phrase {
             notes: Cue::Greet.encode(220.),
             spacing_ms: 100,
+            swing_ms: 0,
             chamber: 1,
         };
         let synced = close.sync_pulse(phrase);

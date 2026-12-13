@@ -203,6 +203,16 @@ assert lab["schema"] == "noema.signal-lab.v1" and lab["trials_per_arm"] == 288
 assert lab["signals_only"]["delayed_matches"] == lab["silent"]["delayed_matches"]
 assert lab["delayed_signals_vs_silent"] == {"gains":0, "losses":0}
 assert (capture / "symphony-live-scope.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+rhythm = json.loads((capture / "symphony-rhythm.json").read_bytes())
+assert rhythm["schema"] == "noema.rhythm-weave.v1" and rhythm["pitch_cue"] == "invite"
+assert rhythm["quick_start_matches"] == rhythm["late_start_matches"] == rhythm["control_inherited"] == rhythm["paired_genomes"] == 32
+quick, late = rhythm["emitter_gaps_ms"]
+assert quick[0] < quick[1] and late[0] > late[1] and sum(quick) == sum(late)
+with wave.open(str(capture / "symphony-rhythm.wav"), "rb") as reading:
+    assert (reading.getnchannels(), reading.getsampwidth(), reading.getframerate(), reading.getnframes()) == (2,2,44100,220500)
+    pcm = struct.unpack("<441000h",reading.readframes(220500))
+    assert 400 < max(map(abs,pcm)) < 20000
+    assert sum(abs(l-r)>75 for l,r in zip(pcm[::2],pcm[1::2]))>1000
 palimpsest = json.loads((capture / "symphony-palimpsest.json").read_bytes())
 assert palimpsest["schema"] == "noema.experience.v1" and len(palimpsest["events"]) == 2
 assert [e["type"] for e in palimpsest["events"]] == ["heard", "evidence"] and palimpsest["events"][1]["passed"]
@@ -263,7 +273,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "anima-circuit-atlas.json", capture / "anima-motion-audit.json",
                 capture / "symphony-nervures.wav", capture / "symphony-nervures.json", capture / "symphony-signal-lab.json",
                 capture / "symphony-group-lab.json", capture / "symphony-palimpsest.json",
-                capture / "symphony-palimpsest.wav", *portraits, *genomes, brush])
+                capture / "symphony-palimpsest.wav", capture / "symphony-rhythm.json", capture / "symphony-rhythm.wav", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

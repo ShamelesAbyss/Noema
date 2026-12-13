@@ -10,6 +10,7 @@ use noema_core::experience::{Archive, Journal};
 use noema_core::nerve::ChamberNerve;
 use noema_core::phoneme::{self, Cue, Heard};
 use noema_core::propulsion::Propulsion;
+use noema_core::rhythm::{self, Cadence, Listening};
 use noema_core::temperament::{AuditoryContext, TinyBrain, HIDDEN};
 use noema_core::trust::{Claim, TrialStep, VoiceTrial, VoiceTrust};
 use noema_core::{
@@ -65,7 +66,7 @@ struct ChimeVisual {
     cue: Cue,
     chamber: usize,
     remaining: f32,
-    spacing: f32,
+    gaps: [f32; 2],
     note: usize,
 }
 
@@ -96,6 +97,8 @@ pub struct Crawler {
     last_speaker: Option<u64>,
     trust: VoiceTrust,
     experience: Journal,
+    pacing: Listening,
+    pub(crate) heard_cadence: Option<Cadence>,
     voice_trials: [Option<VoiceTrial>; 3],
     heard: Option<(Heard, f32)>,
     pending_chime: Option<ChimeVisual>,
@@ -231,6 +234,8 @@ impl Crawler {
             last_speaker: None,
             trust: VoiceTrust::default(),
             experience: Journal::default(),
+            pacing: Listening::default(),
+            heard_cadence: None,
             voice_trials: [None; 3],
             heard: None,
             pending_chime: None,
@@ -352,18 +357,18 @@ impl Crawler {
     }
 
     fn pulse_phrase(&mut self, cue: Cue, phrase: phoneme::Phrase, delay: f32) {
-        let spacing = phrase.spacing_ms as f32 / 1000.0;
+        let gaps = phrase.gaps().map(|ms| f32::from(ms) / 1000.);
         let mut pulse = ChimeVisual {
             cue,
             chamber: phrase.chamber,
             remaining: delay,
-            spacing,
+            gaps,
             note: 0,
         };
         if delay <= 0.0 {
             self.light_note(cue, phrase.chamber, 0);
             pulse.note = 1;
-            pulse.remaining = spacing;
+            pulse.remaining = gaps[0];
         }
         self.pending_chime = Some(pulse);
     }
@@ -371,6 +376,8 @@ impl Crawler {
     fn hear(&mut self, speaker: u64, phrase: phoneme::Phrase, dist: f32) -> Option<(Heard, Echo)> {
         let heard = Heard::from_notes(phrase.notes, dist)?;
         self.experience.heard(speaker, phrase);
+        self.heard_cadence = rhythm::classify(phrase.gaps());
+        self.pacing.observe(phrase.gaps(), heard.strength);
         let echo =
             self.ear_memory
                 .receive(speaker, heard, phrase.spacing_ms, self.profile.age_seconds);
@@ -431,8 +438,10 @@ impl Crawler {
             pulse.remaining -= dt;
             if pulse.remaining <= 0.0 {
                 self.light_note(pulse.cue, pulse.chamber, pulse.note);
+                if let Some(gap) = pulse.gaps.get(pulse.note) {
+                    pulse.remaining += gap;
+                }
                 pulse.note += 1;
-                pulse.remaining += pulse.spacing;
             }
             if pulse.note < 3 {
                 self.pending_chime = Some(pulse);
@@ -456,6 +465,10 @@ impl Crawler {
         self.last_speaker.map_or(Echo::default(), |id| {
             self.ear_memory.recall(id, self.profile.age_seconds)
         })
+    }
+
+    pub(crate) fn voice_cadence(&self) -> Cadence {
+        self.pacing.choose(&self.genome)
     }
 
     pub(crate) fn experience_archive(&self) -> Archive {
@@ -1457,7 +1470,9 @@ fn exchange_tones(
 ) {
     let cue = a.brain.sound_cue(a.intent, a.thought);
     let partner = a.ear_memory.recall(b.voice_id, a.profile.age_seconds);
-    let call = partner.sync_pulse(phoneme::compose(&a.genome, cue, a.thought[2]));
+    let call = partner
+        .sync_pulse(phoneme::compose(&a.genome, cue, a.thought[2]))
+        .with_cadence(a.voice_cadence());
     a.pulse_phrase(cue, call, 0.0);
     let reply = b
         .hear(a.voice_id, call, dist)
@@ -1467,15 +1482,17 @@ fn exchange_tones(
                 .map(|cue| (cue, echo))
         })
         .map(|(cue, echo)| {
-            let phrase = echo.sync_pulse(phoneme::compose(&b.genome, cue, b.thought[4]));
+            let phrase = echo
+                .sync_pulse(phoneme::compose(&b.genome, cue, b.thought[4]))
+                .with_cadence(b.voice_cadence());
             // The answer is sampled by the first creature's listener, too.
-            let starts = (2 * call.spacing_ms + 225) as f32 / 1000.;
+            let starts = (call.offset_ms(2) + 225) as f32 / 1000.;
             b.pulse_phrase(cue, phrase, starts);
             a.pending_hear = Some((
                 b.voice_id,
                 phrase,
                 dist,
-                starts + phrase.spacing_ms as f32 * 0.002,
+                starts + f32::from(phrase.offset_ms(2)) * 0.001,
             ));
             phrase
         });
@@ -1632,6 +1649,59 @@ pub(crate) fn capture_symphony(out: &std::path::Path) {
     std::fs::write(
         out.join("symphony-group-lab.json"),
         serde_json::to_vec_pretty(&group).unwrap(),
+    )
+    .unwrap();
+}
+
+pub(crate) fn capture_rhythm(out: &std::path::Path) {
+    use noema_core::microfauna::Form;
+    let mut totals = [0; 3];
+    for (i, form) in Form::PRISM.into_iter().cycle().take(32).enumerate() {
+        let g = form.generate(i as u64 + 400);
+        let phrase = phoneme::compose(&g, Cue::Invite, 0.1);
+        let mut early = Listening::default();
+        let mut late = Listening::default();
+        let unexposed = Listening::default();
+        for _ in 0..13 {
+            early.observe(phrase.with_cadence(Cadence::QuickStart).gaps(), 0.9);
+            late.observe(phrase.with_cadence(Cadence::LateStart).gaps(), 0.9);
+        }
+        totals[0] += usize::from(early.choose(&g) == Cadence::QuickStart);
+        totals[1] += usize::from(late.choose(&g) == Cadence::LateStart);
+        totals[2] += usize::from(unexposed.choose(&g) == Listening::inherited(&g));
+    }
+    assert_eq!(totals, [32, 32, 32]);
+    let mut a = Crawler::from_seed(311, MqVec2::ZERO);
+    let mut b = Crawler::from_seed(311, MqVec2::ZERO);
+    let base = phoneme::compose(&a.genome, Cue::Invite, 0.);
+    for _ in 0..13 {
+        a.hear(b.voice_id, base.with_cadence(Cadence::QuickStart), 24.)
+            .unwrap();
+        b.hear(a.voice_id, base.with_cadence(Cadence::LateStart), 24.)
+            .unwrap();
+    }
+    let left = base.with_cadence(a.voice_cadence());
+    let right = base.with_cadence(b.voice_cadence());
+    assert_eq!(left.notes, right.notes);
+    assert_ne!(left.offset_ms(1), right.offset_ms(1));
+    let audition = |audio: &SoundEngine, frame, rate| {
+        if frame == rate / 2 || frame == rate * 5 / 2 {
+            audio.tone_exchange(
+                (&a.genome.sonic, -0.72, left),
+                Some((&b.genome.sonic, 0.72, right)),
+            );
+        }
+    };
+    crate::audio::capture_brush(&out.join("symphony-rhythm.wav"), audition)
+        .expect("Synthesize the actual timing contrast");
+    let report = serde_json::json!({"schema":"noema.rhythm-weave.v1","paired_genomes":32,
+        "quick_start_matches":totals[0],"late_start_matches":totals[1],"control_inherited":totals[2],
+        "pitch_cue":phoneme::decode(left.notes).unwrap().label(),"pitches_hz":left.notes,
+        "emitter_gaps_ms":[left.gaps(),right.gaps()],
+        "limitation":"Scripted repeated exposure; not spontaneous communication conventions."});
+    std::fs::write(
+        out.join("symphony-rhythm.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
     )
     .unwrap();
 }

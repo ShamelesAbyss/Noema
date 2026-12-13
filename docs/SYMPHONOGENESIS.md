@@ -130,3 +130,23 @@ inspectable observation history, not a way to restore live trust, nervous
 state, or a whole Sanctuary. Audition never sends a social call or applies
 learned data. Descendants start with a fresh journal. The preview includes an
 actual capture that exports, opens and synthesizes a previously decoded motif.
+
+## Rhythm Weave · one meaning, different timing
+
+An inherited pacing preference uses existing chamber and appendage gene
+values. Three audible launch shapes (quick-start, even, late-start) are
+represented by **two actual note intervals**, not a rhythm label. The
+receiver classifies the normalized timing imbalance and ignores weak or
+ambiguous patterns. Timing shapes can change with repeated exposure, using
+bounded session-only adaptation. Live FM note delays, chamber flashes
+and archive replay use the same computed offsets. Changing timing does
+not change the pitch ratios, overall phrase length, or the decoded cue.
+A voiced cadence is not inherited by a child: only its genomic bias is.
+
+The included controlled audition runs 32 matched genomes under early-vs-late
+exposure and an unexposed control. The paired recording uses the same
+pitches and timbre for both voices, letting the offset of the middle note
+carry the timing contrast. This is learned timing under imposed exposure,
+not invented semantics, a spontaneous dialect, or a waveform onset detector.
+The existing segmented pitch decoder remains separate. Palimpsest v1
+archives lacking the optional timing adjustment still play evenly.

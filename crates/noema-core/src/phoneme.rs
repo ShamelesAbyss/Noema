@@ -59,7 +59,30 @@ pub fn decode(notes: [f32; 3]) -> Option<Cue> {
 pub struct Phrase {
     pub notes: [f32; 3],
     pub spacing_ms: u16,
+    pub swing_ms: i8,
     pub chamber: usize,
+}
+
+impl Phrase {
+    pub fn with_cadence(mut self, style: crate::rhythm::Cadence) -> Self {
+        self.swing_ms = (f32::from(self.spacing_ms.clamp(72, 184)) * style.balance()).round() as i8;
+        self
+    }
+
+    pub fn offset_ms(self, note: usize) -> u16 {
+        let span = self.spacing_ms.clamp(72, 184);
+        match note {
+            0 => 0,
+            1 => (i32::from(span) + i32::from(self.swing_ms)).clamp(48, i32::from(span) * 2 - 48)
+                as u16,
+            _ => span * 2,
+        }
+    }
+
+    pub fn gaps(self) -> [u16; 2] {
+        let first = self.offset_ms(1);
+        [first, self.offset_ms(2) - first]
+    }
 }
 
 pub fn compose(genome: &Genome, cue: Cue, activation: f32) -> Phrase {
@@ -92,6 +115,7 @@ pub fn compose(genome: &Genome, cue: Cue, activation: f32) -> Phrase {
     Phrase {
         notes: cue.encode(base),
         spacing_ms: (118.0 + body * 43.0 - rhythm * 27.0 - lift * 13.0).clamp(72., 184.) as u16,
+        swing_ms: 0,
         chamber,
     }
 }
