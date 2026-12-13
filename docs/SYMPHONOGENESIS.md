@@ -349,3 +349,14 @@ does not change decisions, mixing, saves, or the browser habitat.
 The native staged capture shows three simultaneous reservations and the
 nearby deferred pair. The matching JSON carries the actual reservation
 centers and remaining milliseconds for each recorded instant.
+
+### Last Note · receipt takes place in the moving body
+
+A delayed reply is still played on its scheduled beat, but the original
+caller now resolves the replying specimen again at the final note. The
+listener measures from its actual current head to the source's current
+head and samples its current antenna pose. A source that has left the
+Sanctuary or moved out of reception distance can leave sound in the
+mixer without leaving a false memory or sensory impulse in the other
+organism. This is spatially updated internal signal delivery, not
+microphone listening or acoustic propagation simulation.

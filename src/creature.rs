@@ -82,8 +82,6 @@ pub(crate) type PeerPosition = (u64, MqVec2);
 struct PendingVoice {
     speaker: u64,
     phrase: phoneme::Phrase,
-    position: CoreVec2,
-    distance: f32,
     remaining: f32,
 }
 
@@ -473,19 +471,6 @@ impl Crawler {
                 self.last_reception = None;
             }
         }
-        if let Some(mut call) = self.pending_hear.take() {
-            call.remaining -= dt;
-            if call.remaining <= 0. {
-                self.hear_from(
-                    call.speaker,
-                    call.phrase,
-                    call.distance,
-                    Some(call.position),
-                );
-            } else {
-                self.pending_hear = Some(call);
-            }
-        }
         if let Some(mut pulse) = self.pending_chime.take() {
             pulse.remaining -= dt;
             if pulse.remaining <= 0.0 {
@@ -499,6 +484,31 @@ impl Crawler {
                 self.pending_chime = Some(pulse);
             }
         }
+    }
+
+    /// A deferred reply carries a motif, not a frozen geometry sample.
+    /// Re-resolve the exact caller when its last note arrives.
+    fn tick_reception(&mut self, dt: f32, peers: &[PeerPosition]) {
+        if !dt.is_finite() || dt <= 0. {
+            return;
+        }
+        let Some(mut call) = self.pending_hear.take() else {
+            return;
+        };
+        call.remaining -= dt;
+        if call.remaining > 0. {
+            self.pending_hear = Some(call);
+            return;
+        }
+        let Some(&(_, source)) = peers.iter().find(|(id, _)| *id == call.speaker) else {
+            return;
+        };
+        self.hear_from(
+            call.speaker,
+            call.phrase,
+            self.head_pos().distance(source),
+            Some(to_core(source)),
+        );
     }
 
     fn ready_for_autonomy(&self) -> bool {
@@ -539,6 +549,7 @@ impl Crawler {
             self.used_lead = None;
             self.lead_revision = page_revision;
         }
+        self.tick_reception(dt, peers);
         for slot in &mut self.voice_trials {
             let Some(mut trial) = slot.take() else {
                 continue;
@@ -1591,8 +1602,6 @@ fn exchange_tones(
             a.pending_hear = Some(PendingVoice {
                 speaker: b.voice_id,
                 phrase,
-                position: to_core(b.head_pos()),
-                distance: dist,
                 remaining: starts + f32::from(phrase.offset_ms(2)) * 0.001,
             });
             phrase
@@ -1879,7 +1888,10 @@ pub(crate) fn capture_symphony(out: &std::path::Path) {
             return;
         }
         let dt = 1. / 60.;
+        let peers =
+            std::array::from_fn::<_, 3, _>(|i| (specimens[i].voice_id, specimens[i].head_pos()));
         for (i, c) in specimens.iter_mut().enumerate() {
+            c.tick_reception(dt, &peers);
             c.advance_nerve(dt);
             c.tick_signals(dt);
             c.vel = MqVec2::new(86., if i == 1 { -16. } else { 12. });
@@ -2121,7 +2133,9 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) -> serde_json::Value
     let mut marks = Vec::new();
     crate::audio::capture_brush(path, |audio, frame, rate| {
         if frame.is_multiple_of(rate / 100) {
+            let peers = [(a.voice_id, a.head_pos()), (b.voice_id, b.head_pos())];
             for crawler in [&mut a, &mut b] {
+                crawler.tick_reception(0.01, &peers);
                 crawler.tick_signals(0.01);
                 crawler.profile.age_seconds += 0.01;
             }
@@ -2160,6 +2174,47 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) -> serde_json::Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delayed_reply_uses_the_current_caller_and_solved_head_distance() {
+        use noema_core::microfauna::Form;
+        let genome = Form::Moth.generate(61);
+        let profile = OrganismProfile::new_for_genome(&genome, 1);
+        let make =
+            || Crawler::from_genome_and_profile(1, genome.clone(), profile.clone(), MqVec2::ZERO);
+        let phrase = phoneme::compose(&genome, Cue::Greet, 0.);
+        let pending = PendingVoice {
+            speaker: 391,
+            phrase,
+            remaining: 0.5,
+        };
+        let mut c = make();
+        let head = c.head_pos();
+        let inside = head + MqVec2::new(24., 0.);
+        c.pending_hear = Some(pending);
+        c.tick_reception(0.25, &[(391, inside)]);
+        assert_eq!(c.remembered_voice().meetings, 0);
+        c.tick_reception(0.26, &[(391, inside)]);
+        assert_eq!(c.remembered_voice().meetings, 1);
+        let expected = ear_field::sample(&c.rig, to_core(inside));
+        assert_eq!(c.last_reception.unwrap().0.chamber, expected.chamber);
+        c.tick_reception(1., &[(391, inside)]);
+        assert_eq!(c.remembered_voice().meetings, 1);
+        for different in [
+            vec![],
+            vec![(392, inside)],
+            vec![(391, head + MqVec2::new(260., 0.))],
+        ] {
+            let mut c = make();
+            c.pending_hear = Some(pending);
+            c.tick_reception(0.25, &[(391, inside)]);
+            c.tick_reception(0.26, &different);
+            c.tick_reception(1., &[(391, inside)]);
+            assert!(c.pending_hear.is_none());
+            assert!(c.last_heard.is_none() && c.last_reception.is_none());
+            assert_eq!(c.remembered_voice().meetings, 0);
+        }
+    }
 
     #[test]
     fn catalog_boundaries_and_specimen_generation_are_deterministic() {
