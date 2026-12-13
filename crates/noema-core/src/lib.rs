@@ -1,6 +1,7 @@
 pub mod anatomy;
 pub mod genome;
 pub mod habitat;
+pub mod lineage;
 pub mod morph;
 pub mod profile;
 pub mod propulsion;

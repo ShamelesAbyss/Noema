@@ -1,6 +1,7 @@
 """CI-only package verification; NOEMA has no Python runtime dependency."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -46,11 +47,13 @@ else:
     cmd = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1600x1000x24", *cmd]
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
 subprocess.run(cmd, check=True, timeout=75, env=env)
-for scene in ("sanctuary", "inspector", "gallery", "emergence"):
+for scene in ("sanctuary", "inspector", "gallery", "emergence", "lineage"):
     shot = (capture / f"anima-{scene}.png").read_bytes()
     assert shot.startswith(b"\x89PNG\r\n\x1a\n") and len(shot) > 15_000, scene
 isolated = capture / "isolated-noema-data"
-assert list((isolated / "exports").glob("*.noema.json"))
+exports = list((isolated / "exports").glob("*.noema.json"))
+assert len(exports) == 1
+assert json.loads(exports[0].read_bytes())["genome"]["generation"] == 1
 archives = list((isolated / "sanctuary-archives").glob("sanctuary-*/START-HERE.txt"))
 assert len(archives) == 1
 assert (archives[0].parent / "collection.json").read_bytes() == (isolated / "collection.json").read_bytes()

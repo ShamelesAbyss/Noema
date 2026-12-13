@@ -23,8 +23,8 @@ use persistence::{
     copy_to_clipboard, read_from_clipboard, unix_timestamp_now, PersistenceStore, SavedCollection,
 };
 use render::{
-    draw_crawler, draw_gallery_overlay, draw_inspection_overlay, draw_settings_overlay,
-    quality_preset_names_used,
+    draw_crawler, draw_gallery_overlay, draw_inspection_overlay, draw_lineage_overlay,
+    draw_settings_overlay, quality_preset_names_used,
 };
 use web::{open_url_in_browser, KnowledgeWeb};
 
@@ -120,6 +120,7 @@ async fn main() {
     let mut modal_buffer = String::new();
     let mut show_inspector = false;
     let mut show_gallery = false;
+    let mut show_lineage = false;
     let mut show_settings = false;
     let mut toast_message = String::from("Sanctuary online | Press H for pure observation");
     let mut toast_timer: f32 = 4.5;
@@ -625,6 +626,9 @@ async fn main() {
                 }
                 web.cycle_preset_article(&mut lexicon);
             }
+            if is_key_pressed(KeyCode::F11) {
+                show_lineage = !show_lineage;
+            }
             if is_key_pressed(KeyCode::F10) {
                 pelagic_view = !pelagic_view;
                 for c in &mut crawlers {
@@ -939,6 +943,9 @@ async fn main() {
         if show_gallery {
             draw_gallery_overlay(&collection, &crawlers, focal_idx, sw, sh);
         }
+        if show_lineage {
+            draw_lineage_overlay(focal, &collection, &crawlers, sw, sh);
+        }
         if show_settings {
             draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
         }
@@ -1009,18 +1016,28 @@ async fn main() {
                     get_screen_data().export_png(&format!("{out_dir}/anima-gallery.png"));
                     show_gallery = false;
                     pelagic_view = true;
-                    let extra_seeds = [0x9A3F_22B1_774C_10E9_u64, 0x3D18_C409_E5A2_6F11_u64];
-                    for (idx, seed) in extra_seeds.into_iter().enumerate() {
-                        if crawlers.len() < 4 {
-                            let pos =
-                                Vec2::new(-220.0 + idx as f32 * 310.0, 20.0 + idx as f32 * 40.0);
-                            crawlers.push(Crawler::from_seed(seed, pos));
-                        }
-                    }
+                    let parents = (&crawlers[0].genome, &crawlers[1].genome);
+                    let child = Genome::crossbreed(parents.0, parents.1, 0x3D18_C409_E5A2_6F11);
+                    let profile = OrganismProfile::new_for_genome(&child, unix_timestamp_now());
+                    crawlers.push(Crawler::from_seed(
+                        0x9A3F_22B1_774C_10E9,
+                        Vec2::new(-220.0, 20.0),
+                    ));
+                    crawlers.push(Crawler::from_genome_and_profile(
+                        child.seed as usize,
+                        child,
+                        profile,
+                        Vec2::new(90.0, 60.0),
+                    ));
                     focal_idx = crawlers.len().saturating_sub(1);
                 }
                 3 if demo_elapsed >= 11.0 => {
                     get_screen_data().export_png(&format!("{out_dir}/anima-emergence.png"));
+                    demo_frame = 4;
+                    show_lineage = true;
+                }
+                4 if demo_elapsed >= 12.5 => {
+                    get_screen_data().export_png(&format!("{out_dir}/anima-lineage.png"));
                     let bundle = crawlers[focal_idx].to_bundle();
                     if let Err(error) = store.export_bundle(&bundle) {
                         panic!("Capture DNA export failed: {error}");

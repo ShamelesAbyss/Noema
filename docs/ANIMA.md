@@ -61,3 +61,7 @@ The first Linux runner built and launched the extracted package under Xvfb softw
 ## Archive workstream · Keepsake Vault
 
 F3 saves a fresh portable data folder: current collection and active organisms, settings, Wikipedia trail, and exact copies of existing DNA exports. The archive is completed in a separate staged directory and never overwrites the running Sanctuary. Open it later with `--data-dir`. Malformed source saves or a resource-budget failure leave the live data alone. Screenshots and filesystem contents outside NOEMA's own recognized files are not part of the snapshot. The package smoke now creates and checks a real snapshot in its isolated data directory; unit coverage reopens it and compares the original data.
+
+## Lineage workstream · Descent Atlas
+
+F11 opens a bounded ancestry view of the selected companion. Edges come from the stored mutation or crossbreeding origin; resolve them against active and saved DNA, not regenerated lookalikes. Missing parents are labeled. Same-line breeding collapses duplicate parent edges, while shared ancestors and cycles cannot grow the traversal indefinitely. The native capture scenario now breeds a real fixture descendant and checks its exported generation and snapshot; desktop users can inspect the captured lineage panel.

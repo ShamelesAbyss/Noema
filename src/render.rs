@@ -1187,6 +1187,107 @@ pub fn draw_gallery_overlay(
     }
 }
 
+pub fn draw_lineage_overlay(
+    focal: &Crawler,
+    collection: &SavedCollection,
+    active: &[Crawler],
+    sw: f32,
+    sh: f32,
+) {
+    let w = (sw - 24.0).clamp(260.0, 660.0);
+    let h = (sh - 140.0).clamp(190.0, 480.0);
+    let x = (sw - w) * 0.5;
+    let y = (sh - h) * 0.5;
+    let violet = Color::new(0.76, 0.59, 0.98, 0.97);
+    draw_rectangle(x, y, w, h, Color::new(0.045, 0.029, 0.08, 0.97));
+    draw_rectangle_lines(x, y, w, h, 1.5, violet);
+    draw_text("ANCESTRY // F11", x + 16.0, y + 25.0, 17.0, violet);
+    draw_text(
+        format!(
+            "{}  |  generation {}",
+            focal.display_name(),
+            focal.genome.generation
+        ),
+        x + 16.0,
+        y + 50.0,
+        15.0,
+        WHITE_PAPER,
+    );
+    let find = |seed| {
+        active
+            .iter()
+            .find(|c| c.genome.seed == seed)
+            .map(|c| &c.genome)
+            .or_else(|| {
+                collection
+                    .specimens
+                    .iter()
+                    .chain(collection.active_sanctuary.iter())
+                    .find(|b| b.genome.seed == seed)
+                    .map(|b| &b.genome)
+            })
+    };
+    let lookup = |seed| {
+        if seed == focal.genome.seed {
+            Some(&focal.genome)
+        } else {
+            find(seed)
+        }
+    };
+    let edges = noema_core::lineage::ancestry(&focal.genome, lookup);
+    let rows = ((h - 106.0) / 22.0).floor() as usize;
+    for (i, edge) in edges.iter().take(rows).enumerate() {
+        let yy = y + 79.0 + i as f32 * 22.0;
+        let xx = x + 20.0 + f32::from(edge.depth.saturating_sub(1)) * 12.0;
+        draw_circle(
+            xx,
+            yy - 4.0,
+            3.0,
+            if edge.parent_present {
+                violet
+            } else {
+                GRAY_PAPER
+            },
+        );
+        let detail = if w > 510.0 {
+            format!(
+                "{:016X} <= {:016X} · {}",
+                edge.child_seed,
+                edge.parent_seed,
+                if edge.traversed_before {
+                    "seen"
+                } else if edge.parent_present {
+                    "saved"
+                } else {
+                    "not in collection"
+                }
+            )
+        } else {
+            format!(
+                "Parent {:016X} · {}",
+                edge.parent_seed,
+                if edge.parent_present {
+                    "saved"
+                } else {
+                    "unsaved"
+                }
+            )
+        };
+        draw_text(detail, xx + 12.0, yy, 13.0, WHITE_PAPER);
+    }
+    let footer = if edges.is_empty() {
+        "No parent recorded in this DNA.".into()
+    } else if edges.len() > rows {
+        format!("Showing {} of {} recorded links", rows, edges.len())
+    } else {
+        "Records only. Missing DNA is not recreated from a seed.".into()
+    };
+    draw_text(footer, x + 16.0, y + h - 14.0, 12.0, GRAY_PAPER);
+}
+
+const WHITE_PAPER: Color = Color::new(0.93, 0.89, 0.98, 0.96);
+const GRAY_PAPER: Color = Color::new(0.62, 0.60, 0.71, 0.95);
+
 pub fn draw_settings_overlay(settings: &AppSettings, primary: (f32, f32, f32), sw: f32, sh: f32) {
     let mw = 460.0;
     let mh = 255.0;

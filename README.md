@@ -44,6 +44,7 @@ Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA 
 | F8 / F10 | Cycle currents / enter or leave the text-free Pelagic view |
 | F9 | Revisit a locally cached Wikipedia discovery without a network request |
 | F3 | Save an independent, portable Sanctuary snapshot |
+| F11 | View recorded parent and ancestor links for the selected companion |
 | Tab / P / O | Search Wikipedia / featured topic / open article in browser |
 | M / [ / ] | Mute / decrease or increase volume |
 
