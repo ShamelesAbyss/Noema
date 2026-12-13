@@ -2,6 +2,7 @@ pub mod anatomy;
 pub mod behavior;
 pub mod circuit;
 pub mod conduction;
+pub mod dialogue;
 pub mod expression;
 mod gait;
 pub mod genome;

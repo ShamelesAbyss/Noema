@@ -2,7 +2,8 @@
 //! It is not trained, has no external inputs, and writes no new save fields.
 use crate::{
     behavior::{choose_shaped, Intent, Opportunity},
-    phoneme::{Cue, Heard},
+    dialogue::Echo,
+    phoneme::{self, Cue, Heard},
     rng::SplitMix64,
     Genome, PersonalityVector, Vec2,
 };
@@ -18,6 +19,12 @@ pub struct TinyBrain {
     projections: [[f32; HIDDEN + 1]; OUTPUTS],
     ear: [[f32; 3]; HIDDEN],
     voice: [[f32; HIDDEN + 1]; 3],
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AuditoryContext {
+    pub heard: Option<Heard>,
+    pub echo: Echo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,6 +139,51 @@ impl TinyBrain {
             .unwrap_or(anchor)
     }
 
+    /// Re-evaluate the voice circuit at reception, instead of answering with
+    /// the stale hidden activations from before the call.
+    pub fn listen(&self, prior: [f32; HIDDEN], heard: Heard, echo: Echo) -> [f32; HIDDEN] {
+        let ear = heard.channels();
+        std::array::from_fn(|i| {
+            let excitation = (0..3)
+                .map(|j| self.ear[i][j] * (ear[j] * 0.83 + sensor(echo.channels[j]) * 0.47))
+                .sum::<f32>();
+            (if prior[i].is_finite() {
+                prior[i].clamp(-1., 1.) * 0.67
+            } else {
+                0.0
+            }) + squash(excitation) * 0.33
+        })
+    }
+
+    pub fn sing_back(
+        &self,
+        heard: Heard,
+        intent: Intent,
+        hidden: [f32; HIDDEN],
+        echo: Echo,
+    ) -> Option<Cue> {
+        let anchor = phoneme::answer(heard, intent, hidden[4])?;
+        if anchor == Cue::Settle {
+            return Some(anchor);
+        }
+        let projection = self.sound_cue(intent, hidden);
+        let familiarity = sensor(echo.familiarity);
+        let answer = if heard.cue == Cue::Invite
+            && (familiarity * 0.43 + hidden[4] * 0.20 + heard.strength * 0.28) > 0.42
+        {
+            Cue::Invite
+        } else if projection != Cue::Settle
+            && projection != anchor
+            && hidden[2] > 0.20
+            && heard.strength > 0.42
+        {
+            projection
+        } else {
+            anchor
+        };
+        Some(answer)
+    }
+
     pub fn choose_heard(
         &self,
         age: f64,
@@ -141,8 +193,36 @@ impl TinyBrain {
         ordinal: u64,
         heard: Option<Heard>,
     ) -> Choice {
-        let channels = heard.map_or([0.; 3], Heard::channels);
-        let lexical_bias = heard.map_or([0.; 5], Heard::biases);
+        self.choose_listening(
+            age,
+            p,
+            env,
+            prior,
+            ordinal,
+            AuditoryContext {
+                heard,
+                echo: Echo::default(),
+            },
+        )
+    }
+
+    pub fn choose_listening(
+        &self,
+        age: f64,
+        p: PersonalityVector,
+        env: Opportunity,
+        prior: Intent,
+        ordinal: u64,
+        context: AuditoryContext,
+    ) -> Choice {
+        let mut channels = context.heard.map_or([0.; 3], Heard::channels);
+        let mut lexical_bias = context.heard.map_or([0.; 5], Heard::biases);
+        for (value, memory) in channels.iter_mut().zip(context.echo.channels) {
+            *value += sensor(memory) * 0.56;
+        }
+        lexical_bias[1] += 0.10 * sensor(context.echo.channels[Cue::Invite.index()]);
+        lexical_bias[3] += 0.23 * sensor(context.echo.familiarity);
+        lexical_bias[4] += 0.12 * sensor(context.echo.channels[Cue::Settle.index()]);
         let age = if age.is_finite() { age.max(0.) } else { 0. };
         let phase = (age / (19.0 + (self.key & 15) as f64)).fract() as f32;
         let peer = env
@@ -302,5 +382,36 @@ mod tests {
             initial,
             brain.choose_heard(7., p, env, Intent::Drift, 12, None)
         );
+    }
+
+    #[test]
+    fn learned_partner_changes_some_feasible_intents_even_after_the_call_ends() {
+        let echo = Echo {
+            familiarity: 1.,
+            channels: [0.5, 0.8, 0.],
+            ..Echo::default()
+        };
+        let env = Opportunity {
+            words: true,
+            neighbor_distance: Some(140.),
+            ..Opportunity::default()
+        };
+        let mut switched = 0;
+        for seed in 40..72 {
+            let g = Form::Beetle.generate(seed);
+            let brain = TinyBrain::from_genome(&g);
+            let p = OrganismProfile::new_for_genome(&g, 1).personality;
+            let before = brain.choose(9., p, env, Intent::Drift, 5);
+            let context = AuditoryContext { heard: None, echo };
+            let after = brain.choose_listening(9., p, env, Intent::Drift, 5, context);
+            assert_ne!(before.hidden, after.hidden);
+            switched += usize::from(
+                before.intent != Intent::Socialize && after.intent == Intent::Socialize,
+            );
+            let isolated =
+                brain.choose_listening(9., p, Opportunity::default(), Intent::Drift, 5, context);
+            assert!(matches!(isolated.intent, Intent::Rest | Intent::Drift));
+        }
+        assert!(switched > 0, "the learned signal never changed a behavior");
     }
 }

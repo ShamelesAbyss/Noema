@@ -5,13 +5,15 @@ use crate::web::{KnowledgeWeb, WordState, WordStyle};
 use ::rand::Rng;
 use macroquad::prelude::{is_mouse_button_down, MouseButton, Vec2 as MqVec2};
 use noema_core::behavior::{approach_edge, Intent, Opportunity};
+use noema_core::dialogue::{EarMemory, Echo};
 use noema_core::phoneme::{self, Cue, Heard};
 use noema_core::propulsion::Propulsion;
-use noema_core::temperament::{TinyBrain, HIDDEN};
+use noema_core::temperament::{AuditoryContext, TinyBrain, HIDDEN};
 use noema_core::{
     BodyRig, CapabilityKind, Genome, OrganismProfile, SpecimenBundle, Vec2 as CoreVec2,
     FOUNDING_CATALOG_COUNT,
 };
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const TOTAL_CATALOG_SPECIMENS: usize = FOUNDING_CATALOG_COUNT as usize;
 
@@ -64,6 +66,10 @@ struct ChimeVisual {
     note: usize,
 }
 
+static NEXT_VOICE_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) type PeerPosition = (u64, MqVec2);
+
 pub struct Crawler {
     pub(crate) sensory_light: [f32; SENSORY_SLOTS],
     pub(crate) organ_light:
@@ -81,9 +87,12 @@ pub struct Crawler {
     brain: TinyBrain,
     brain_tick: u64,
     pub(crate) thought: [f32; HIDDEN],
+    voice_id: u64,
+    ear_memory: EarMemory,
+    last_speaker: Option<u64>,
     heard: Option<(Heard, f32)>,
     pending_chime: Option<ChimeVisual>,
-    pending_hear: Option<([f32; 3], f32, f32)>,
+    pending_hear: Option<(u64, phoneme::Phrase, f32, f32)>,
     pub(crate) last_call: Option<(Cue, f32)>,
     pub(crate) last_heard: Option<(Cue, f32)>,
     exchanges: u32,
@@ -127,7 +136,13 @@ pub(crate) fn capture_minds(path: &std::path::Path) {
     let mut targets = Vec::new();
     for c in &mut organisms {
         let head = c.head_pos();
-        c.choose_waypoint(head, Some(head + MqVec2::new(76., 24.)), 8.2, &web, true);
+        c.choose_waypoint(
+            head,
+            Some((0, head + MqVec2::new(76., 24.))),
+            8.2,
+            &web,
+            true,
+        );
         targets.push(c.target_pos);
         assert!(c.thought.iter().any(|x| x.abs() > 0.001));
     }
@@ -203,6 +218,9 @@ impl Crawler {
             brain,
             brain_tick: 0,
             thought: [0.; HIDDEN],
+            voice_id: NEXT_VOICE_ID.fetch_add(1, Ordering::Relaxed),
+            ear_memory: EarMemory::default(),
+            last_speaker: None,
             heard: None,
             pending_chime: None,
             pending_hear: None,
@@ -339,14 +357,19 @@ impl Crawler {
         self.pending_chime = Some(pulse);
     }
 
-    fn hear(&mut self, notes: [f32; 3], dist: f32) -> Option<Heard> {
-        let heard = Heard::from_notes(notes, dist)?;
+    fn hear(&mut self, speaker: u64, phrase: phoneme::Phrase, dist: f32) -> Option<(Heard, Echo)> {
+        let heard = Heard::from_notes(phrase.notes, dist)?;
+        let echo =
+            self.ear_memory
+                .receive(speaker, heard, phrase.spacing_ms, self.profile.age_seconds);
+        self.last_speaker = Some(speaker);
+        self.thought = self.brain.listen(self.thought, heard, echo);
         self.heard = Some((heard, 2.6));
         self.last_heard = Some((heard.cue, 3.0));
         if self.guided_for <= 0.0 {
             self.wander_timer = self.wander_timer.min(0.45);
         }
-        Some(heard)
+        Some((heard, echo))
     }
 
     fn tick_signals(&mut self, dt: f32) {
@@ -364,12 +387,12 @@ impl Crawler {
                 self.heard = None;
             }
         }
-        if let Some((notes, distance, remaining)) = self.pending_hear {
+        if let Some((speaker, phrase, distance, remaining)) = self.pending_hear {
             if remaining <= dt {
                 self.pending_hear = None;
-                self.hear(notes, distance);
+                self.hear(speaker, phrase, distance);
             } else {
-                self.pending_hear = Some((notes, distance, remaining - dt));
+                self.pending_hear = Some((speaker, phrase, distance, remaining - dt));
             }
         }
         if let Some(mut pulse) = self.pending_chime.take() {
@@ -393,10 +416,37 @@ impl Crawler {
         self.brain.intent_wiring(self.intent)
     }
 
+    pub(crate) fn voice_id(&self) -> u64 {
+        self.voice_id
+    }
+
+    pub(crate) fn remembered_voice(&self) -> Echo {
+        self.last_speaker.map_or(Echo::default(), |id| {
+            self.ear_memory.recall(id, self.profile.age_seconds)
+        })
+    }
+
+    pub(crate) fn preferred_peer(&self, peers: &[PeerPosition]) -> Option<PeerPosition> {
+        let origin = self.head_pos();
+        peers
+            .iter()
+            .copied()
+            .filter(|(id, p)| *id != self.voice_id && origin.distance(*p) <= 460.)
+            .min_by(|a, b| {
+                let score = |&(id, pos): &PeerPosition| {
+                    let echo = self.ear_memory.recall(id, self.profile.age_seconds);
+                    origin.distance(pos)
+                        - 86. * echo.familiarity
+                        - 24. * echo.channels[Cue::Invite.index()]
+                };
+                score(a).total_cmp(&score(b))
+            })
+    }
+
     fn choose_waypoint(
         &mut self,
         head: MqVec2,
-        peer: Option<MqVec2>,
+        peer: Option<PeerPosition>,
         current_speed: f32,
         web: &KnowledgeWeb,
         allowed: bool,
@@ -419,21 +469,28 @@ impl Crawler {
                         .iter()
                         .any(|name| name.eq_ignore_ascii_case(&word.clean_word))
             });
-        let choice = self.brain.choose_heard(
+        let echo = peer.map_or_else(
+            || self.remembered_voice(),
+            |(id, _)| self.ear_memory.recall(id, self.profile.age_seconds),
+        );
+        let choice = self.brain.choose_listening(
             self.profile.age_seconds,
             self.profile.personality,
             Opportunity {
                 words: len > 0,
                 familiar: familiar.is_some(),
-                neighbor_distance: peer.map(|pos| head.distance(pos)),
+                neighbor_distance: peer.map(|(_, pos)| head.distance(pos)),
                 current_speed,
             },
             self.intent,
             self.brain_tick,
-            self.heard.map(|(mut cue, left)| {
-                cue.strength *= (left / 2.6).clamp(0.0, 1.0);
-                cue
-            }),
+            AuditoryContext {
+                heard: self.heard.map(|(mut cue, left)| {
+                    cue.strength *= (left / 2.6).clamp(0.0, 1.0);
+                    cue
+                }),
+                echo,
+            },
         );
         self.brain_tick = self.brain_tick.wrapping_add(1);
         self.thought = choice.hidden;
@@ -454,7 +511,7 @@ impl Crawler {
                     })
                     .map_or(suggested, |word| word.home_pos + heading * 38.)
             }
-            Intent::Socialize => peer.map_or(head, |pos| {
+            Intent::Socialize => peer.map_or(head, |(_, pos)| {
                 to_mq(approach_edge(to_core(head), to_core(pos), self.genome.seed))
             }),
             Intent::Rest => head,
@@ -476,7 +533,7 @@ impl Crawler {
         camera_half_width: f32,
         ambient_flow: MqVec2,
         knowledge_interaction: bool,
-        nearest_peer: Option<MqVec2>,
+        nearest_peer: Option<PeerPosition>,
     ) {
         let dt_c = dt.min(0.033);
         self.tick_signals(dt_c);
@@ -1297,18 +1354,24 @@ fn exchange_tones(
     audio: &SoundEngine,
 ) {
     let cue = a.brain.sound_cue(a.intent, a.thought);
-    let call = phoneme::compose(&a.genome, cue, a.thought[2]);
+    let partner = a.ear_memory.recall(b.voice_id, a.profile.age_seconds);
+    let call = partner.sync_pulse(phoneme::compose(&a.genome, cue, a.thought[2]));
     a.pulse_phrase(cue, call, 0.0);
     let reply = b
-        .hear(call.notes, dist)
-        .and_then(|heard| phoneme::answer(heard, b.intent, b.thought[4]))
-        .map(|cue| {
-            let phrase = phoneme::compose(&b.genome, cue, b.thought[4]);
+        .hear(a.voice_id, call, dist)
+        .and_then(|(heard, echo)| {
+            b.brain
+                .sing_back(heard, b.intent, b.thought, echo)
+                .map(|cue| (cue, echo))
+        })
+        .map(|(cue, echo)| {
+            let phrase = echo.sync_pulse(phoneme::compose(&b.genome, cue, b.thought[4]));
             // The answer is sampled by the first creature's listener, too.
             let starts = (2 * call.spacing_ms + 225) as f32 / 1000.;
             b.pulse_phrase(cue, phrase, starts);
             a.pending_hear = Some((
-                phrase.notes,
+                b.voice_id,
+                phrase,
                 dist,
                 starts + phrase.spacing_ms as f32 * 0.002,
             ));
@@ -1330,6 +1393,12 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) {
     ];
     let mut calls = Vec::new();
     crate::audio::capture_brush(path, |audio, frame, rate| {
+        if frame.is_multiple_of(rate / 100) {
+            for crawler in [&mut a, &mut b] {
+                crawler.tick_signals(0.01);
+                crawler.profile.age_seconds += 0.01;
+            }
+        }
         let start = rate / 3;
         let spacing = rate * 13 / 10;
         if frame >= start && (frame - start).is_multiple_of(spacing) {
@@ -1350,6 +1419,8 @@ pub(crate) fn capture_tone_exchange(path: &std::path::Path) {
     assert_eq!(calls.len(), exchanges.len());
     assert!(calls.iter().all(|(call, heard, _)| call == heard));
     assert_eq!(calls[2].2, Cue::Settle);
+    assert_eq!(a.remembered_voice().meetings, 3);
+    assert_eq!(b.remembered_voice().meetings, 3);
 }
 
 #[cfg(test)]
@@ -1389,11 +1460,64 @@ mod tests {
         let mut c = Crawler::from_seed(142, MqVec2::ZERO);
         let destination = MqVec2::new(80., 30.);
         c.guide_to(destination);
-        assert!(c.hear(Cue::Invite.encode(220.), 100.).is_some());
+        let phrase = phoneme::compose(&c.genome, Cue::Invite, 0.);
+        assert!(c.hear(2, phrase, 100.).is_some());
         assert_eq!(c.target_pos, destination);
         assert!(!c.ready_for_autonomy());
         c.tick_signals(3.1);
         assert!(c.heard.is_none() && c.last_heard.is_none());
-        assert!(c.hear(Cue::Invite.encode(220.), 300.).is_none());
+        assert!(c.hear(4, phrase, 300.).is_none());
+        assert_eq!(c.ear_memory.recall(4, c.profile.age_seconds).meetings, 0);
+    }
+
+    #[test]
+    fn familiar_caller_changes_attention_and_reply_without_confusing_duplicate_dna() {
+        let mut listener = Crawler::from_seed(142, MqVec2::ZERO);
+        let caller = Crawler::from_seed(711, MqVec2::ZERO);
+        let stranger = Crawler::from_seed(711, MqVec2::ZERO);
+        assert_ne!(caller.voice_id, stranger.voice_id);
+        let origin = listener.head_pos();
+        let peer_positions = [
+            (caller.voice_id, origin + MqVec2::new(126., 0.)),
+            (stranger.voice_id, origin + MqVec2::new(100., 0.)),
+        ];
+        assert_eq!(
+            listener.preferred_peer(&peer_positions).unwrap().0,
+            stranger.voice_id
+        );
+        let phrase = phoneme::compose(&caller.genome, Cue::Invite, 0.3);
+        let (heard, first) = listener.hear(caller.voice_id, phrase, 90.).unwrap();
+        let quiet = [0.; HIDDEN];
+        assert_eq!(
+            listener.brain.sing_back(heard, Intent::Drift, quiet, first),
+            Some(Cue::Greet)
+        );
+        for t in [4., 8., 12., 16., 20.] {
+            listener.profile.age_seconds = t;
+            listener.hear(caller.voice_id, phrase, 90.).unwrap();
+        }
+        let repeat = listener.remembered_voice();
+        assert_eq!(repeat.meetings, 6);
+        assert_eq!(
+            listener.preferred_peer(&peer_positions).unwrap().0,
+            caller.voice_id
+        );
+        assert_eq!(
+            listener
+                .brain
+                .sing_back(heard, Intent::Drift, quiet, repeat),
+            Some(Cue::Invite)
+        );
+        assert_eq!(
+            listener
+                .brain
+                .sing_back(heard, Intent::Drift, listener.thought, repeat),
+            Some(Cue::Invite)
+        );
+        listener.profile.age_seconds = 53.;
+        assert_eq!(
+            listener.preferred_peer(&peer_positions).unwrap().0,
+            stranger.voice_id
+        );
     }
 }

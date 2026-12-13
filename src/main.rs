@@ -970,9 +970,9 @@ async fn main() {
         web.update_words(dt, mouse_world, mouse_vel);
 
         // Snapshot positions first so peer choice does not depend on update order.
-        let mut positions = [Vec2::ZERO; 8];
+        let mut positions = [(0, Vec2::ZERO); 8];
         for (slot, crawler) in positions.iter_mut().zip(&crawlers) {
-            *slot = crawler.head_pos();
+            *slot = (crawler.voice_id(), crawler.head_pos());
         }
         let positions = &positions[..crawlers.len().min(positions.len())];
         for (i, crawler) in crawlers.iter_mut().enumerate() {
@@ -988,15 +988,7 @@ async fn main() {
                 noema_core::Vec2::new(habitat_sample.x, habitat_sample.y),
                 habitat_time,
             );
-            let peer = positions
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| *j != i)
-                .min_by(|(_, a), (_, b)| {
-                    a.distance_squared(habitat_sample)
-                        .total_cmp(&b.distance_squared(habitat_sample))
-                })
-                .map(|(_, pos)| *pos);
+            let peer = crawler.preferred_peer(positions);
             crawler.update(
                 dt,
                 mouse_world,

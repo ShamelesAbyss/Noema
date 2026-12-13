@@ -177,3 +177,21 @@ Companions can encode three local signals as interval patterns: a greeting, an i
 Existing sonic DNA and the selected body chamber vary the register, timing and FM color. Calls light the actual chamber and its playable points; the answering body pulses in time with its scheduled notes. Each phrase is bounded to three notes and both speakers use one audio queue entry, respecting mute and volume. The existing native duets still occur between certain encounters. Sound and light are coupled to the behavior; muting only the audio does not prevent the creatures from hearing each other internally. Manual waypoints still win. No new DNA/save fields or browser permissions.
 
 Use `noema --capture-tone-exchange <file.wav>` to capture the production contact route with three handoff situations. The software fixture verifies that heard cues match encoded tones and that a resting listener answers with a settling cue.
+
+### Resonant Memory
+
+A call immediately changes the listener's hidden activations, and its voice
+projection uses that fresh state when deciding how to respond. Valid calls
+leave up to four session-local traces. Repeated calls from the same creature
+reinforce familiarity and preserve the recent mix of call types and the
+partner's pulse. Traces fade over 32 simulated seconds; memory does not
+identify two identical genomes as the same individual.
+
+Familiarity can shift a social waypoint toward the caller instead of a nearer
+stranger, but only while the caller is in range. Remembered invites or settling
+tones can also influence the next feasible intent. A reply can adopt part of a
+familiar partner's rhythm while retaining its own pitch intervals, timbre and
+body chamber. Inspector (V) shows the latest remembered voice's call count,
+current familiarity and learned spacing. Manual guidance stays in charge.
+This is bounded simulated memory, not training, human speech or a network
+protocol. No saved-DNA format changes.

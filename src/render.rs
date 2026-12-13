@@ -1258,6 +1258,22 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
         );
         cy += 15.0;
     }
+    let echo = crawler.remembered_voice();
+    if cy + 14.0 < y + panel_h && echo.meetings > 0 {
+        draw_text(
+            format!(
+                "ECHO / {} calls / bond {:.0}% / {:.0} ms",
+                echo.meetings,
+                echo.familiarity * 100.,
+                echo.pulse_ms
+            ),
+            x + 14.0,
+            cy + 2.0,
+            12.0,
+            Color::new(0.83, 0.73, 1.0, 1.0),
+        );
+        cy += 15.0;
+    }
     cy += 6.0;
     draw_text(
         "MODULAR CAPABILITIES:",
