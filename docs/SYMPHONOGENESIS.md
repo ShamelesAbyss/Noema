@@ -428,3 +428,24 @@ That control is why this score must not replace provenance, trigger trust, or be
 written into Refrain. Real worlds may have more collisions or mixtures. The
 experiment does not estimate unknown pitch/onset marks, listen to a microphone,
 or alter live Sanctuary behavior.
+
+### Harbor: an invitation that leaves space
+
+Accord still requires mutual encounter evidence, proximity, and two creatures
+that are already socializing rather than following a user waypoint. Equal
+evidence now breaks ties by persistent specimen identity rather than temporary
+audio handles. Matching does not infer identity from Glass Ear or from DNA.
+
+The pull uses the current relative velocity along the line between the solved
+heads. It adds equal and opposite nudges, tapering near 128 world units; at
+158 units, for example, its budget is 24 world units/second of relative closing
+speed. It adds nothing if existing motion is already at or above that budget.
+It never brakes existing motion, steers sideways, or guarantees collision
+avoidance; terrain, movement, and the existing personal-space system can
+independently change the next step.
+
+`noema --capture-harbor NEW_DIR` uses an isolated synthetic save. Its test
+reverses collection order, reloads with fresh audio handles, and verifies the
+same partner is selected among identical-genome candidates with equal evidence.
+It also measures the same force law at the closing-speed boundary without
+claiming a full-trajectory benchmark.

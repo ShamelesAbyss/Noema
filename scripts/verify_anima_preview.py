@@ -379,6 +379,13 @@ assert refrain["schema"] == "noema.refrain.v1"
 assert [refrain[k] for k in ("one_way_links","before_restart_links","after_restart_links","after_expiry_links")] == [0,1,1,0]
 assert refrain["fresh_routing_handles"] and not refrain["transient_hearing_restored"]
 assert refrain["same_dna_control_velocity"] == 0 and 0.22 < refrain["restored_strength"] <= 0.48
+harbor = json.loads((capture / "symphony-harbor.json").read_bytes())
+assert harbor["schema"] == "noema.harbor.v1"
+assert harbor["tie_stable_after_restart_and_order_reversal"] and harbor["new_voice_handles"]
+assert 0.2 < harbor["resting_pull"] < 0.6
+assert abs(harbor["resting_pull"] - harbor["reopened_pull"]) < 1e-5
+assert harbor["already_closing_links"] == harbor["lateral_impulse"] == 0
+assert harbor["projected_closing_speed_before"] < harbor["new_projected_closing_speed"] <= harbor["closing_budget"] < harbor["old_projected_closing_speed"]
 voices = json.loads((capture / "symphony-voiceprint.json").read_bytes())
 assert voices["schema"] == "noema.voiceprint.v1"
 assert voices["correct"] >= 12 and voices["wrong"] == 0
@@ -407,7 +414,7 @@ files = sorted([*review.glob("NOEMA-Anima-*"), *capture.glob("*.png"),
                 capture / "symphony-motor-pulse.json", capture / "symphony-studies.noema-study",
                 capture / "symphony-aural-field.json", capture / "symphony-body-benchmark.json",
                 capture / "symphony-fm-assay.json", capture / "symphony-countervoice.json", capture / "symphony-local-turns.json",
-                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", capture / "symphony-voiceprint.json", *portraits, *genomes, brush])
+                capture / "symphony-local-turns.wav", capture / "symphony-accord.json", capture / "symphony-refrain.json", capture / "symphony-voiceprint.json", capture / "symphony-harbor.json", *portraits, *genomes, brush])
 asset_rows = [
     {"path": path.relative_to(review).as_posix(), "bytes": path.stat().st_size,
      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

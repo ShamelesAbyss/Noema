@@ -1559,7 +1559,8 @@ pub(crate) fn advance_accord(crawlers: &mut [Crawler], dt: f32) -> [Option<Accor
             for (from, to) in [(a, b), (b, a)] {
                 if picks[from].is_none_or(|(prev, old)| {
                     strength > old
-                        || (strength == old && crawlers[to].voice_id < crawlers[prev].voice_id)
+                        || (strength == old
+                            && crawlers[to].individual_id < crawlers[prev].individual_id)
                 }) {
                     picks[from] = Some((to, strength));
                 }
@@ -1577,8 +1578,10 @@ pub(crate) fn advance_accord(crawlers: &mut [Crawler], dt: f32) -> [Option<Accor
         let head_a = crawlers[a].head_pos();
         let head_b = crawlers[b].head_pos();
         let delta = head_b - head_a;
-        let separation = ((delta.length() - 128.) / 60.).clamp(0., 1.);
-        let correction = delta.normalize_or_zero() * (scale * separation * strength);
+        let correction = harbor_pull(delta, crawlers[a].vel, crawlers[b].vel, scale, strength);
+        if correction == MqVec2::ZERO {
+            continue;
+        }
         crawlers[a].vel += correction;
         crawlers[b].vel -= correction;
         links[a] = Some(AccordLink {
@@ -1588,6 +1591,24 @@ pub(crate) fn advance_accord(crawlers: &mut [Crawler], dt: f32) -> [Option<Accor
         });
     }
     links
+}
+
+/// Only budget the inward impulse Accord adds. Existing motion is not braked,
+/// and other steering and collision systems still own the world trajectory.
+fn harbor_pull(delta: MqVec2, left: MqVec2, right: MqVec2, scale: f32, strength: f32) -> MqVec2 {
+    let gap = delta.length();
+    if !(128. ..=310.).contains(&gap) || !left.is_finite() || !right.is_finite() {
+        return MqVec2::ZERO;
+    }
+    let axis = delta / gap;
+    let approach = (left - right).dot(axis);
+    if !approach.is_finite() {
+        return MqVec2::ZERO;
+    }
+    let room = ((gap - 128.) / 60.).clamp(0., 1.);
+    // Equal and opposite impulses change relative speed by twice this amount.
+    let budget = ((48. * room - approach) * 0.5).max(0.);
+    axis * (scale * room * strength).min(budget)
 }
 
 /// Coordinates peer-to-peer spatial awareness, harmonic encounters, and symbiotic filaments.
@@ -1907,6 +1928,103 @@ pub(crate) fn capture_refrain(out: &std::path::Path) {
     std::fs::write(
         out.join("symphony-refrain.json"),
         serde_json::to_vec_pretty(&data).unwrap(),
+    )
+    .unwrap();
+}
+
+fn harbor_witness(out: &std::path::Path) -> serde_json::Value {
+    // Same-DNA animals are deliberately symmetric in anatomy and height.
+    let make = |x| {
+        let mut c = Crawler::from_seed(334, MqVec2::new(x, 0.));
+        c.intent = Intent::Socialize;
+        c
+    };
+    let mut trio = [make(0.), make(180.), make(-180.)];
+    let ids = trio.each_ref().map(|c| c.individual_id);
+    for (index, known) in [(0, 1), (0, 2), (1, 0), (2, 0)] {
+        for age in [2., 5., 8.] {
+            trio[index]
+                .reply_evidence
+                .answered(ids[index], ids[known], age);
+        }
+        trio[index].profile.age_seconds = 8.;
+    }
+    let before = advance_accord(&mut trio, 0.033);
+    let expected = if ids[1] < ids[2] { 1 } else { 2 };
+    let partner = |peers: &[Crawler]| {
+        peers
+            .iter()
+            .position(|c| c.individual_id == ids[expected])
+            .unwrap()
+    };
+    let first_amount = trio[partner(&trio)].vel.length();
+    assert!(first_amount > 0.2 && before.iter().flatten().count() == 1);
+    assert_eq!(trio[3 - expected].vel, MqVec2::ZERO);
+
+    let store = crate::persistence::PersistenceStore::with_root(out.join("harbor-fixture-storage"));
+    let collection = crate::persistence::SavedCollection {
+        active_sanctuary: trio.iter().rev().map(Crawler::to_active).collect(),
+        ..Default::default()
+    };
+    store.save_collection(&collection).unwrap();
+    let mut reopened: Vec<_> = store
+        .load_collection()
+        .unwrap()
+        .active_sanctuary
+        .into_iter()
+        .zip([-180., 180., 0.])
+        .map(|(active, x)| {
+            let mut c = Crawler::from_active(active, MqVec2::new(x, 0.));
+            c.intent = Intent::Socialize;
+            c
+        })
+        .collect();
+    let after = advance_accord(&mut reopened, 0.033);
+    let reopened_amount = reopened[partner(&reopened)].vel.length();
+    assert!(after.iter().flatten().count() == 1 && (first_amount - reopened_amount).abs() < 1e-5);
+    let anchor = reopened
+        .iter()
+        .position(|c| c.individual_id == ids[0])
+        .unwrap();
+    let other = partner(&reopened);
+    let axis = (reopened[other].head_pos() - reopened[anchor].head_pos()).normalize_or_zero();
+    for c in &mut reopened {
+        c.vel = MqVec2::ZERO;
+    }
+    reopened[anchor].vel = axis * 40.;
+    reopened[other].vel = -axis * 40.;
+    let prior = reopened.iter().map(|c| c.vel).collect::<Vec<_>>();
+    let fast = advance_accord(&mut reopened, 0.033)
+        .iter()
+        .flatten()
+        .count();
+    assert!(fast == 0 && reopened.iter().zip(prior).all(|(c, v)| c.vel == v));
+
+    // A controlled projected-velocity boundary case, not a collision study.
+    let delta = MqVec2::new(158., 0.);
+    let almost = MqVec2::new(23.9, 19.);
+    let impulse = harbor_pull(delta, almost, MqVec2::ZERO, 36. * 0.033, 0.36);
+    let old = 2. * (36. * 0.033 * 0.5 * 0.36) + almost.x;
+    let new = 2. * impulse.x + almost.x;
+    serde_json::json!({
+        "schema": "noema.harbor.v1",
+        "tie_stable_after_restart_and_order_reversal": true,
+        "new_voice_handles": reopened.iter().all(|c| !trio.iter().any(|p| p.voice_id == c.voice_id)),
+        "resting_pull": first_amount,
+        "reopened_pull": reopened_amount,
+        "already_closing_links": fast,
+        "projected_closing_speed_before": almost.x,
+        "old_projected_closing_speed": old,
+        "new_projected_closing_speed": new,
+        "closing_budget": 24.,
+        "lateral_impulse": impulse.y,
+    })
+}
+
+pub(crate) fn capture_harbor(out: &std::path::Path) {
+    std::fs::write(
+        out.join("symphony-harbor.json"),
+        serde_json::to_vec_pretty(&harbor_witness(out)).unwrap(),
     )
     .unwrap();
 }
@@ -2468,6 +2586,30 @@ mod tests {
         c[1].guided_for = 0.;
         c[0].profile.age_seconds = 41.;
         assert!(advance_accord(&mut c, 0.033).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn harbor_limits_added_closing_speed_and_leaves_lateral_motion_alone() {
+        let gap = MqVec2::new(158., 0.);
+        let v = MqVec2::new(23.9, 100.);
+        let impulse = harbor_pull(gap, v, MqVec2::ZERO, 1.188, 0.36);
+        assert!(impulse.x > 0. && (v.x + 2. * impulse.x - 24.).abs() < 1e-5);
+        assert_eq!(impulse.y, 0.);
+        for speed in [24., 40., f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                harbor_pull(gap, MqVec2::new(speed, 0.), MqVec2::ZERO, 1., 0.4),
+                MqVec2::ZERO
+            );
+        }
+        assert_eq!(
+            harbor_pull(MqVec2::new(128., 0.), MqVec2::ZERO, MqVec2::ZERO, 1., 0.4),
+            MqVec2::ZERO
+        );
+        assert_eq!(
+            harbor_pull(MqVec2::new(311., 0.), MqVec2::ZERO, MqVec2::ZERO, 1., 0.4),
+            MqVec2::ZERO
+        );
+        assert!(harbor_pull(gap, MqVec2::new(-40., 0.), MqVec2::ZERO, 1., 0.4).x > 0.);
     }
 
     #[test]

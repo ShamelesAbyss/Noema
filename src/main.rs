@@ -75,6 +75,12 @@ async fn main() {
         voiceprint::capture(&path).expect("Write acoustic study without overwriting");
         return;
     }
+    if subcommand.as_deref() == Some("--capture-harbor") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
+        std::fs::create_dir(&path).expect("Create an isolated output directory");
+        creature::capture_harbor(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-refrain") {
         let path =
             std::path::PathBuf::from(args.next().expect("Supply an isolated output directory"));
@@ -1493,6 +1499,7 @@ async fn main() {
                     creature::capture_turn_floor(std::path::Path::new(out_dir));
                     creature::capture_accord(std::path::Path::new(out_dir));
                     creature::capture_refrain(std::path::Path::new(out_dir));
+                    creature::capture_harbor(std::path::Path::new(out_dir));
                     voiceprint::capture(
                         &std::path::Path::new(out_dir).join("symphony-voiceprint.json"),
                     )
