@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.12.0] — AETERNA · Listening Atlas
+
+- See the settled and upcoming music regions in the atlas, with a live dwell meter.
+- Adjust the optional score level and nature textures without changing creature voices or Garden preferences. Older settings keep the same sound.
+- Native Windows and Linux Atlas captures join the field kit.
+
 ## [0.11.0] — AETERNA · Intervals
 
 - Optional companion-led music in AETHERIUM: five quiet regional palettes follow the focused companion, not the camera. Short boundary crossings do not interrupt the current cue.
