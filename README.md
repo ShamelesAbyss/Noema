@@ -42,7 +42,7 @@ The original Wikipedia Sanctuary is still here. AETHERIUM opens an additional co
 
 On Windows, launch the EXE or extract the portable ZIP and run `noema.exe`. On Linux, extract the archive and run `./noema` in a graphical session with working OpenGL and ALSA runtime support. The browser package is loaded unpacked in Developer Mode; see the [extension guide](extension/README.md).
 
-**Shift+F10** opens AETHERIUM. **End** opens the atlas. **F** follows a companion. **F10** returns to Sanctuary. Start offline; Wikipedia fetches require an explicit search or topic selection.
+**Desktop opens offline in AETHERIUM.** **End** opens the atlas, **F** follows a companion, **Z** visits the Moonlit Garden, and **Alt+N** toggles the regional score (on for fresh installs; existing sound preferences are kept). **F10** enters the knowledge habitat; **Shift+F10** returns to AETHERIUM. **Tab** opens Wikipedia search and **P** requests a featured topic. **F2** shows audio output status; **M** mutes/unmutes and **Ctrl+M** reconnects if necessary and plays a test tone without overriding mute or master volume.
 
 ## AETERNA · The Moonlit Garden
 

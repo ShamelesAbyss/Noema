@@ -15,6 +15,7 @@ readme = "README.md"
 [dependencies]
 noema-core = { path = "crates/noema-core" }
 macroquad = "0.4"
+cpal = "0.15"
 rodio = { version = "0.17", default-features = false }
 rand = "0.8"
 ring = "0.17"

@@ -755,6 +755,7 @@ dependencies = [
 name = "noema"
 version = "0.14.0"
 dependencies = [
+ "cpal",
  "macroquad",
  "noema-core",
  "rand",

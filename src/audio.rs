@@ -1,14 +1,16 @@
 use crate::aeterna_audio::{Controls as AeternaControls, Soundscape};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample, Stream, StreamConfig};
 use noema_core::aetherium::echo::Strike;
 use noema_core::{Genome, SonicGenome, TimbreFamily};
-use rodio::{OutputStream, OutputStreamHandle, Source};
+use rodio::Source;
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug)]
 pub enum NodeSoundKind {
@@ -627,7 +629,7 @@ impl TactileSynthSource {
             } else {
                 self.meter_peak = self.meter_peak.max(bed_l.abs().max(bed_r.abs()) * vol);
                 self.meter_frames += 1;
-                if self.meter_frames == 441 {
+                if u32::from(self.meter_frames) == self.sample_rate / 100 {
                     meter.store(self.meter_peak.to_bits(), Ordering::Relaxed);
                     self.meter_peak = 0.0;
                     self.meter_frames = 0;
@@ -678,9 +680,98 @@ impl Source for TactileSynthSource {
     }
 }
 
+#[derive(Default)]
+struct OutputProbe {
+    callbacks: AtomicU32,
+    failed: std::sync::atomic::AtomicBool,
+    peak: AtomicU32,
+    test_requested: std::sync::atomic::AtomicBool,
+}
+
+fn write_device_frames<T: SizedSample + FromSample<f32>>(
+    output: &mut [T],
+    channels: usize,
+    mut next: impl FnMut() -> (f32, f32),
+) -> f32 {
+    let mut peak: f32 = 0.0;
+    for frame in output.chunks_mut(channels) {
+        let (left, right) = next();
+        if channels == 1 {
+            let mono = (left + right) * 0.5;
+            frame[0] = T::from_sample(mono);
+            peak = peak.max(mono.abs());
+        } else {
+            for (index, sample) in frame.iter_mut().enumerate() {
+                *sample = T::from_sample(match index {
+                    0 => left,
+                    1 => right,
+                    _ => 0.0,
+                });
+            }
+            peak = peak.max(left.abs()).max(right.abs());
+        }
+    }
+    peak
+}
+
+fn native_stream<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    mut synth: TactileSynthSource,
+    probe: Arc<OutputProbe>,
+) -> Result<Stream, cpal::BuildStreamError> {
+    let channels = usize::from(config.channels);
+    let rate = config.sample_rate.0;
+    let mut audition = 0;
+    let failures = Arc::clone(&probe);
+    device.build_output_stream(
+        config,
+        move |output: &mut [T], _| {
+            if probe.test_requested.swap(false, Ordering::Relaxed) {
+                audition = rate;
+            }
+            let peak = write_device_frames(output, channels, || {
+                let (left, right) = synth.synthesize_stereo_frame();
+                if audition == 0 {
+                    return (left, right);
+                }
+                let elapsed = 1.0 - audition as f32 / rate as f32;
+                audition -= 1;
+                if synth.muted {
+                    return (0., 0.);
+                }
+                let part = elapsed % 0.5;
+                let hz = if elapsed < 0.5 { 392. } else { 523.25 };
+                let envelope = (part / 0.025).min(1.) * ((0.5 - part) / 0.13).min(1.);
+                let tone = (part * hz * std::f32::consts::TAU).sin()
+                    * envelope
+                    * synth.master_volume
+                    * 0.23;
+                (
+                    (left + tone).clamp(-0.85, 0.85),
+                    (right + tone).clamp(-0.85, 0.85),
+                )
+            });
+            if !output.is_empty() {
+                probe.callbacks.fetch_add(1, Ordering::Relaxed);
+                probe.peak.store(peak.to_bits(), Ordering::Relaxed);
+            }
+        },
+        move |error| {
+            failures.failed.store(true, Ordering::Relaxed);
+            eprintln!("NOEMA audio callback error: {error}");
+        },
+        None,
+    )
+}
+
 pub struct SoundEngine {
-    _stream: Option<OutputStream>,
-    _handle: Option<OutputStreamHandle>,
+    stream: Option<Stream>,
+    output_probe: Arc<OutputProbe>,
+    output_detail: String,
+    callback_deadline: Option<Instant>,
+    stalled: bool,
+    last_callback: u32,
     tx: Option<SyncSender<AudioEvent>>,
     mood_tx: Option<SyncSender<AudioEvent>>,
     aeterna_controls: Cell<AeternaControls>,
@@ -691,36 +782,158 @@ pub struct SoundEngine {
 
 impl SoundEngine {
     pub fn new(master_volume: f32, muted: bool) -> Self {
-        let master_volume = finite_clamp(master_volume, 0.0, 1.0, 0.0);
-        let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
-        let (mood_tx, mood_rx) = mpsc::sync_channel(1);
-        if let Ok((stream, handle)) = OutputStream::try_default() {
-            let aeterna_meter = Arc::new(AtomicU32::new(0));
-            let mut source = TactileSynthSource::new(rx, mood_rx, muted, master_volume);
-            source.aeterna_meter = Some(Arc::clone(&aeterna_meter));
-            if handle.play_raw(source).is_ok() {
-                return Self {
-                    _stream: Some(stream),
-                    _handle: Some(handle),
-                    tx: Some(tx),
-                    mood_tx: Some(mood_tx),
-                    aeterna_controls: Cell::default(),
-                    aeterna_meter,
-                    muted,
-                    master_volume,
-                };
-            }
-        }
-        Self {
-            _stream: None,
-            _handle: None,
+        let mut engine = Self {
+            stream: None,
+            output_probe: Arc::default(),
+            output_detail: String::new(),
+            callback_deadline: None,
+            stalled: false,
+            last_callback: 0,
             tx: None,
             mood_tx: None,
             aeterna_controls: Cell::default(),
             aeterna_meter: Arc::default(),
             muted,
-            master_volume,
+            master_volume: finite_clamp(master_volume, 0.0, 1.0, 0.0),
+        };
+        engine.retry_output();
+        engine
+    }
+
+    fn open_output(&mut self) -> Result<(), String> {
+        let device = cpal::default_host()
+            .default_output_device()
+            .ok_or_else(|| "No system default output device".to_owned())?;
+        let supported = device
+            .default_output_config()
+            .map_err(|error| format!("No default audio format: {error}"))?;
+        let format = supported.sample_format();
+        let config: StreamConfig = supported.into();
+        if config.channels == 0 || !(8_000..=384_000).contains(&config.sample_rate.0) {
+            return Err("Unsupported device channel count or sample rate".into());
         }
+        let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+        let (mood_tx, mood_rx) = mpsc::sync_channel(1);
+        let probe = Arc::new(OutputProbe::default());
+        let mut synth = TactileSynthSource::new(rx, mood_rx, self.muted, self.master_volume);
+        let rate = config.sample_rate.0;
+        synth.sample_rate = rate;
+        synth.delay_l.resize((f64::from(rate) * 0.32) as usize, 0.);
+        synth.delay_r.resize((f64::from(rate) * 0.45) as usize, 0.);
+        synth.aeterna = Soundscape::new(rate);
+        synth.aeterna_controls = self.aeterna_controls.get();
+        synth.aeterna_meter = Some(Arc::clone(&self.aeterna_meter));
+        let stream = match format {
+            cpal::SampleFormat::F32 => {
+                native_stream::<f32>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::F64 => {
+                native_stream::<f64>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::I8 => {
+                native_stream::<i8>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::I16 => {
+                native_stream::<i16>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::I32 => {
+                native_stream::<i32>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::I64 => {
+                native_stream::<i64>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::U8 => {
+                native_stream::<u8>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::U16 => {
+                native_stream::<u16>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::U32 => {
+                native_stream::<u32>(&device, &config, synth, Arc::clone(&probe))
+            }
+            cpal::SampleFormat::U64 => {
+                native_stream::<u64>(&device, &config, synth, Arc::clone(&probe))
+            }
+            _ => return Err(format!("Unsupported audio device sample format {format:?}")),
+        }
+        .map_err(|error| format!("Could not open audio output: {error}"))?;
+        stream
+            .play()
+            .map_err(|error| format!("Could not start audio output: {error}"))?;
+        let name = device.name().unwrap_or_else(|_| "System default".into());
+        self.stream = Some(stream);
+        self.output_probe = probe;
+        self.output_detail = format!("{name} · {rate} Hz · {} ch · {format:?}", config.channels);
+        self.tx = Some(tx);
+        self.mood_tx = Some(mood_tx);
+        Ok(())
+    }
+
+    pub(crate) fn retry_output(&mut self) {
+        self.stream = None;
+        self.tx = None;
+        self.mood_tx = None;
+        self.aeterna_meter.store(0, Ordering::Relaxed);
+        self.output_probe = Arc::default();
+        self.last_callback = 0;
+        self.callback_deadline = Some(Instant::now() + Duration::from_secs(3));
+        self.stalled = false;
+        if let Err(error) = self.open_output() {
+            self.output_detail = error;
+            eprintln!("NOEMA audio: {}", self.output_detail);
+        }
+    }
+
+    /// Read callback liveness only. Reopen the device on explicit request;
+    /// some platform drivers may block while opening a device.
+    pub(crate) fn poll_output(&mut self) {
+        let callback = self.output_probe.callbacks.load(Ordering::Relaxed);
+        let now = Instant::now();
+        if callback != self.last_callback {
+            self.last_callback = callback;
+            self.callback_deadline = Some(now + Duration::from_secs(3));
+            self.stalled = false;
+        } else if self.stream.is_some() && self.callback_deadline.is_some_and(|when| now >= when) {
+            self.stalled = true;
+        }
+    }
+
+    /// Host smoke/diagnostic data. The peak is the most recent callback before
+    /// operating-system volume control, not a microphone reading.
+    pub(crate) fn output_probe(&self) -> (u32, f32) {
+        (
+            self.output_probe.callbacks.load(Ordering::Relaxed),
+            f32::from_bits(self.output_probe.peak.load(Ordering::Relaxed)),
+        )
+    }
+
+    pub(crate) fn output_status(&self) -> String {
+        if self.muted {
+            return "Muted in NOEMA".into();
+        }
+        if self.master_volume <= 0.001 {
+            return "NOEMA master volume is zero".into();
+        }
+        if self.stalled || self.output_probe.failed.load(Ordering::Relaxed) {
+            return format!("Audio interrupted · {}", self.output_detail);
+        }
+        if self.stream.is_none() {
+            return self.output_detail.clone();
+        }
+        if self.output_probe.callbacks.load(Ordering::Relaxed) == 0 {
+            return format!("Waiting for device callback · {}", self.output_detail);
+        }
+        format!("Output active · {}", self.output_detail)
+    }
+
+    pub(crate) fn test_output(&self) -> bool {
+        if self.muted || self.master_volume <= 0.001 || !self.output_available() {
+            return false;
+        }
+        self.output_probe
+            .test_requested
+            .store(true, Ordering::Relaxed);
+        true
     }
 
     pub fn play_genome_sound(
@@ -946,7 +1159,10 @@ impl SoundEngine {
     }
 
     pub(crate) fn output_available(&self) -> bool {
-        self.mood_tx.is_some()
+        self.stream.is_some()
+            && !self.stalled
+            && self.output_probe.callbacks.load(Ordering::Relaxed) != 0
+            && !self.output_probe.failed.load(Ordering::Relaxed)
     }
 
     /// Most recent procedural bed peak (before limiting, after master gain).
@@ -1168,8 +1384,12 @@ pub(crate) fn capture_brush(
     let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
     let (mood_tx, moods) = mpsc::sync_channel(1);
     let engine = SoundEngine {
-        _stream: None,
-        _handle: None,
+        stream: None,
+        output_probe: Arc::default(),
+        output_detail: String::new(),
+        callback_deadline: None,
+        stalled: false,
+        last_callback: 0,
         tx: Some(tx),
         mood_tx: Some(mood_tx),
         aeterna_controls: Cell::default(),
@@ -1441,6 +1661,59 @@ mod tests {
         assert!((100..14_000).contains(&peak));
     }
 
+    #[test]
+    fn native_frames_follow_device_format_and_channel_count() {
+        let mut mono = [0_i16; 2];
+        let peak = write_device_frames(&mut mono, 1, || (0.5, -0.25));
+        assert_eq!(peak, 0.125);
+        assert_eq!(mono, [4096; 2]);
+        let mut surround = [0_u16; 8];
+        let peak = write_device_frames(&mut surround, 4, || (0.5, -0.5));
+        assert_eq!(peak, 0.5);
+        assert_eq!(
+            surround,
+            [49152, 16384, 32768, 32768, 49152, 16384, 32768, 32768]
+        );
+    }
+
+    #[test]
+    #[ignore = "opens the system default audio device; use an isolated native test sink"]
+    fn native_output_callback_delivers_music_interaction_and_diagnostic_samples() {
+        use std::thread::sleep;
+        fn wait(mut predicate: impl FnMut() -> bool) {
+            let timeout = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < timeout {
+                if predicate() {
+                    return;
+                }
+                sleep(Duration::from_millis(1));
+            }
+            panic!("Did not observe expected native audio callback state");
+        }
+        let mut engine = SoundEngine::new(0.8, false);
+        wait(|| engine.output_available());
+        println!("{}", engine.output_status());
+        let peak = || engine.output_probe().1;
+        engine.play_genome_sound(NodeSoundKind::OcularCore, &signature(), 2, 0., 1.);
+        wait(|| peak() > 0.025);
+        sleep(Duration::from_secs(2));
+        let settings = crate::aeterna::GardenSettings {
+            playing: true,
+            ..Default::default()
+        };
+        engine.update_aeterna(true, settings);
+        engine.update_drone(&signature(), 0., 0.);
+        wait(|| engine.aeterna_level() > 0.004 && peak() > 0.004);
+        assert!(engine.test_output());
+        wait(|| peak() > 0.08);
+        engine.muted = true;
+        engine.update_drone(&signature(), 0., 0.);
+        wait(|| engine.output_probe().0 > 0 && engine.output_probe().1 == 0.);
+        assert!(!engine.test_output());
+        engine.retry_output();
+        wait(|| engine.output_available());
+    }
+
     fn signature() -> SonicGenome {
         SonicGenome {
             root_freq: 110.0,
@@ -1465,8 +1738,12 @@ mod tests {
         .unwrap();
         let (tx, rx) = mpsc::sync_channel(1);
         let mut engine = SoundEngine {
-            _stream: None,
-            _handle: None,
+            stream: None,
+            output_probe: Arc::default(),
+            output_detail: String::new(),
+            callback_deadline: None,
+            stalled: false,
+            last_callback: 0,
             tx: Some(tx),
             mood_tx: None,
             aeterna_controls: Cell::default(),
@@ -1513,8 +1790,12 @@ mod tests {
     fn anatomical_keys_ticks_and_membranes_form_three_distinct_native_voices() {
         let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
         let engine = SoundEngine {
-            _stream: None,
-            _handle: None,
+            stream: None,
+            output_probe: Arc::default(),
+            output_detail: String::new(),
+            callback_deadline: None,
+            stalled: false,
+            last_callback: 0,
             tx: Some(tx),
             mood_tx: None,
             aeterna_controls: Cell::default(),
@@ -1655,8 +1936,12 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         let (mood_tx, moods) = mpsc::sync_channel(1);
         let engine = SoundEngine {
-            _stream: None,
-            _handle: None,
+            stream: None,
+            output_probe: Arc::default(),
+            output_detail: String::new(),
+            callback_deadline: None,
+            stalled: false,
+            last_callback: 0,
             tx: Some(tx),
             mood_tx: Some(mood_tx),
             aeterna_controls: Cell::default(),
@@ -1755,8 +2040,12 @@ mod tests {
     fn locomotion_adds_a_quiet_pitched_voice_without_replacing_the_contact() {
         let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
         let engine = SoundEngine {
-            _stream: None,
-            _handle: None,
+            stream: None,
+            output_probe: Arc::default(),
+            output_detail: String::new(),
+            callback_deadline: None,
+            stalled: false,
+            last_callback: 0,
             tx: Some(tx),
             mood_tx: None,
             aeterna_controls: Cell::default(),

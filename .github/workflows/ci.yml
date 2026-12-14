@@ -29,6 +29,11 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run tests
         run: cargo test --locked --workspace --all-targets
+      - name: Verify native audio callback with an isolated ALSA sink
+        shell: bash
+        run: |
+          printf 'pcm.!default { type null }\n' > "$RUNNER_TEMP/noema-test-alsa.conf"
+          ALSA_CONFIG_PATH="$RUNNER_TEMP/noema-test-alsa.conf" cargo test --locked --bin noema audio::tests::native_output_callback_delivers_music_interaction_and_diagnostic_samples -- --exact --ignored --nocapture
 
   extension-parity:
     name: Browser extension genome parity
@@ -99,6 +104,12 @@ jobs:
           binary=target/release/noema
           if [ "$RUNNER_OS" = Windows ]; then binary=native-smoke/noema.exe; fi
           python scripts/verify_aeterna.py "$binary" aeterna-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-launch-${{ runner.os }}
+          path: aeterna-evidence-first-launch/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

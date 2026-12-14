@@ -761,7 +761,7 @@ pub fn hud(world: World, location: Vec2, clock: f32, width: f32) {
     draw_line(17., 17., w - 5., 17., 1., pigment(r, 0.76));
     draw_text(r.name(), 27., 41., 23., WHITE);
     draw_text(
-        format!("{phase}  /  End Atlas  /  PgDn Waystones  /  F10 Back"),
+        format!("{phase}  /  End Atlas  /  PgDn Waystones  /  F10 Knowledge"),
         27.,
         62.,
         15.,

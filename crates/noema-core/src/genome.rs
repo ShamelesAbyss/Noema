@@ -33,6 +33,7 @@ where
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeedSpec {
     HexSeed(u64),
+    Microfauna(crate::microfauna::Form, u64),
     FoundingId(u16),
 }
 
@@ -46,11 +47,21 @@ pub fn founding_seed(catalog_id: u16) -> u64 {
     SplitMix64::mix_u64(0x4E4F_454D_415F_3131_u64 ^ (clamped as u64))
 }
 
-/// Parses `0x...` hex seeds, bare 1-16 char hex strings, or `#1`..`#1111` founding IDs.
+/// Parses hex seeds, founding IDs, and explicit `micro:<form>:<hex>` seeds.
 pub fn parse_seed_input(input: &str) -> Result<SeedSpec, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("Enter a hex seed (0x...) or #1..#1111".to_string());
+    }
+    if let Some(rest) = trimmed.strip_prefix("micro:") {
+        let (label, seed) = rest
+            .split_once(':')
+            .ok_or_else(|| "Enter micro:<form>:<hex>".to_string())?;
+        let form = crate::microfauna::Form::PRISM
+            .into_iter()
+            .find(|form| form.label().eq_ignore_ascii_case(label))
+            .ok_or_else(|| "Unknown microfauna form".to_string())?;
+        return parse_hex_seed(seed).map(|value| SeedSpec::Microfauna(form, value));
     }
     if let Some(rest) = trimmed.strip_prefix('#') {
         let id: u16 = rest
@@ -63,6 +74,10 @@ pub fn parse_seed_input(input: &str) -> Result<SeedSpec, String> {
         return Ok(SeedSpec::FoundingId(id));
     }
 
+    parse_hex_seed(trimmed).map(SeedSpec::HexSeed)
+}
+
+fn parse_hex_seed(trimmed: &str) -> Result<u64, String> {
     let hex_body = trimmed
         .strip_prefix("0x")
         .or_else(|| trimmed.strip_prefix("0X"))
@@ -71,9 +86,8 @@ pub fn parse_seed_input(input: &str) -> Result<SeedSpec, String> {
     if hex_body.is_empty() || hex_body.len() > 16 {
         return Err("Hex seed must be 1 to 16 hexadecimal digits".to_string());
     }
-    let val = u64::from_str_radix(hex_body, 16)
-        .map_err(|_| "Invalid hexadecimal characters in seed".to_string())?;
-    Ok(SeedSpec::HexSeed(val))
+    u64::from_str_radix(hex_body, 16)
+        .map_err(|_| "Invalid hexadecimal characters in seed".to_string())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

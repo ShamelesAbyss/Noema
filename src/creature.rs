@@ -235,6 +235,34 @@ impl Crawler {
         Self::from_genome_and_profile((seed as usize).max(1), genome, profile, spawn_pos)
     }
 
+    pub(crate) fn emerge(seed: u64, spawn_pos: MqVec2) -> Self {
+        Self::from_microfauna(
+            noema_core::microfauna::Form::for_emergence(seed),
+            seed,
+            spawn_pos,
+        )
+    }
+
+    pub(crate) fn from_microfauna(
+        form: noema_core::microfauna::Form,
+        seed: u64,
+        spawn_pos: MqVec2,
+    ) -> Self {
+        let genome = form.generate(seed);
+        let profile = OrganismProfile::new_for_genome(&genome, unix_timestamp_now());
+        Self::from_genome_and_profile((seed as usize).max(1), genome, profile, spawn_pos)
+    }
+
+    /// Emit an explicit form seed only when it reconstructs the entire genome.
+    pub(crate) fn copy_seed(&self) -> String {
+        if let Some(form) = noema_core::microfauna::Form::identify(&self.genome) {
+            if form.generate(self.genome.seed) == self.genome {
+                return format!("micro:{}:{}", form.label(), self.hex_seed());
+            }
+        }
+        self.hex_seed()
+    }
+
     pub(crate) fn descendant(
         parent: &Genome,
         mate: &Genome,

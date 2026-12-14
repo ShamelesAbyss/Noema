@@ -409,6 +409,14 @@ async fn main() {
         }
         return;
     }
+    let first_launch_probe = (subcommand.as_deref() == Some("--verify-first-launch")).then(|| {
+        let out = std::path::PathBuf::from(
+            args.next()
+                .expect("Supply a new first-launch evidence directory"),
+        );
+        std::fs::create_dir(&out).expect("Create an isolated first-launch evidence directory");
+        out
+    });
     let capture_demo_dir = parse_capture_demo_arg();
     if let Some(dir) = &capture_demo_dir {
         std::fs::create_dir_all(dir).expect("Set up native capture");
@@ -423,6 +431,9 @@ async fn main() {
         .map_or_else(PersistenceStore::new, |dir| {
             PersistenceStore::with_root(std::path::Path::new(dir).join("isolated-noema-data"))
         });
+    let store = first_launch_probe.as_ref().map_or(store, |dir| {
+        PersistenceStore::with_root(dir.join("isolated-noema-data"))
+    });
     let mut settings = store.load_settings();
     let (mut collection, mut storage_warning) = match store.load_collection() {
         Ok(collection) => (collection, None),
@@ -462,10 +473,15 @@ async fn main() {
                 Crawler::from_active(active.clone(), offset)
             })
             .collect()
-    } else {
+    } else if capture_demo_dir.is_some() {
         vec![
             Crawler::from_catalog_id(7, Vec2::new(-120.0, -130.0)),
             Crawler::from_seed(0x7E9C_4A1F_82B6_D305, Vec2::new(110.0, -70.0)),
+        ]
+    } else {
+        vec![
+            Crawler::from_microfauna(Form::Ant, 0x3D18_C409_E5A2_6F11, Vec2::new(-120.0, -130.0)),
+            Crawler::from_microfauna(Form::Moth, 0x7E9C_4A1F_82B6_D305, Vec2::new(110.0, -70.0)),
         ]
     };
 
@@ -493,7 +509,10 @@ async fn main() {
     };
     let mut habitat_time = 0.0_f32;
     let mut pelagic_view = false;
-    let mut world_mode = false;
+    // The normal desktop launch belongs to the inhabited world, not the
+    // historical Wikipedia exhibition. Its dedicated evidence capture is unchanged.
+    let mut world_mode = capture_demo_dir.is_none();
+    navigation.open_world = world_mode;
     let mut region_sound = region_sound::RegionSound::default();
     let mut show_world_map = false;
     let (mut world_memory, mut world_warning) = match store.load_aetherium() {
@@ -512,7 +531,7 @@ async fn main() {
     };
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
-    let mut terrain = None;
+    let mut terrain = world_mode.then(aetherium::Terrain::new);
     let atlas = aetherium::Atlas::new(aetherium);
     let mut atlas_recorder = aetherium::history::Recorder::default();
     let mut cathedral_trace: Option<(noema_core::aetherium::echo::Strike, f32)> = None;
@@ -532,12 +551,38 @@ async fn main() {
     let mut show_gallery = false;
     let mut show_lineage = false;
     let mut show_settings = false;
-    let mut toast_message = String::from("Sanctuary online | H: observation · Z: Moonlit Garden");
+    let mut toast_message = String::from("Welcome to Aetherium");
+    let mut first_launch_frames = 0;
+    let mut pending_sound_test = None;
     let mut toast_timer: f32 = 4.5;
     let mut autosave_timer: f32 = 0.0;
 
     loop {
         let mut capture_requested = false;
+        let started_in_world = world_mode;
+        audio.poll_output();
+        if modal == ModalInput::None && memory_room.is_none() && is_key_pressed(KeyCode::M) {
+            if is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) {
+                if !audio.output_available() {
+                    audio.retry_output();
+                }
+                pending_sound_test =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                show_settings = garden.is_none();
+                garden_listening = garden.is_some();
+            } else {
+                audio.muted = !audio.muted;
+                settings.muted = audio.muted;
+                if let Err(error) = store.save_settings(&settings) {
+                    storage_warning = Some(error);
+                }
+            }
+        }
+        if let Some(deadline) = pending_sound_test {
+            if audio.test_output() || std::time::Instant::now() >= deadline {
+                pending_sound_test = None;
+            }
+        }
         let frame_time = get_frame_time();
         frame_meter.observe(frame_time);
         let dt = frame_time.min(0.04);
@@ -646,6 +691,7 @@ async fn main() {
             view.draw(viewport, config, audio.aeterna_level());
             if garden_listening {
                 aeterna::listening_panel(viewport, config);
+                draw_audio_controls(&audio, viewport);
             } else {
                 aeterna::listening_hint(viewport);
             }
@@ -738,13 +784,19 @@ async fn main() {
                 && is_key_pressed(KeyCode::V)
             {
                 if let Ok(clip) = read_from_clipboard() {
-                    modal_buffer = clip.chars().take(24).collect();
+                    modal_buffer = clip.chars().take(48).collect();
                 }
             }
             if is_key_pressed(KeyCode::Enter) {
                 match modal {
                     ModalInput::WikiSearch => {
                         if !modal_buffer.trim().is_empty() {
+                            open_knowledge_habitat(
+                                &mut world_mode,
+                                &mut pelagic_view,
+                                &mut show_world_map,
+                                &mut navigation,
+                            );
                             web.bridge.request_topic(&modal_buffer);
                         }
                     }
@@ -770,6 +822,14 @@ async fn main() {
                             };
                             toast_message =
                                 format!("Regenerated {}", crawlers[focal_idx].hex_seed());
+                            toast_timer = 4.0;
+                        }
+                        Ok(SeedSpec::Microfauna(form, seed)) => {
+                            crawlers[focal_idx].release_all_tethers(&mut web);
+                            let pos = crawlers[focal_idx].head_pos();
+                            crawlers[focal_idx] = Crawler::from_microfauna(form, seed, pos);
+                            toast_message =
+                                format!("Regenerated {}", crawlers[focal_idx].copy_seed());
                             toast_timer = 4.0;
                         }
                         Ok(SeedSpec::FoundingId(id)) => {
@@ -840,9 +900,13 @@ async fn main() {
                         crawler.release_all_tethers(&mut web);
                     }
                     if let Some(page) = trail.entries().get(chart_focus).cloned() {
+                        open_knowledge_habitat(
+                            &mut world_mode,
+                            &mut pelagic_view,
+                            &mut show_world_map,
+                            &mut navigation,
+                        );
                         web.open_cached(page, &mut lexicon);
-                        navigation.chapter();
-                        pelagic_view = false;
                         show_chart = false;
                     }
                 }
@@ -919,17 +983,17 @@ async fn main() {
                 let seed: u64 = rng.gen();
                 if shift && crawlers.len() < settings.max_organisms {
                     let pos = crawlers[focal_idx].head_pos() + Vec2::new(110.0, 50.0);
-                    crawlers.push(Crawler::from_seed(seed, pos));
+                    crawlers.push(Crawler::emerge(seed, pos));
                     focal_idx = crawlers.len() - 1;
                 } else {
                     crawlers[focal_idx].release_all_tethers(&mut web);
                     let pos = crawlers[focal_idx].head_pos();
-                    crawlers[focal_idx] = Crawler::from_seed(seed, pos);
+                    crawlers[focal_idx] = Crawler::emerge(seed, pos);
                 }
                 toast_message = format!(
                     "Emerged {} ({})",
                     crawlers[focal_idx].display_name(),
-                    crawlers[focal_idx].hex_seed()
+                    crawlers[focal_idx].copy_seed()
                 );
                 toast_timer = 3.8;
             }
@@ -967,7 +1031,7 @@ async fn main() {
             }
 
             if is_key_pressed(KeyCode::C) {
-                let hex = crawlers[focal_idx].hex_seed();
+                let hex = crawlers[focal_idx].copy_seed();
                 match copy_to_clipboard(&hex) {
                     Ok(()) => toast_message = format!("Copied seed {hex} to clipboard"),
                     Err(e) => toast_message = format!("Seed: {hex} ({e})"),
@@ -1219,7 +1283,7 @@ async fn main() {
                 } else if crawlers.len() < settings.max_organisms {
                     let mut rng = ::rand::thread_rng();
                     let pos = crawlers[focal_idx].head_pos() + Vec2::new(120.0, -40.0);
-                    crawlers.push(Crawler::from_seed(rng.gen(), pos));
+                    crawlers.push(Crawler::emerge(rng.gen(), pos));
                     focal_idx = crawlers.len() - 1;
                     toast_message = format!("Sanctuary population: {}", crawlers.len());
                     toast_timer = 3.0;
@@ -1306,6 +1370,12 @@ async fn main() {
                 toast_timer = 4.0;
             }
             if is_key_pressed(KeyCode::P) {
+                open_knowledge_habitat(
+                    &mut world_mode,
+                    &mut pelagic_view,
+                    &mut show_world_map,
+                    &mut navigation,
+                );
                 for c in &mut crawlers {
                     c.release_all_tethers(&mut web);
                 }
@@ -1339,11 +1409,8 @@ async fn main() {
                         |problem| format!("AETHERIUM in-memory only: {problem}"),
                     );
                 } else {
-                    if let Err(error) = store.save_aetherium(&world_memory) {
-                        world_warning = Some(error);
-                    }
                     navigation.home();
-                    toast_message = "Sanctuary restored".into();
+                    toast_message = "Knowledge habitat | Shift+F10 returns to Aetherium".into();
                 }
                 for c in &mut crawlers {
                     c.release_all_tethers(&mut web);
@@ -1389,13 +1456,12 @@ async fn main() {
                         .filter(|_| world_memory.has_site(stone.id))
                         .cloned()
                     {
-                        if let Err(error) = store.save_aetherium(&world_memory) {
-                            world_warning = Some(error);
-                        }
-                        world_mode = false;
-                        pelagic_view = false;
-                        navigation.open_world = false;
-                        navigation.chapter();
+                        open_knowledge_habitat(
+                            &mut world_mode,
+                            &mut pelagic_view,
+                            &mut show_world_map,
+                            &mut navigation,
+                        );
                         stone_route = None;
                         web.open_cached(page, &mut lexicon);
                         toast_message =
@@ -1415,8 +1481,13 @@ async fn main() {
                     }
                     let origin = page.arrived_from.as_deref().unwrap_or("first discovery");
                     toast_message = format!("Offline trail: {} | from {origin}", page.title);
+                    open_knowledge_habitat(
+                        &mut world_mode,
+                        &mut pelagic_view,
+                        &mut show_world_map,
+                        &mut navigation,
+                    );
                     web.open_cached(page, &mut lexicon);
-                    navigation.chapter();
                 } else {
                     toast_message =
                         "No offline discoveries yet. Try a Wikipedia search with Tab.".into();
@@ -1425,11 +1496,6 @@ async fn main() {
             }
             if is_key_pressed(KeyCode::O) && web.has_article {
                 open_url_in_browser(&web.current_title);
-            }
-            if is_key_pressed(KeyCode::M) {
-                audio.muted = !audio.muted;
-                settings.muted = audio.muted;
-                let _ = store.save_settings(&settings);
             }
             if is_key_pressed(KeyCode::Tab) {
                 modal = ModalInput::WikiSearch;
@@ -1454,6 +1520,11 @@ async fn main() {
             }
         }
 
+        if started_in_world && !world_mode {
+            if let Err(error) = store.save_aetherium(&world_memory) {
+                world_warning = Some(error);
+            }
+        }
         let text_habitat = !pelagic_view && !world_mode;
         if world_mode {
             world_memory.advance(dt);
@@ -1881,6 +1952,38 @@ async fn main() {
                 forest.card(Vec2::new(sw, sh), &world_memory);
             }
         }
+        if world_mode
+            && !settings.minimal_hud
+            && !show_world_map
+            && !show_settings
+            && !show_chart
+            && !show_gallery
+            && !show_lineage
+            && !show_inspector
+            && modal == ModalInput::None
+            && sw > 350.0
+            && sh > 265.0
+        {
+            let width = (sw - 30.0).min(650.0);
+            let y = sh - 59.0;
+            draw_rectangle(15.0, y, width, 45.0, Color::new(0.013, 0.018, 0.049, 0.91));
+            let size = (width / 40.0).clamp(8.0, 15.0);
+            let status_color = Color::new(0.87, 0.86, 1.0, 1.0);
+            draw_text(
+                "R New creature  /  F Follow  /  Z Moonlit Garden  /  End Atlas",
+                25.0,
+                y + 17.0,
+                size,
+                status_color,
+            );
+            draw_text(
+                "F2 Settings  /  Alt+N World music  /  Tab Wikipedia search",
+                25.0,
+                y + 35.0,
+                size,
+                status_color,
+            );
+        }
         if world_mode && show_world_map {
             aetherium::map(
                 &atlas,
@@ -2028,6 +2131,7 @@ async fn main() {
         }
         if show_settings {
             draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
+            draw_audio_controls(&audio, Vec2::new(sw, sh));
         }
 
         if show_chart {
@@ -2044,7 +2148,7 @@ async fn main() {
         if modal != ModalInput::None {
             let prompt = match modal {
                 ModalInput::WikiSearch => "SEARCH WIKIPEDIA TOPIC (ENTER):",
-                ModalInput::SeedEntry => "ENTER HEX SEED (0x...) OR #1..#1111 (CTRL+V PASTE):",
+                ModalInput::SeedEntry => "ENTER HEX SEED, #1..#1111 OR micro:form:hex (CTRL+V):",
                 ModalInput::RenameOrganism => "NAME THIS ORGANISM (ENTER):",
                 ModalInput::None => "",
             };
@@ -2096,6 +2200,34 @@ async fn main() {
             }
         }
 
+        if let Some(out_dir) = &first_launch_probe {
+            first_launch_frames += 1;
+            if first_launch_frames == 30 {
+                assert!(world_mode && !text_habitat && !web.has_article);
+                assert!(terrain.is_some());
+                let forms: Vec<_> = crawlers
+                    .iter()
+                    .filter_map(|c| Form::identify(&c.genome).map(Form::label))
+                    .collect();
+                assert_eq!(forms, ["Ant", "Moth"]);
+                let screen = get_screen_data();
+                let png = out_dir.join("first-launch.png");
+                screen.export_png(png.to_str().expect("PNG path must be UTF-8"));
+                let proof = serde_json::json!({
+                    "schema": "noema.first-launch.v1",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "scene": "aetherium",
+                    "wikipedia_article": web.has_article,
+                    "frames": first_launch_frames,
+                    "population": crawlers.len(),
+                    "forms": forms,
+                    "regional_music_enabled": settings.garden.region_music,
+                });
+                std::fs::write(out_dir.join("first-launch.json"), proof.to_string())
+                    .expect("Record actual first-launch scene");
+                return;
+            }
+        }
         if let Some(out_dir) = &capture_demo_dir {
             demo_elapsed += dt;
             match demo_frame {
@@ -2269,6 +2401,44 @@ fn draw_current(habitat: Habitat, time: f32, view: Option<visual::View>) {
             }
         }
     }
+}
+
+fn draw_audio_controls(audio: &SoundEngine, viewport: Vec2) {
+    let width = (viewport.x - 20.0).clamp(1.0, 700.0);
+    let x = (viewport.x - width) * 0.5;
+    let y = (viewport.y - 51.0).max(0.0);
+    let tint = Color::new(0.92, 0.89, 1.0, 1.0);
+    draw_rectangle(x, y, width, 45.0, Color::new(0.035, 0.025, 0.07, 0.97));
+    let status: String = audio.output_status().chars().take(105).collect();
+    let fit = |label: &str| (width * 1.55 / label.chars().count().max(1) as f32).clamp(1.0, 16.0);
+    draw_text(&status, x + 7.0, y + 17.0, fit(&status), tint);
+    let help = "M Mute / Unmute  |  Ctrl+M Test sound or reconnect output";
+    draw_text(help, x + 7.0, y + 35.0, fit(help), tint);
+}
+
+fn open_knowledge_habitat(
+    world: &mut bool,
+    pelagic: &mut bool,
+    map: &mut bool,
+    navigation: &mut Navigation,
+) {
+    *world = false;
+    *pelagic = false;
+    *map = false;
+    navigation.open_world = false;
+    navigation.chapter();
+}
+
+#[cfg(test)]
+#[test]
+fn knowledge_navigation_leaves_world_and_clears_its_atlas() {
+    let mut world = true;
+    let mut pelagic = true;
+    let mut map = true;
+    let mut navigation = Navigation::default();
+    navigation.open_world = true;
+    open_knowledge_habitat(&mut world, &mut pelagic, &mut map, &mut navigation);
+    assert!(!world && !pelagic && !map && !navigation.open_world);
 }
 
 fn parse_capture_demo_arg() -> Option<String> {
