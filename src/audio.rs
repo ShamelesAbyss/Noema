@@ -1,9 +1,13 @@
+use crate::aeterna_audio::{Controls as AeternaControls, Soundscape};
 use noema_core::aetherium::echo::Strike;
 use noema_core::{Genome, SonicGenome, TimbreFamily};
 use rodio::{OutputStream, OutputStreamHandle, Source};
+use std::cell::Cell;
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +47,7 @@ enum AudioEvent {
         warmth: f32,
         muted: bool,
         master_volume: f32,
+        aeterna: AeternaControls,
     },
 }
 
@@ -380,6 +385,11 @@ struct TactileSynthSource {
     delay_idx_l: usize,
     delay_idx_r: usize,
     pending_right_sample: Option<f32>,
+    aeterna: Soundscape,
+    aeterna_controls: AeternaControls,
+    aeterna_meter: Option<Arc<AtomicU32>>,
+    meter_frames: u16,
+    meter_peak: f32,
 }
 
 impl TactileSynthSource {
@@ -409,6 +419,11 @@ impl TactileSynthSource {
             delay_idx_l: 0,
             delay_idx_r: 0,
             pending_right_sample: None,
+            aeterna: Soundscape::new(44_100),
+            aeterna_controls: AeternaControls::default(),
+            aeterna_meter: None,
+            meter_frames: 0,
+            meter_peak: 0.0,
         }
     }
 
@@ -515,7 +530,9 @@ impl TactileSynthSource {
                 warmth,
                 muted,
                 master_volume,
+                aeterna,
             } => {
+                self.aeterna_controls = aeterna;
                 self.drone_root = finite_clamp(root_freq, 42.0, 220.0, 73.42);
                 self.drone_ratio = finite_clamp(fm_ratio, 0.5, 4.0, 1.5);
                 self.drone_shimmer = finite_clamp(shimmer, 0.0, 1.0, 0.0);
@@ -595,12 +612,39 @@ impl TactileSynthSource {
         self.delay_idx_l = (self.delay_idx_l + 1) % self.delay_l.len();
         self.delay_idx_r = (self.delay_idx_r + 1) % self.delay_r.len();
 
+        let (bed_l, bed_r, blend) = self.aeterna.next(self.aeterna_controls);
+        // Keep the habitat mix and its tails alive, but inaudible behind the
+        // memorial. The same master limiter and mute apply to both scenes.
+        let outside = 1.0 - blend;
+        if let Some(meter) = &self.aeterna_meter {
+            if muted || vol <= 0.0001 {
+                // Clear visual feedback on the first silent audio frame.
+                if meter.load(Ordering::Relaxed) != 0 {
+                    meter.store(0, Ordering::Relaxed);
+                }
+                self.meter_frames = 0;
+                self.meter_peak = 0.0;
+            } else {
+                self.meter_peak = self.meter_peak.max(bed_l.abs().max(bed_r.abs()) * vol);
+                self.meter_frames += 1;
+                if self.meter_frames == 441 {
+                    meter.store(self.meter_peak.to_bits(), Ordering::Relaxed);
+                    self.meter_peak = 0.0;
+                    self.meter_frames = 0;
+                }
+            }
+        }
         if muted || vol <= 0.0001 {
             (0.0, 0.0)
-        } else {
+        } else if blend == 0.0 {
             (
                 ((mix_l + dl * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
                 ((mix_r + dr * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
+            )
+        } else {
+            (
+                (((mix_l + dl * 0.28) * outside + bed_l).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
+                (((mix_r + dr * 0.28) * outside + bed_r).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
             )
         }
     }
@@ -639,6 +683,8 @@ pub struct SoundEngine {
     _handle: Option<OutputStreamHandle>,
     tx: Option<SyncSender<AudioEvent>>,
     mood_tx: Option<SyncSender<AudioEvent>>,
+    aeterna_controls: Cell<AeternaControls>,
+    aeterna_meter: Arc<AtomicU32>,
     pub muted: bool,
     pub master_volume: f32,
 }
@@ -649,15 +695,17 @@ impl SoundEngine {
         let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
         let (mood_tx, mood_rx) = mpsc::sync_channel(1);
         if let Ok((stream, handle)) = OutputStream::try_default() {
-            if handle
-                .play_raw(TactileSynthSource::new(rx, mood_rx, muted, master_volume))
-                .is_ok()
-            {
+            let aeterna_meter = Arc::new(AtomicU32::new(0));
+            let mut source = TactileSynthSource::new(rx, mood_rx, muted, master_volume);
+            source.aeterna_meter = Some(Arc::clone(&aeterna_meter));
+            if handle.play_raw(source).is_ok() {
                 return Self {
                     _stream: Some(stream),
                     _handle: Some(handle),
                     tx: Some(tx),
                     mood_tx: Some(mood_tx),
+                    aeterna_controls: Cell::default(),
+                    aeterna_meter,
                     muted,
                     master_volume,
                 };
@@ -668,6 +716,8 @@ impl SoundEngine {
             _handle: None,
             tx: None,
             mood_tx: None,
+            aeterna_controls: Cell::default(),
+            aeterna_meter: Arc::default(),
             muted,
             master_volume,
         }
@@ -863,6 +913,21 @@ impl SoundEngine {
         }
     }
 
+    /// Stage the soundscape controls for the next drone/control update.
+    pub(crate) fn update_aeterna(&self, active: bool, cue: u8, nature: bool, gain: f32) {
+        self.aeterna_controls.set(AeternaControls {
+            active,
+            cue,
+            nature,
+            gain,
+        });
+    }
+
+    /// Most recent procedural bed peak (before limiting, after master gain).
+    pub(crate) fn aeterna_level(&self) -> f32 {
+        f32::from_bits(self.aeterna_meter.load(Ordering::Relaxed))
+    }
+
     pub fn update_drone(&self, sonic: &SonicGenome, curiosity: f32, vitality: f32) {
         if let Some(tx) = &self.mood_tx {
             let _ = tx.try_send(AudioEvent::SetDroneMood {
@@ -872,6 +937,7 @@ impl SoundEngine {
                 warmth: vitality,
                 muted: self.muted,
                 master_volume: self.master_volume,
+                aeterna: self.aeterna_controls.get(),
             });
         }
     }
@@ -1080,6 +1146,8 @@ pub(crate) fn capture_brush(
         _handle: None,
         tx: Some(tx),
         mood_tx: Some(mood_tx),
+        aeterna_controls: Cell::default(),
+        aeterna_meter: Arc::default(),
         muted: false,
         master_volume: 0.77,
     };
@@ -1092,6 +1160,30 @@ pub(crate) fn capture_brush(
             brush(&engine, frame, rate);
             Ok(())
         },
+    )
+}
+
+/// Render a short original synthetic excerpt through the live Aeterna mixer.
+pub(crate) fn capture_aeterna(path: &Path, cue: u8, nature: bool) -> io::Result<()> {
+    let (_tx, rx) = mpsc::sync_channel(1);
+    let (_mood_tx, moods) = mpsc::sync_channel(1);
+    let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
+    source.aeterna_controls = AeternaControls {
+        active: true,
+        cue,
+        nature,
+        gain: 0.85,
+    };
+    write_stereo(
+        io::BufWriter::new(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)?,
+        ),
+        source,
+        12,
+        |_, _| Ok(()),
     )
 }
 
@@ -1129,6 +1221,54 @@ fn write_stereo(
 mod tests {
     use super::*;
 
+    #[test]
+    fn aeterna_meters_live_stereo_and_clears_on_mute() {
+        let (_, rx) = mpsc::sync_channel(1);
+        let (_, moods) = mpsc::sync_channel(1);
+        let meter = Arc::new(AtomicU32::new(0));
+        let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
+        source.aeterna_meter = Some(Arc::clone(&meter));
+        source.aeterna_controls = AeternaControls {
+            active: true,
+            cue: 2,
+            nature: true,
+            gain: 0.8,
+        };
+        for _ in 0..22_050 {
+            source.synthesize_stereo_frame();
+        }
+        let level = f32::from_bits(meter.load(Ordering::Relaxed));
+        assert!((0.001..0.26).contains(&level));
+        source.muted = true;
+        assert_eq!(source.synthesize_stereo_frame(), (0.0, 0.0));
+        assert_eq!(meter.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn aeterna_captures_a_downloadable_stereo_pcm_excerpt() {
+        let path =
+            std::env::temp_dir().join(format!("noema-aeterna-test-{}.wav", std::process::id()));
+        capture_aeterna(&path, 2, true).unwrap();
+        let wav = std::fs::read(&path).unwrap();
+        assert_eq!(
+            capture_aeterna(&path, 0, false).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), wav);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(wav.len(), 44 + 44_100 * 4 * 12);
+        let peak = wav[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c).unsigned_abs())
+            .max()
+            .unwrap();
+        assert!((100..14_000).contains(&peak));
+    }
+
     fn signature() -> SonicGenome {
         SonicGenome {
             root_freq: 110.0,
@@ -1157,6 +1297,8 @@ mod tests {
             _handle: None,
             tx: Some(tx),
             mood_tx: None,
+            aeterna_controls: Cell::default(),
+            aeterna_meter: Arc::default(),
             muted: true,
             master_volume: 0.75,
         };
@@ -1203,6 +1345,8 @@ mod tests {
             _handle: None,
             tx: Some(tx),
             mood_tx: None,
+            aeterna_controls: Cell::default(),
+            aeterna_meter: Arc::default(),
             muted: false,
             master_volume: 0.75,
         };
@@ -1343,6 +1487,8 @@ mod tests {
             _handle: None,
             tx: Some(tx),
             mood_tx: Some(mood_tx),
+            aeterna_controls: Cell::default(),
+            aeterna_meter: Arc::default(),
             muted: false,
             master_volume: 0.77,
         };
@@ -1441,6 +1587,8 @@ mod tests {
             _handle: None,
             tx: Some(tx),
             mood_tx: None,
+            aeterna_controls: Cell::default(),
+            aeterna_meter: Arc::default(),
             muted: false,
             master_volume: 0.78,
         };
@@ -1492,6 +1640,7 @@ mod tests {
                 warmth: 0.0,
                 muted: true,
                 master_volume: 0.8,
+                aeterna: AeternaControls::default(),
             })
             .unwrap();
         assert_eq!(source.synthesize_stereo_frame(), (0.0, 0.0));
@@ -1526,6 +1675,7 @@ mod tests {
                 warmth: f32::NAN,
                 muted: false,
                 master_volume: 0.5,
+                aeterna: AeternaControls::default(),
             })
             .unwrap();
         let mut audible = false;
@@ -1561,6 +1711,7 @@ mod tests {
                 warmth: 0.5,
                 muted: true,
                 master_volume: 0.8,
+                aeterna: AeternaControls::default(),
             })
             .unwrap();
 
@@ -1582,6 +1733,7 @@ mod tests {
                 warmth: 0.6,
                 muted: false,
                 master_volume: 0.25,
+                aeterna: AeternaControls::default(),
             })
             .unwrap();
         tx.send(AudioEvent::TriggerVoice {

@@ -61,6 +61,8 @@ pub struct AppSettings {
     pub trail_opacity: f32,
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
+    #[serde(default)]
+    pub garden: crate::aeterna::GardenSettings,
 }
 
 fn default_ui_scale() -> f32 {
@@ -77,6 +79,7 @@ impl Default for AppSettings {
             max_organisms: 5,
             trail_opacity: 0.65,
             ui_scale: default_ui_scale(),
+            garden: crate::aeterna::GardenSettings::default(),
         }
     }
 }
@@ -1105,6 +1108,11 @@ mod tests {
             max_organisms: 6,
             trail_opacity: 0.8,
             ui_scale: 1.4,
+            garden: crate::aeterna::GardenSettings {
+                reduced_motion: true,
+                cue: 2,
+                ..Default::default()
+            },
         };
         store.save_settings(&settings).unwrap();
         assert_eq!(store.load_settings(), settings);

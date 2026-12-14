@@ -43,3 +43,9 @@ The extension activates on an explicit release action using `activeTab`, `script
 Release gates run formatting, workspace Clippy, workspace tests, optimized builds, Rust/JavaScript genome parity, and extension bundle tests. Morphology tests cover deterministic diversity, count/code bounds, fixed-byte roundtrips, inherited bundle identity, and physical rig dimensions. Settings tests cover legacy migration and scale bounds.
 
 `.github/workflows/release.yml` compiles Windows x64 and Linux x64 independently, packages the extension, verifies SHA-256 sidecars, checks tag/package version agreement and `main` ancestry, and publishes only after its dependent gates succeed. Local compilation alone is not evidence that Linux packaging or public publication succeeded.
+
+## Aeterna boundary
+
+The Moonlit Garden is an optional native draw and input scope. The original camera, cached Wikipedia world, creature population, and Aetherium state are held in memory and do not advance while the garden is open. Capture enters the renderer before initializing user data. Scene and cue changes travel through the existing bounded audio mood channel. The realtime engine has no filesystem operations or external synthesis; a sampled audio envelope travels back through a lock-free meter.
+
+The optional memory room starts a bounded disk worker only on explicit entry. It uses a separate local storage root and never enters creature state, web access, exported companion collections, screenshots, or release artifacts. See [Aeterna](AETERNA.md) for privacy limits.

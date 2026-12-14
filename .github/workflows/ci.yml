@@ -20,15 +20,15 @@ jobs:
           components: rustfmt, clippy
       - name: Install Linux audio headers
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev
+          sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update -qq
+          sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- install -y -qq pkg-config libasound2-dev
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run tests
-        run: cargo test --workspace --all-targets
+        run: cargo test --locked --workspace --all-targets
 
   extension-parity:
     name: Browser extension genome parity
@@ -63,8 +63,44 @@ jobs:
       - if: runner.os == 'Linux'
         name: Install Linux audio headers
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev
+          sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update -qq
+          sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- install -y -qq pkg-config libasound2-dev
       - uses: Swatinem/rust-cache@v2
       - name: Build release executable
         run: cargo build --locked --release
+
+      - name: Install native software-renderer smoke dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update -qq
+          sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- install -y -qq xvfb xauth libgl1 libglx-mesa0
+      - name: Prepare pinned Windows software OpenGL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'noema-aeterna-mesa'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $archive = Join-Path $root 'mesa.7z'
+          curl.exe --fail --location --retry 2 --output $archive https://github.com/pal1000/mesa-dist-win/releases/download/25.2.7/mesa3d-25.2.7-release-msvc.7z
+          if ($LASTEXITCODE -ne 0) { throw "Mesa download failed" }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '476317bd7f0ba692965e26a449dc0b54ee6ab475297f0d644bfd1f795db2887d') { throw "Mesa digest mismatch" }
+          7z x $archive "-o$root" -y
+          if ($LASTEXITCODE -ne 0) { throw "Mesa extraction failed" }
+          New-Item -ItemType Directory -Path 'native-smoke' | Out-Null
+          Copy-Item target/release/noema.exe native-smoke/
+          foreach ($name in @('opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll')) {
+            $dll = Join-Path "$root/x64" $name
+            if (Test-Path $dll) { Copy-Item $dll native-smoke/ }
+          }
+          "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
+      - name: Capture actual garden and production audio
+        shell: bash
+        run: |
+          binary=target/release/noema
+          if [ "$RUNNER_OS" = Windows ]; then binary=native-smoke/noema.exe; fi
+          python scripts/verify_aeterna.py "$binary" aeterna-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeterna-${{ runner.os }}
+          path: aeterna-evidence/
+          if-no-files-found: error

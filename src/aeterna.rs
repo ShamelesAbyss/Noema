@@ -1,0 +1,393 @@
+//! An optional, data-independent memorial garden. None of its imagery is
+//! sourced from a user's private records or used as a substitute for them.
+use macroquad::prelude::*;
+use std::f32::consts::{PI, TAU};
+
+const SILVER: Color = Color::new(0.91, 0.88, 0.98, 1.0);
+const LAVENDER: Color = Color::new(0.71, 0.60, 0.83, 1.0);
+const STAR_SAMPLES: u32 = 196;
+const FLOWER_SAMPLES: u32 = 52;
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct GardenSettings {
+    pub reduced_motion: bool,
+    pub intensity: f32,
+    pub playing: bool,
+    pub cue: u8,
+    pub nature: bool,
+    pub volume: f32,
+}
+
+impl Default for GardenSettings {
+    fn default() -> Self {
+        Self {
+            reduced_motion: false,
+            intensity: 0.72,
+            playing: false,
+            cue: 0,
+            nature: false,
+            volume: 0.55,
+        }
+    }
+}
+
+impl GardenSettings {
+    pub fn intensity(self) -> f32 {
+        if self.intensity.is_finite() {
+            self.intensity.clamp(0.0, 1.0)
+        } else {
+            Self::default().intensity
+        }
+    }
+
+    pub fn volume(self) -> f32 {
+        if self.volume.is_finite() {
+            self.volume.clamp(0., 1.)
+        } else {
+            Self::default().volume
+        }
+    }
+
+    pub fn cue(self) -> u8 {
+        self.cue.min(2)
+    }
+
+    pub fn cue_name(self) -> &'static str {
+        ["Moonlit piano", "Celestial veil", "Quiet garden"][usize::from(self.cue())]
+    }
+
+    pub fn tune(&mut self, delta: f32) {
+        self.intensity = (self.intensity() + delta).clamp(0.0, 1.0);
+    }
+}
+
+#[derive(Default)]
+pub struct Garden {
+    clock: f32,
+}
+
+impl Garden {
+    pub fn advance(&mut self, dt: f32, settings: GardenSettings) {
+        if !settings.reduced_motion && dt.is_finite() {
+            self.clock = (self.clock + dt.clamp(0., 0.05)) % (TAU * 400.0);
+        }
+    }
+
+    pub fn draw(&self, viewport: Vec2, settings: GardenSettings, sound_level: f32) {
+        set_default_camera();
+        clear_background(Color::from_rgba(9, 7, 18, 255));
+        let (w, h) = (viewport.x.max(1.0), viewport.y.max(1.0));
+        let unit = (w / 1120.).min(h / 740.).max(0.25);
+        let horizon = h * 0.63;
+        let a = settings.intensity();
+        let pulse = if sound_level.is_finite() && !settings.reduced_motion {
+            (sound_level * 7.).clamp(0., 1.) * a
+        } else {
+            0.0
+        };
+        // Reduced-motion mode freezes sky, water, wind and floating pollen,
+        // rather than merely disabling one of the background animations.
+        let time = if settings.reduced_motion {
+            0.0
+        } else {
+            self.clock
+        };
+        for band in 0..52 {
+            let t = band as f32 / 51.;
+            let glow = (-(t - 0.56).powi(2) * 16.).exp();
+            draw_rectangle(
+                0.,
+                t * horizon,
+                w,
+                horizon / 51. + 1.,
+                Color::new(
+                    0.036 + glow * 0.045,
+                    0.027 + glow * 0.022,
+                    0.074 + glow * 0.09,
+                    1.,
+                ),
+            );
+        }
+        for i in 0..STAR_SAMPLES {
+            let x = sample(i, 1) * w;
+            let y = sample(i, 2) * horizon;
+            let p = sample(i, 3);
+            let glimmer = 0.82 + 0.18 * (time * 0.6 + p * TAU).sin();
+            let r = (0.35 + 1.25 * p.powi(5)) * unit;
+            let c = Color::new(0.77, 0.70 + p * 0.2, 0.98, (0.11 + p * 0.66) * glimmer);
+            draw_circle(x, y, r, c);
+            if i.is_multiple_of(23) && a > 0.1 {
+                draw_line(x - 4. * unit, y, x + 4. * unit, y, 0.7, fade(c, a * 0.49));
+                draw_line(x, y - 5. * unit, x, y + 5. * unit, 0.7, fade(c, a * 0.62));
+            }
+        }
+        let moon = vec2(w * 0.72, h * 0.29);
+        let moon_r = 64. * unit;
+        for i in (1..=16).rev() {
+            let f = i as f32 / 16.;
+            draw_circle(
+                moon.x,
+                moon.y,
+                moon_r * (1.0 + f * 2.4),
+                Color::new(0.56, 0.31, 0.88, (1. - f) * a * 0.016),
+            );
+        }
+        draw_circle(moon.x, moon.y, moon_r, Color::from_rgba(221, 205, 244, 255));
+        draw_circle(
+            moon.x + moon_r * 0.44,
+            moon.y - moon_r * 0.23,
+            moon_r * 0.91,
+            Color::from_rgba(27, 16, 49, 255),
+        );
+        draw_circle_lines(
+            moon.x,
+            moon.y,
+            moon_r + 7.0 * unit,
+            0.68,
+            fade(LAVENDER, 0.28),
+        );
+        draw_circle_lines(
+            moon.x,
+            moon.y,
+            moon_r + 19.0 * unit,
+            0.56,
+            fade(LAVENDER, 0.16),
+        );
+        if pulse > 0.01 {
+            for ring in 0..3 {
+                draw_circle_lines(
+                    moon.x,
+                    moon.y,
+                    moon_r * (1.34 + ring as f32 * 0.24),
+                    0.65 * unit,
+                    fade(LAVENDER, pulse * (0.50 - ring as f32 * 0.12)),
+                );
+            }
+        }
+        for i in 0..48 {
+            let t = i as f32 / 47.;
+            let y = horizon + t * h * 0.26;
+            let x = moon.x + (time * 0.23 + i as f32 * 0.79).sin() * (4. + t * 31.) * unit;
+            let width = (8. + 91. * t) * unit * (0.28 + sample(i, 7) * 0.72);
+            draw_line(
+                x - width,
+                y,
+                x + width,
+                y,
+                (0.5 + t) * unit,
+                fade(LAVENDER, (1. - t) * a * 0.18),
+            );
+        }
+        let ridge = [
+            vec2(0., h * 0.73),
+            vec2(w * 0.18, h * 0.65),
+            vec2(w * 0.43, h * 0.79),
+            vec2(w * 0.68, h * 0.92),
+            vec2(w * 0.86, h * 0.70),
+            vec2(w, h * 0.68),
+        ];
+        let soil = Color::from_rgba(17, 12, 29, 255);
+        for edge in ridge.windows(2) {
+            let (p, q) = (edge[0], edge[1]);
+            draw_triangle(p, q, vec2(q.x, h), soil);
+            draw_triangle(p, vec2(q.x, h), vec2(p.x, h), soil);
+            draw_line(p.x, p.y, q.x, q.y, 0.65, fade(LAVENDER, a * 0.23));
+        }
+        for i in 0..FLOWER_SAMPLES {
+            let lateral = sample(i, 12);
+            let depth = 0.12 + 0.88 * i as f32 / FLOWER_SAMPLES as f32;
+            let edge = if i.is_multiple_of(2) {
+                lateral * 0.47
+            } else {
+                1. - lateral * 0.36
+            };
+            let x = edge * w;
+            let y = h * (0.84 + depth * 0.145);
+            let scale = (0.22 + depth.powi(2) * 1.4) * unit * (0.68 + sample(i, 14) * 0.5);
+            let sway = (time * (0.54 + sample(i, 15) * 0.21) + lateral * TAU).sin();
+            flower(vec2(x, y), scale, sway, i.is_multiple_of(3), a);
+        }
+        if a > 0.02 {
+            for i in 0..24 {
+                let x = ((sample(i, 18) + time * 0.002) % 1.) * w;
+                let y =
+                    h * (0.56 + 0.34 * sample(i, 19)) + (time * 0.6 + i as f32).sin() * unit * 12.;
+                draw_circle(x, y, unit * (0.5 + sample(i, 20)), fade(LAVENDER, a * 0.32));
+            }
+        }
+        let left = w * 0.075;
+        draw_text(
+            "N O E M A   /   A E T E R N A",
+            left,
+            h * 0.14,
+            16. * unit,
+            LAVENDER,
+        );
+        draw_text(
+            "The Moonlit Garden",
+            left,
+            h * 0.14 + 57. * unit,
+            52. * unit,
+            SILVER,
+        );
+        draw_line(
+            left,
+            h * 0.14 + 73. * unit,
+            left + 130. * unit,
+            h * 0.14 + 73. * unit,
+            unit,
+            fade(LAVENDER, 0.68),
+        );
+        draw_text(
+            "In loving memory of Ashlan Haley Rapponotti",
+            left,
+            h * 0.14 + 106. * unit,
+            21. * unit,
+            SILVER,
+        );
+        draw_text(
+            "June 21, 2003  /  November 13, 2026",
+            left,
+            h * 0.14 + 132. * unit,
+            16. * unit,
+            LAVENDER,
+        );
+
+        let band = 70. * unit;
+        draw_rectangle(0., h - band, w, band, Color::new(0.037, 0.026, 0.058, 0.95));
+        draw_line(0., h - band, w, h - band, 1., fade(LAVENDER, 0.29));
+        let movement = if settings.reduced_motion {
+            "still"
+        } else {
+            "on"
+        };
+        let motion = format!("ESC / Z  Return      R  Motion: {movement}      [ / ]  Atmosphere: {:.0}%      I  Private memories", a * 100.);
+        draw_text(&motion, left, h - 43. * unit, 15. * unit, SILVER);
+        let playing = if settings.playing { "on" } else { "off" };
+        let nature = if settings.nature { "on" } else { "off" };
+        let sound = format!("SPACE  Music: {playing}      C  {}      N  Nature: {nature}      - / +  Volume: {:.0}%", settings.cue_name(), settings.volume() * 100.);
+        draw_text(&sound, left, h - 20. * unit, 15. * unit, SILVER);
+    }
+}
+
+fn sample(i: u32, salt: u32) -> f32 {
+    let mut v = i.wrapping_add(salt.wrapping_mul(0x9e37_79b9));
+    v ^= v >> 16;
+    v = v.wrapping_mul(0x7feb_352d);
+    v ^= v >> 15;
+    v = v.wrapping_mul(0x846c_a68b);
+    v ^= v >> 16;
+    (v >> 8) as f32 / 16_777_216.
+}
+
+fn fade(c: Color, alpha: f32) -> Color {
+    Color::new(c.r, c.g, c.b, c.a * alpha)
+}
+
+fn flower(base: Vec2, s: f32, sway: f32, daffodil: bool, atmosphere: f32) {
+    let root = base;
+    let middle = root + vec2(3. * sway, -30.) * s;
+    let bud = root + vec2(9. * sway, if daffodil { -66. } else { -56. }) * s;
+    let leaf = Color::new(0.31, 0.48, 0.44, 0.73);
+    for (p, q) in [(root, middle), (middle, bud)] {
+        draw_line(p.x, p.y, q.x, q.y, (1.6 * s).max(0.6), leaf);
+    }
+    for sign in [-1., 1.] {
+        let start = middle + vec2(0., (sign + 1.) * 8.) * s;
+        let tip = start + vec2(sign * 21., -15.) * s;
+        draw_triangle(
+            start,
+            start + vec2(sign * 14., -2.) * s,
+            tip,
+            fade(leaf, 0.88),
+        );
+    }
+    let petal = if daffodil {
+        Color::from_rgba(247, 224, 152, 232)
+    } else {
+        Color::from_rgba(201, 104, 166, 228)
+    };
+    draw_circle(bud.x, bud.y, 23. * s, fade(petal, atmosphere * 0.077));
+    if daffodil {
+        for i in 0..6 {
+            let theta = i as f32 * TAU / 6. + sway * 0.12;
+            let point = bud + Vec2::from_angle(theta) * 9. * s;
+            draw_ellipse(
+                point.x,
+                point.y,
+                10. * s,
+                4.9 * s,
+                theta.to_degrees(),
+                petal,
+            );
+        }
+        draw_circle(bud.x, bud.y, 5.4 * s, Color::from_rgba(237, 178, 98, 255));
+        draw_circle_lines(bud.x, bud.y, 5.5 * s, 0.75 * s, SILVER);
+    } else {
+        for ring in (0..3).rev() {
+            let count = 4 + ring;
+            for i in 0..count {
+                let theta = (i as f32 + ring as f32 * 0.38) * TAU / count as f32 + sway * 0.16;
+                let radial = Vec2::from_angle(theta);
+                let point = bud + radial * (3.5 + ring as f32 * 3.) * s;
+                let c = Color::new(
+                    petal.r + (2 - ring) as f32 * 0.06,
+                    petal.g + (2 - ring) as f32 * 0.08,
+                    petal.b + (2 - ring) as f32 * 0.06,
+                    0.92,
+                );
+                draw_ellipse(
+                    point.x,
+                    point.y,
+                    (5. + ring as f32 * 1.4) * s,
+                    (3.5 + ring as f32 * 0.8) * s,
+                    (theta + PI * 0.39).to_degrees(),
+                    c,
+                );
+            }
+        }
+        draw_circle(bud.x, bud.y, 1.65 * s, SILVER);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_load_and_invalid_intensity_is_bounded() {
+        let old: GardenSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old, GardenSettings::default());
+        let mut settings = GardenSettings {
+            intensity: f32::NAN,
+            ..old
+        };
+        assert_eq!(settings.intensity(), old.intensity);
+        settings.tune(100.);
+        assert_eq!(settings.intensity(), 1.);
+    }
+
+    #[test]
+    fn reduced_motion_freezes_existing_clock_and_invalid_dt_is_ignored() {
+        let mut garden = Garden::default();
+        garden.advance(100., GardenSettings::default());
+        assert_eq!(garden.clock, 0.05);
+        let still = GardenSettings {
+            reduced_motion: true,
+            ..GardenSettings::default()
+        };
+        garden.advance(0.05, still);
+        garden.advance(f32::INFINITY, GardenSettings::default());
+        assert_eq!(garden.clock, 0.05);
+    }
+
+    #[test]
+    fn procedural_placement_is_deterministic_and_finite() {
+        for i in 0..STAR_SAMPLES {
+            assert!((0. ..1.).contains(&sample(i, 1)));
+            assert_eq!(sample(i, 1), sample(i, 1));
+        }
+        assert_ne!(sample(2, 1), sample(2, 2));
+    }
+}

@@ -1,3 +1,5 @@
+mod aeterna;
+mod aeterna_audio;
 mod aetherium;
 mod audio;
 mod chart;
@@ -6,6 +8,8 @@ mod creature;
 mod individual;
 mod lexicon;
 mod marginalia;
+mod memory_archive;
+mod memory_room;
 mod microfauna_view;
 mod motion_study;
 mod navigation;
@@ -73,6 +77,31 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--capture-aeterna") {
+        let out = std::path::PathBuf::from(args.next().expect("Supply a new directory"));
+        std::fs::create_dir(&out).expect("Create a new isolated output directory");
+        let garden = aeterna::Garden::default();
+        for _ in 0..4 {
+            garden.draw(
+                Vec2::new(screen_width(), screen_height()),
+                Default::default(),
+                0.,
+            );
+            next_frame().await;
+        }
+        garden.draw(
+            Vec2::new(screen_width(), screen_height()),
+            Default::default(),
+            0.,
+        );
+        let path = out.join("aeterna-garden.png");
+        get_screen_data().export_png(path.to_str().expect("Capture path must be UTF-8"));
+        audio::capture_aeterna(&out.join("aeterna-moonlit-piano.wav"), 0, false)
+            .expect("Render original moonlit piano");
+        audio::capture_aeterna(&out.join("aeterna-quiet-garden.wav"), 2, true)
+            .expect("Render original garden ambience");
+        return;
+    }
     if subcommand.as_deref() == Some("--benchmark-aetherium") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a new JSON output path"));
         aetherium::benchmark(&path)
@@ -313,6 +342,8 @@ async fn main() {
     let mut atmosphere = visual::Atmosphere::new();
     let mut frame_meter = visual::FrameMeter::default();
     let mut scope: Option<circuit_scope::Scope> = None;
+    let mut garden: Option<aeterna::Garden> = None;
+    let mut memory_room: Option<memory_room::Room> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
     let mut habitat = if capture_demo_dir.is_some() {
@@ -360,7 +391,7 @@ async fn main() {
     let mut show_gallery = false;
     let mut show_lineage = false;
     let mut show_settings = false;
-    let mut toast_message = String::from("Sanctuary online | Press H for pure observation");
+    let mut toast_message = String::from("Sanctuary online | H: observation · Z: Moonlit Garden");
     let mut toast_timer: f32 = 4.5;
     let mut autosave_timer: f32 = 0.0;
 
@@ -387,6 +418,89 @@ async fn main() {
         }
         if focal_idx >= crawlers.len() {
             focal_idx = 0;
+        }
+
+        if let Some(view) = &mut garden {
+            if let Some(room) = &mut memory_room {
+                view.draw(Vec2::new(sw, sh), settings.garden, audio.aeterna_level());
+                if room.frame(Vec2::new(sw, sh)) {
+                    memory_room = None;
+                }
+                next_frame().await;
+                continue;
+            }
+            if is_key_pressed(KeyCode::I) {
+                memory_room = Some(memory_room::Room::open());
+                next_frame().await;
+                continue;
+            }
+            if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Z) {
+                garden = None;
+                audio.update_aeterna(false, 0, false, 0.);
+                last_mouse_screen = Vec2::from(mouse_position());
+                next_frame().await;
+                continue;
+            }
+            let previous = settings.garden;
+            if is_key_pressed(KeyCode::R) {
+                settings.garden.reduced_motion = !settings.garden.reduced_motion;
+            }
+            if is_key_pressed(KeyCode::Space) {
+                settings.garden.playing = !settings.garden.playing;
+            }
+            if is_key_pressed(KeyCode::C) {
+                settings.garden.cue = (settings.garden.cue() + 1) % 3;
+            }
+            if is_key_pressed(KeyCode::N) {
+                settings.garden.nature = !settings.garden.nature;
+            }
+            if is_key_pressed(KeyCode::Minus) {
+                settings.garden.volume = (settings.garden.volume() - 0.1).max(0.);
+            }
+            if is_key_pressed(KeyCode::Equal) {
+                settings.garden.volume = (settings.garden.volume() + 0.1).min(1.);
+            }
+            if is_key_pressed(KeyCode::LeftBracket) {
+                settings.garden.tune(-0.1);
+            }
+            if is_key_pressed(KeyCode::RightBracket) {
+                settings.garden.tune(0.1);
+            }
+            if previous != settings.garden {
+                if let Err(error) = store.save_settings(&settings) {
+                    toast_message = error;
+                    toast_timer = 4.;
+                }
+            }
+            let config = settings.garden;
+            audio.update_aeterna(
+                true,
+                config.cue(),
+                config.nature,
+                if config.playing { config.volume() } else { 0. },
+            );
+            audio.update_drone(
+                &crawlers[focal_idx].genome.sonic,
+                crawlers[focal_idx].mood_curiosity(),
+                crawlers[focal_idx].mood_vitality(),
+            );
+            view.advance(dt, config);
+            view.draw(Vec2::new(sw, sh), config, audio.aeterna_level());
+            next_frame().await;
+            continue;
+        }
+        if capture_demo_dir.is_none()
+            && modal == ModalInput::None
+            && scope.is_none()
+            && !show_chart
+            && !show_settings
+            && is_key_pressed(KeyCode::Z)
+        {
+            let view = aeterna::Garden::default();
+            view.draw(Vec2::new(sw, sh), settings.garden, 0.);
+            garden = Some(view);
+            next_frame().await;
+            continue;
         }
 
         // The microscope is an isolated inspection view: never move the

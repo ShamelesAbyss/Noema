@@ -10,7 +10,7 @@
 
 **A native artificial-life observatory of geometric bodies, musical signals, memory and inherited form.**
 
-[Enter the world](#enter-the-world) · [AETHERIUM](#aetherium--the-living-world) · [Living systems](#the-anatomy-of-noema) · [Research](#the-observatory) · [Field manual](docs/FIELD-MANUAL.md)
+[Enter the world](#enter-the-world) · [AETERNA](#aeterna--the-moonlit-garden) · [AETHERIUM](#aetherium--the-living-world) · [Living systems](#the-anatomy-of-noema) · [Research](#the-observatory) · [Field manual](docs/FIELD-MANUAL.md)
 
 </div>
 
@@ -43,6 +43,12 @@ The original Wikipedia Sanctuary is still here. AETHERIUM opens an additional co
 On Windows, launch the EXE or extract the portable ZIP and run `noema.exe`. On Linux, extract the archive and run `./noema` in a graphical session with working OpenGL and ALSA runtime support. The browser package is loaded unpacked in Developer Mode; see the [extension guide](extension/README.md).
 
 **Shift+F10** opens AETHERIUM. **End** opens the atlas. **F** follows a companion. **F10** returns to Sanctuary. Start offline; Wikipedia fetches require an explicit search or topic selection.
+
+## AETERNA · The Moonlit Garden
+
+<kbd>Z</kbd> opens a quiet celestial garden with a crescent moon, violet starlight, roses and daffodils. <kbd>Esc</kbd> returns to the same place in the living world. Motion and atmosphere are adjustable. Music is off until you turn it on; the three original soundscapes are synthesized by NOEMA without recordings or voice models.
+
+In the garden, <kbd>I</kbd> opens a separate local space for your own writings and photographs or recordings you choose. It never posts, plays, or sends anything on your behalf. [Controls, storage limits, and privacy details](docs/AETERNA.md).
 
 ## AETHERIUM · The living world
 
