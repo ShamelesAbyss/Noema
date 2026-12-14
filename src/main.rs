@@ -629,6 +629,13 @@ async fn main() {
             }
             return;
         }
+        if first_launch_probe.is_some() && first_launch_frames == 30 {
+            // The capture and its final autosave are already sealed. Let the
+            // window backend deliver the native close without advancing the
+            // fixture or letting another autosave alter the expected files.
+            next_frame().await;
+            continue;
+        }
         let frame_time = get_frame_time();
         if let Some(study) = &mut live_study {
             assert!(

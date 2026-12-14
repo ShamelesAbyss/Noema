@@ -144,3 +144,10 @@ dispatches a window event, and an idle Xvfb session can send none. The Linux
 test now resizes its isolated window after taking the final screenshot to
 generate a native event. The user-session close path and release checks are
 unchanged.
+
+The next exact run (`49283586207`) confirmed the Linux native close
+callback fired, one update later than on Windows. The fixture previously
+advanced a 31st frame before the callback and rejected its own valid close.
+After sealing frame 30, it now waits without advancing the world or
+scheduling another save. The test still requires the native callback and
+exact newest/prior save readback on both platforms.
