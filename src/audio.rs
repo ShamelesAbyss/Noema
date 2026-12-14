@@ -636,7 +636,7 @@ impl TactileSynthSource {
         }
         if muted || vol <= 0.0001 {
             (0.0, 0.0)
-        } else if blend == 0.0 {
+        } else if blend == 0.0 && bed_l == 0.0 && bed_r == 0.0 {
             (
                 ((mix_l + dl * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
                 ((mix_r + dr * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
@@ -917,10 +917,24 @@ impl SoundEngine {
     pub(crate) fn update_aeterna(&self, active: bool, cue: u8, nature: bool, gain: f32) {
         self.aeterna_controls.set(AeternaControls {
             active,
+            underlay: false,
             cue,
             nature,
             gain,
         });
+    }
+
+    pub(crate) fn update_region_score(&self, palette: Option<crate::region_sound::Palette>) {
+        self.aeterna_controls
+            .set(
+                palette.map_or_else(AeternaControls::default, |sound| AeternaControls {
+                    active: true,
+                    underlay: true,
+                    cue: sound.cue,
+                    nature: sound.nature,
+                    gain: sound.gain,
+                }),
+            );
     }
 
     /// Most recent procedural bed peak (before limiting, after master gain).
@@ -1170,6 +1184,7 @@ pub(crate) fn capture_aeterna(path: &Path, cue: u8, nature: bool) -> io::Result<
     let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
     source.aeterna_controls = AeternaControls {
         active: true,
+        underlay: false,
         cue,
         nature,
         gain: 0.85,
@@ -1230,6 +1245,7 @@ mod tests {
         source.aeterna_meter = Some(Arc::clone(&meter));
         source.aeterna_controls = AeternaControls {
             active: true,
+            underlay: false,
             cue: 2,
             nature: true,
             gain: 0.8,

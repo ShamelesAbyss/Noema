@@ -15,6 +15,7 @@ mod motion_study;
 mod navigation;
 mod persistence;
 mod refrain;
+mod region_sound;
 mod render;
 mod sound_scope;
 mod trail;
@@ -368,6 +369,7 @@ async fn main() {
     let mut habitat_time = 0.0_f32;
     let mut pelagic_view = false;
     let mut world_mode = false;
+    let mut region_sound = region_sound::RegionSound::default();
     let mut show_world_map = false;
     let (mut world_memory, mut world_warning) = match store.load_aetherium() {
         Ok(state) => (state, None),
@@ -837,7 +839,10 @@ async fn main() {
                 while get_char_pressed().is_some() {}
             }
 
-            if is_key_pressed(KeyCode::N) {
+            if is_key_pressed(KeyCode::N)
+                && !(world_mode
+                    && (is_key_down(KeyCode::LeftAlt) || is_key_down(KeyCode::RightAlt)))
+            {
                 modal = ModalInput::RenameOrganism;
                 modal_buffer = crawlers[focal_idx]
                     .profile
@@ -1554,6 +1559,36 @@ async fn main() {
             camera_half_w,
         );
 
+        if world_mode && capture_demo_dir.is_none() {
+            let alt = is_key_down(KeyCode::LeftAlt) || is_key_down(KeyCode::RightAlt);
+            if alt && modal == ModalInput::None && !show_settings && is_key_pressed(KeyCode::N) {
+                settings.garden.region_music = !settings.garden.region_music;
+                toast_message = if settings.garden.region_music {
+                    "Companion-led regional sound enabled".into()
+                } else {
+                    "Companion-led regional sound disabled".into()
+                };
+                toast_timer = 3.;
+                let _ = store.save_settings(&settings);
+            }
+            let body = &crawlers[focal_idx];
+            let head = body.head_pos();
+            let palette = if settings.garden.region_music {
+                region_sound.update(
+                    aetherium,
+                    noema_core::Vec2::new(head.x, head.y),
+                    body.voice_id(),
+                    dt,
+                )
+            } else {
+                region_sound = region_sound::RegionSound::default();
+                None
+            };
+            audio.update_region_score(palette);
+        } else {
+            region_sound = region_sound::RegionSound::default();
+            audio.update_region_score(None);
+        }
         audio.update_drone(
             &crawlers[focal_idx].genome.sonic,
             crawlers[focal_idx].mood_curiosity(),

@@ -9,6 +9,7 @@ const BED_CAP: f32 = 0.26;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Controls {
     pub active: bool,
+    pub underlay: bool,
     pub cue: u8,
     pub nature: bool,
     pub gain: f32,
@@ -191,6 +192,7 @@ pub(crate) struct Soundscape {
     weights: [f32; CUE_COUNT],
     nature_weight: f32,
     blend: f32,
+    duck: f32,
     // Independent channels of slow filtered noise simulate wind, water and
     // sparse rain without streaming assets or resembling a voice.
     filters: [f32; 4],
@@ -208,6 +210,7 @@ impl Soundscape {
             weights: [0.0; CUE_COUNT],
             nature_weight: 0.0,
             blend: 0.0,
+            duck: 0.0,
             filters: [0.0; 4],
             random: 0xa91e_7e12,
             breeze: Oscillator::new(0.08, rate),
@@ -231,7 +234,9 @@ impl Soundscape {
             0.0
         };
         self.blend += (target - self.blend) * self.mix_rate;
-        if !control.active && self.blend < DEAD {
+        let duck_target = if control.underlay { 0. } else { target };
+        self.duck += (duck_target - self.duck) * self.mix_rate;
+        if !control.active && self.blend < DEAD && self.duck < DEAD {
             return (0.0, 0.0, 0.0);
         }
         let cue = usize::from(control.cue).min(CUE_COUNT - 1);
@@ -273,7 +278,7 @@ impl Soundscape {
             r.clamp(-BED_CAP, BED_CAP),
             // A continuous mapping reaches exact unity before the f32
             // smoother plateaus, so outside voices truly fall silent.
-            (self.blend / 0.999).min(1.0),
+            (self.duck / 0.999).min(1.0),
         )
     }
 }
@@ -285,10 +290,27 @@ mod tests {
     fn enter(cue: u8, nature: bool) -> Controls {
         Controls {
             active: true,
+            underlay: false,
             cue,
             nature,
             gain: 0.75,
         }
+    }
+
+    #[test]
+    fn world_underlay_never_ducks_creature_track() {
+        let mut score = Soundscape::new(44_100);
+        let mut heard = false;
+        for _ in 0..(44_100 * 3) {
+            let (l, r, reduction) = score.next(Controls {
+                underlay: true,
+                gain: 0.12,
+                ..enter(2, true)
+            });
+            assert_eq!(reduction, 0.);
+            heard |= l.abs().max(r.abs()) > 0.001;
+        }
+        assert!(heard);
     }
 
     #[test]

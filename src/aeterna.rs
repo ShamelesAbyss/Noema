@@ -17,6 +17,7 @@ pub struct GardenSettings {
     pub cue: u8,
     pub nature: bool,
     pub volume: f32,
+    pub region_music: bool,
 }
 
 impl Default for GardenSettings {
@@ -28,6 +29,7 @@ impl Default for GardenSettings {
             cue: 0,
             nature: false,
             volume: 0.55,
+            region_music: false,
         }
     }
 }
