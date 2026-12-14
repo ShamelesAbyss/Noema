@@ -229,3 +229,17 @@ Median creature and environment submission timings were 0.80 and
 driver, scheduling and display work; it is not a measured GPU time.
 Isolate this boundary before removing detail or spending three times as
 much work advancing the rigs.
+
+### Present-boundary experiment: profiling without changing release defaults
+
+The next isolated desktop fixture tests natural presentation, an explicit
+Macroquad batch flush, and that same flush followed by blocking GL
+completion. It requests the same sampling for all three, queries the
+actual framebuffer, repeats in opposite order, and records the wait
+inside CPU wall time separately from what remains until the next update.
+A forced completion changes CPU/GPU overlap; none of these durations is
+a GPU timer or direct swap measurement. Comparing a flush-only control to
+the completion mode keeps moving the command submission itself from being
+mistaken for a completion effect. No default draw, motion, or save path is
+changed. This study is not a performance improvement until native results
+support an independently tested production change.

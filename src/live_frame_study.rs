@@ -9,12 +9,39 @@ const SAMPLES: u32 = 432;
 pub(crate) const MAX_FIXTURE_POPULATION: usize = 8;
 const CHECKPOINT_STRIDE: u32 = 24;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PresentProbe {
+    Natural,
+    Flush,
+    Finish,
+}
+
+impl PresentProbe {
+    pub(crate) fn parse(arg: Option<&str>) -> Option<Self> {
+        match arg {
+            Some("--study-present-natural") => Some(Self::Natural),
+            Some("--study-present-flush") => Some(Self::Flush),
+            Some("--study-present-finish") => Some(Self::Finish),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Natural => "natural",
+            Self::Flush => "flush",
+            Self::Finish => "finish",
+        }
+    }
+}
+
 pub(crate) struct Study {
     output: PathBuf,
     frame: u32,
     background_batch: bool,
     requested_samples: Option<u8>,
     framebuffer: Option<FramebufferSampling>,
+    present_probe: Option<PresentProbe>,
     rows: Vec<Sample>,
     completed: Vec<CheckpointProof>,
     prior: Option<(Instant, Sample)>,
@@ -45,6 +72,8 @@ struct Sample {
     dispatch_ms: Option<f64>,
     environment_submit_ms: f64,
     creatures_submit_ms: f64,
+    explicit_flush_wall_ms: Option<f64>,
+    finish_wall_ms: Option<f64>,
 }
 
 pub(crate) struct Frame {
@@ -127,12 +156,43 @@ impl Study {
             background_batch,
             requested_samples,
             framebuffer: None,
+            present_probe: None,
             frame: 0,
             rows: Vec::with_capacity(SAMPLES as usize),
             completed: Vec::with_capacity((SAMPLES / CHECKPOINT_STRIDE) as usize),
             prior: None,
         }
     }
+    pub(crate) fn with_present_probe(mut self, probe: Option<PresentProbe>) -> Self {
+        assert!(probe.is_none() || self.requested_samples == Some(4));
+        self.present_probe = probe;
+        self
+    }
+
+    /// Time an explicit Macroquad batch flush, optionally followed by the
+    /// blocking GL completion call. This deliberately perturbs batching/overlap
+    /// and is reachable only from the isolated probe on native OpenGL.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub(crate) fn observe_present(&self, frame: &mut Frame) {
+        if !matches!(
+            self.present_probe,
+            Some(PresentProbe::Flush | PresentProbe::Finish)
+        ) {
+            return;
+        }
+        let start = Instant::now();
+        // SAFETY: the isolated native draw loop exclusively owns the active
+        // OpenGL context; no borrowed context escapes this scope.
+        unsafe { macroquad::window::get_internal_gl().flush() };
+        frame.row.explicit_flush_wall_ms = Some(start.elapsed().as_secs_f64() * 1000.);
+        if self.present_probe == Some(PresentProbe::Finish) {
+            let start = Instant::now();
+            // SAFETY: still on the active native OpenGL render thread.
+            unsafe { macroquad::miniquad::gl::glFinish() };
+            frame.row.finish_wall_ms = Some(start.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+
     /// Attribute frame-to-frame wall pacing to the previous frame's work.
     pub(crate) fn begin(&mut self, measured_dt: f32) -> Option<Frame> {
         let now = Instant::now();
@@ -172,6 +232,8 @@ impl Study {
                 dispatch_ms: None,
                 environment_submit_ms: 0.,
                 creatures_submit_ms: 0.,
+                explicit_flush_wall_ms: None,
+                finish_wall_ms: None,
             },
         })
     }
@@ -231,7 +293,12 @@ impl Study {
             assert!(self.completed.is_empty());
             assert!(!self.output.join("isolated-noema-data").exists());
             let proof = serde_json::json!({
-                "schema": "noema.aetherium.presentation-study.v2",
+                "schema": if self.present_probe.is_some() {
+                    "noema.aetherium.present-boundary.v1"
+                } else {
+                    "noema.aetherium.presentation-study.v2"
+                },
+                "present_probe": self.present_probe.map(PresentProbe::label),
                 "version": env!("CARGO_PKG_VERSION"),
                 "requested_samples": samples,
                 "framebuffer": self.framebuffer,
@@ -239,7 +306,7 @@ impl Study {
                 "population": population,
                 "warmup_frames": WARMUP,
                 "preview_frame": WARMUP / 2,
-                "notes": "Identical app-level draw and update path with requested framebuffer sampling changed. Actual bound framebuffer samples are queried once during warmup on Windows and Linux when supported. No checkpoint writes. Screenshot during warmup only, for qualitative review. Post-submit wall is not a pure GPU measurement.",
+                "notes": "Synthetic no-save fixture. Warmup captures actual draw framebuffer samples and a qualitative screenshot. Optional explicit batch flush and blocking GL completion are invasive wall-time probes, neither GPU timers nor isolates of swap timing. Probe durations are included in submit_ms. Post-submit wall includes framework/platform/driver/scheduling work.",
                 "frames": self.rows,
             });
             return std::fs::write(
@@ -275,6 +342,26 @@ mod tests {
             assert_eq!(frame.index(), index);
             assert!(!frame.checkpoint());
             assert_eq!(study.warmup_capture(index).is_some(), index == WARMUP / 2);
+        }
+    }
+
+    #[test]
+    fn present_completion_probe_is_never_enabled_by_default() {
+        assert_eq!(PresentProbe::parse(None), None);
+        assert_eq!(PresentProbe::parse(Some("--study-presentation-4x")), None);
+        for (arg, mode) in [
+            ("--study-present-natural", PresentProbe::Natural),
+            ("--study-present-flush", PresentProbe::Flush),
+            ("--study-present-finish", PresentProbe::Finish),
+        ] {
+            let probe = PresentProbe::parse(Some(arg));
+            assert_eq!(probe, Some(mode));
+            let mut study =
+                Study::new(PathBuf::from("synthetic"), false, Some(4)).with_present_probe(probe);
+            let frame = study.begin(0.045).unwrap();
+            assert!(!frame.checkpoint());
+            assert!(frame.row.explicit_flush_wall_ms.is_none());
+            assert!(frame.row.finish_wall_ms.is_none());
         }
     }
 

@@ -429,7 +429,9 @@ async fn main() {
         out
     });
     let background_batch_study = subcommand.as_deref() == Some("--study-background-checkpoint");
-    let study_samples = presentation_samples(subcommand.as_deref());
+    let present_probe = live_frame_study::PresentProbe::parse(subcommand.as_deref());
+    let study_samples =
+        presentation_samples(subcommand.as_deref()).or_else(|| present_probe.map(|_| 4));
     let study_case = (background_batch_study
         || study_samples.is_some()
         || subcommand.as_deref() == Some("--study-live-frames"))
@@ -467,8 +469,10 @@ async fn main() {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
     let study_population = study_case.as_ref().map(|(_, population)| *population);
-    let mut live_study = study_case
-        .map(|(dir, _)| live_frame_study::Study::new(dir, background_batch_study, study_samples));
+    let mut live_study = study_case.map(|(dir, _)| {
+        live_frame_study::Study::new(dir, background_batch_study, study_samples)
+            .with_present_probe(present_probe)
+    });
     let mut checkpoint_worker = persistence::CheckpointWorker::default();
     let mut settings = store.load_settings();
     let (mut collection, mut storage_warning) = match store.load_collection() {
@@ -2400,6 +2404,8 @@ async fn main() {
                 let head = crawler.head_pos();
                 *slot = [head.x, head.y];
             }
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            study.observe_present(&mut frame);
             study.submit(frame);
         }
 
