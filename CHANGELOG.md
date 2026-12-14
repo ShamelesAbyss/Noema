@@ -2,6 +2,11 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.14.3] — AETERNA · Riverglass
+
+- Keep Aetherium river-width rendering defined for negative samples, matching the simulation’s width formula. Terrain detail and settings stay unchanged.
+- Require the compiled terrain shader in native startup checks so a fallback cannot pass release qualification unnoticed.
+
 ## [0.14.2] — AETERNA · Stillwater
 
 - Move periodic desktop autosaves off the animation thread, one bounded save at a time. Preserve existing file formats, backup handling, and explicit save ordering.

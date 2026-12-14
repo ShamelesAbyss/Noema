@@ -57,6 +57,7 @@ if __name__ == "__main__":
     assert boot["schema"] == "noema.first-launch.v1" and boot["scene"] == "aetherium"
     assert not boot["wikipedia_article"] and boot["frames"] == 30 and boot["population"] == 2
     assert boot["forms"] == ["Ant", "Moth"] and boot["regional_music_enabled"]
+    assert boot["terrain_shader_loaded"] is True
     assert boot["background_autosave_dispatched"] is True
     assert json.loads((first_launch / "normal-close.json").read_bytes()) == {"normal_close": True}
     saves = first_launch / "isolated-noema-data"

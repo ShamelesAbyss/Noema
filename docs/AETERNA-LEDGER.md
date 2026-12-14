@@ -151,3 +151,17 @@ advanced a 31st frame before the callback and rejected its own valid close.
 After sealing frame 30, it now waits without advancing the world or
 scheduling another save. The test still requires the native callback and
 exact newest/prior save readback on both platforms.
+
+
+### Terrain compatibility fix (separate qualification branch)
+
+Aetherium's river-width shader previously squared a signed cosine with
+GLSL `pow`. The [GLSL specification](https://registry.khronos.org/OpenGL/specs/gl/GLSLangSpec.1.10.pdf#page=58)
+leaves a negative base undefined even with an integer-valued exponent.
+The shader now uses the same signed-safe square as the simulation's
+river width. The existing terrain fallback stays available to users,
+but the native first-launch check now fails when qualification uses
+the fallback instead of drawing actual terrain. The regression test
+checks the signed square against the CPU river formula over both cosine
+halves. This is a numerical correctness fix, not a measured performance
+improvement. The gait, audio, artwork, and terrain detail are unchanged.
