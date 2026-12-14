@@ -464,6 +464,16 @@ impl Garden {
     }
 
     fn draw_scene(&self, viewport: Vec2, settings: GardenSettings, sound_level: f32) {
+        self.draw_scene_geometry(viewport, settings, sound_level, None);
+    }
+
+    fn draw_scene_geometry(
+        &self,
+        viewport: Vec2,
+        settings: GardenSettings,
+        sound_level: f32,
+        nebula_mesh: Option<&mut NebulaMesh>,
+    ) {
         clear_background(Color::from_rgba(9, 7, 18, 255));
         let (w, h) = (viewport.x.max(1.0), viewport.y.max(1.0));
         let unit = (w / 1120.).min(h / 740.).max(0.25);
@@ -498,7 +508,11 @@ impl Garden {
             );
         }
         if a > 0.002 {
-            nebula(w, horizon, a);
+            if let Some(mesh) = nebula_mesh {
+                mesh.draw(w, horizon, a);
+            } else {
+                nebula(w, horizon, a);
+            }
         }
         for i in 0..STAR_SAMPLES {
             let x = sample(i, 1) * w;
@@ -760,35 +774,99 @@ fn weather_layer(
 
 /// Soft ribbons use overlapping transverse bands, not a texture or a
 /// fullscreen shader. Alpha vanishes at each end and across the ribbon.
+const NEBULA_PLUMES: usize = 3;
+const NEBULA_VERTICES_PER_PLUME: usize = 9 * 32 * 6;
+
 fn nebula(w: f32, horizon: f32, intensity: f32) {
-    for plume in 0..3 {
-        let arc = |t: f32| {
-            let x = 0.26 + 0.78 * t;
-            let y = 0.88 - (0.43 + 0.075 * plume as f32) * t
-                + 0.085 * (t * TAU + plume as f32 * 0.8).sin();
-            vec2(x * w, y * horizon)
+    for plume in 0..NEBULA_PLUMES {
+        nebula_triangles(plume, w, horizon, intensity, |[p, q, r], c| {
+            draw_triangle(p, q, r, c);
+        });
+    }
+}
+
+fn nebula_triangles(
+    plume: usize,
+    w: f32,
+    horizon: f32,
+    intensity: f32,
+    mut emit: impl FnMut([Vec2; 3], Color),
+) {
+    let arc = |t: f32| {
+        let x = 0.26 + 0.78 * t;
+        let y =
+            0.88 - (0.43 + 0.075 * plume as f32) * t + 0.085 * (t * TAU + plume as f32 * 0.8).sin();
+        vec2(x * w, y * horizon)
+    };
+    for band in -4_i32..=4 {
+        let offset = band as f32;
+        let alpha = (1.0 - offset.abs() / 5.) * intensity * 0.041;
+        let color = if plume == 1 {
+            Color::new(0.29, 0.34, 0.69, alpha)
+        } else {
+            Color::new(0.50, 0.26, 0.75, alpha)
         };
-        for band in -4_i32..=4 {
-            let offset = band as f32;
-            let alpha = (1.0 - offset.abs() / 5.) * intensity * 0.041;
-            let color = if plume == 1 {
-                Color::new(0.29, 0.34, 0.69, alpha)
-            } else {
-                Color::new(0.50, 0.26, 0.75, alpha)
-            };
-            for i in 0..32 {
-                let t = i as f32 / 32.;
-                let u = (i + 1) as f32 / 32.;
-                let envelope = (PI * (t + u) * 0.5).sin().powi(2);
-                let width = horizon * 0.018 * envelope;
-                let shift = vec2(0., offset * width);
-                let thickness = vec2(0., width * 1.18);
-                let p = arc(t) + shift;
-                let q = arc(u) + shift;
-                let c = fade(color, envelope);
-                draw_triangle(p, q, q + thickness, c);
-                draw_triangle(p, q + thickness, p + thickness, c);
-            }
+        for i in 0..32 {
+            let t = i as f32 / 32.;
+            let u = (i + 1) as f32 / 32.;
+            let envelope = (PI * (t + u) * 0.5).sin().powi(2);
+            let width = horizon * 0.018 * envelope;
+            let shift = vec2(0., offset * width);
+            let thickness = vec2(0., width * 1.18);
+            let p = arc(t) + shift;
+            let q = arc(u) + shift;
+            let c = fade(color, envelope);
+            emit([p, q, q + thickness], c);
+            emit([p, q + thickness, p + thickness], c);
+        }
+    }
+}
+
+// CPU-side vertices only. Each plume fits well inside Macroquad 0.4.16's
+// 5,000-index submission cap. All triangles share the reference renderer's
+// primitive order, blend state, framebuffer and AA; no target texture exists.
+struct NebulaMesh {
+    key: Option<[u32; 3]>,
+    plumes: [Mesh; NEBULA_PLUMES],
+    rebuilds: u32,
+}
+
+impl Default for NebulaMesh {
+    fn default() -> Self {
+        Self {
+            key: None,
+            plumes: std::array::from_fn(|_| Mesh {
+                vertices: Vec::with_capacity(NEBULA_VERTICES_PER_PLUME),
+                indices: (0..NEBULA_VERTICES_PER_PLUME as u16).collect(),
+                texture: None,
+            }),
+            rebuilds: 0,
+        }
+    }
+}
+
+impl NebulaMesh {
+    fn prepare(&mut self, w: f32, horizon: f32, intensity: f32) {
+        let key = [w.to_bits(), horizon.to_bits(), intensity.to_bits()];
+        if self.key == Some(key) {
+            return;
+        }
+        for (plume, mesh) in self.plumes.iter_mut().enumerate() {
+            mesh.vertices.clear();
+            nebula_triangles(plume, w, horizon, intensity, |points, color| {
+                mesh.vertices
+                    .extend(points.map(|p| Vertex::new(p.x, p.y, 0., 0., 0., color)));
+            });
+            debug_assert_eq!(mesh.vertices.len(), NEBULA_VERTICES_PER_PLUME);
+        }
+        self.key = Some(key);
+        self.rebuilds += 1;
+    }
+
+    fn draw(&mut self, w: f32, horizon: f32, intensity: f32) {
+        self.prepare(w, horizon, intensity);
+        for mesh in &self.plumes {
+            draw_mesh(mesh);
         }
     }
 }
@@ -1233,6 +1311,123 @@ pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()>
     std::fs::write(out.join("timing.json"), serde_json::to_vec_pretty(&report)?)
 }
 
+/// Direct framebuffer bake-off. The reference is the interactive path.
+/// Compare both motion modes and a smaller viewport at a different intensity.
+pub async fn benchmark_nebula_mesh(out: &std::path::Path) -> std::io::Result<()> {
+    use crate::aeterna_audio::Weather;
+    use std::time::Instant;
+
+    std::fs::create_dir(out)?;
+    let viewport = vec2(screen_width(), screen_height());
+    let rain = GardenSettings {
+        reduced_motion: true,
+        nature: true,
+        weather: Weather::Rain,
+        ..Default::default()
+    };
+    let wind = GardenSettings {
+        reduced_motion: false,
+        weather: Weather::Wind,
+        ..rain
+    };
+    let reflow = GardenSettings {
+        intensity: 0.41,
+        ..rain
+    };
+    let garden = Garden { clock: 9.5 };
+    let mut mesh = NebulaMesh::default();
+    let mut comparison = serde_json::Map::new();
+    const WARMUP: usize = 8;
+    const SAMPLES: usize = 40;
+    for (label, size, settings) in [
+        ("still-rain", viewport, rain),
+        ("animated-wind", viewport, wind),
+        ("intensity-reflow", viewport * 0.9, reflow),
+    ] {
+        let mut reference = CacheSamples::default();
+        let mut batched = CacheSamples::default();
+        let mut rebuild = CacheSamples::default();
+        let mut direct_changed = CacheSamples::default();
+        // The workload is warm, but the mesh key is invalidated for every
+        // matched rebuild sample. Time both lanes in alternating order.
+        for pair in 0_usize..(WARMUP + 9 + SAMPLES) {
+            let invalidating = (WARMUP..WARMUP + 9).contains(&pair);
+            if invalidating {
+                mesh.key = None;
+            }
+            let order = if pair.is_multiple_of(2) {
+                [false, true]
+            } else {
+                [true, false]
+            };
+            for optimized in order {
+                let begin = Instant::now();
+                if optimized {
+                    set_default_camera();
+                    garden.draw_scene_geometry(size, settings, 0.08, Some(&mut mesh));
+                    Garden::draw_hud(size, settings);
+                } else {
+                    garden.draw(size, settings, 0.08);
+                }
+                let submit = begin.elapsed().as_secs_f64() * 1000.;
+                next_frame().await;
+                let elapsed = begin.elapsed().as_secs_f64() * 1000.;
+                if invalidating {
+                    (if optimized {
+                        &mut rebuild
+                    } else {
+                        &mut direct_changed
+                    })
+                    .push(submit, elapsed);
+                } else if pair >= WARMUP {
+                    (if optimized {
+                        &mut batched
+                    } else {
+                        &mut reference
+                    })
+                    .push(submit, elapsed);
+                }
+            }
+        }
+        garden.draw(size, settings, 0.08);
+        let direct = get_screen_data();
+        next_frame().await;
+        set_default_camera();
+        garden.draw_scene_geometry(size, settings, 0.08, Some(&mut mesh));
+        Garden::draw_hud(size, settings);
+        let trial = get_screen_data();
+        let pixels = cache_pixel_delta(&direct, &trial);
+        let rgba_exact = direct.bytes == trial.bytes;
+        for (name, image) in [("reference", direct), ("mesh", trial)] {
+            let file = out.join(format!("{label}-{name}.png"));
+            image.export_png(
+                file.to_str()
+                    .ok_or_else(|| std::io::Error::other("non-UTF-8 output path"))?,
+            );
+        }
+        comparison.insert(
+            label.to_owned(),
+            serde_json::json!({
+                "reference": reference.report(), "mesh": batched.report(),
+                "direct_matched_rebuild": direct_changed.report(), "mesh_rebuild": rebuild.report(),
+                "pixels": pixels, "exact_rgba": rgba_exact,
+            }),
+        );
+        next_frame().await;
+    }
+    // First fixture establishes the key. Weather and motion alone do not change
+    // it. Each fixture also runs nine induced rebuilds, then reflow changes it.
+    assert_eq!(mesh.rebuilds, 2 + 3 * 9);
+    let report = serde_json::json!({
+        "schema": "noema.aeterna.nebula-mesh.v1",
+        "capture_viewport": [viewport.x, viewport.y],
+        "mesh_vertices": NEBULA_PLUMES * NEBULA_VERTICES_PER_PLUME,
+        "steady_pairs_per_fixture": SAMPLES, "rebuild_pairs_per_fixture": 9,
+        "fixtures": comparison,
+    });
+    std::fs::write(out.join("timing.json"), serde_json::to_vec_pretty(&report)?)
+}
+
 /// Comparison of native frames on the same viewport and process. Raster/driver
 /// timing is intentionally not attributed to a physical GPU.
 pub async fn benchmark(path: &std::path::Path) -> std::io::Result<()> {
@@ -1305,6 +1500,32 @@ fn percentiles(values: &mut [f64]) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nebula_mesh_reuses_allocation_and_preserves_ordered_vertices() {
+        let mut mesh = NebulaMesh::default();
+        mesh.prepare(1480., 940. * 0.63, 0.84);
+        let base = mesh.plumes[0].vertices.as_ptr();
+        mesh.prepare(1480., 940. * 0.63, 0.84);
+        assert_eq!(mesh.rebuilds, 1);
+        mesh.prepare(900., 630., 0.41);
+        assert_eq!(mesh.rebuilds, 2);
+        assert_eq!(mesh.plumes[0].vertices.as_ptr(), base);
+        for (plume, data) in mesh.plumes.iter().enumerate() {
+            let mut offset = 0;
+            nebula_triangles(plume, 900., 630., 0.41, |points, color| {
+                for p in points {
+                    let (v, index) = (&data.vertices[offset], data.indices[offset]);
+                    assert_eq!(v.position.x.to_bits(), p.x.to_bits());
+                    assert_eq!(v.position.y.to_bits(), p.y.to_bits());
+                    assert_eq!(v.color, <[u8; 4]>::from(color));
+                    assert_eq!(index as usize, offset);
+                    offset += 1;
+                }
+            });
+            assert_eq!(offset, NEBULA_VERTICES_PER_PLUME);
+        }
+    }
 
     #[test]
     fn old_settings_load_and_invalid_intensity_is_bounded() {

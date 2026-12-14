@@ -111,20 +111,20 @@ jobs:
           path: aeterna-evidence/
           if-no-files-found: error
 
-      - name: Compare still Garden paths
+      - name: Compare direct Garden geometry paths
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            native-smoke/noema.exe --benchmark-aeterna-cache aeterna-cache-experiment
+            native-smoke/noema.exe --benchmark-aeterna-geometry aeterna-geometry-experiment
           else
-            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" target/release/noema --benchmark-aeterna-cache aeterna-cache-experiment
+            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" target/release/noema --benchmark-aeterna-geometry aeterna-geometry-experiment
           fi
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'
         with:
-          name: still-cache-${{ runner.os }}
-          path: aeterna-cache-experiment/
+          name: garden-geometry-${{ runner.os }}
+          path: aeterna-geometry-experiment/
           if-no-files-found: error
 
       - name: Package the exact checked release executable

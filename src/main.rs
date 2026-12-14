@@ -73,6 +73,7 @@ fn window_conf() -> Conf {
                             | "--benchmark-aetherium"
                             | "--benchmark-aeterna"
                             | "--benchmark-aeterna-cache"
+                            | "--benchmark-aeterna-geometry"
                     )
                 })
                 .then_some(0),
@@ -86,6 +87,16 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--benchmark-aeterna-geometry") {
+        let path = std::path::PathBuf::from(
+            args.next()
+                .expect("Supply a new geometry evidence directory"),
+        );
+        aeterna::benchmark_nebula_mesh(&path)
+            .await
+            .expect("Write matched nebula geometry experiment");
+        return;
+    }
     if subcommand.as_deref() == Some("--benchmark-aeterna-cache") {
         let path =
             std::path::PathBuf::from(args.next().expect("Supply a new cache evidence directory"));
