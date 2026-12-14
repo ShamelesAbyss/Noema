@@ -2,6 +2,13 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.15.0] — AETERNA · Thresholds
+
+- Make Aetherium home. Open the offline Thresholds directory with F10 and visit the Moonlit Garden, text-free Pelagic Waters, or the opt-in Knowledge Archive.
+- Restore the Aetherium camera, zoom and follow mode when returning from other habitats. A late Wikipedia result can update the cache without relocating the Aetherium camera or marking an article as a visit from another habitat.
+- Make the first recorded survey of a cached waystone sound in the actual visitor’s inherited scale and voice. Its ripple marks the same physical event. Two short visits by different companions no longer add up to a survey.
+- Keep browser permissions, DNA, original audio controls and all memorial content intact.
+
 ## [0.14.3] — AETERNA · Riverglass
 
 - Keep Aetherium river-width rendering defined for negative samples, matching the simulation’s width formula. Terrain detail and settings stay unchanged.
