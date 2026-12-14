@@ -354,8 +354,19 @@ impl PersistenceStore {
 
     pub fn load_settings(&self) -> AppSettings {
         let path = self.root_dir.join("settings.json");
-        let Ok(raw) = fs::read_to_string(path) else {
-            return AppSettings::default();
+        let raw = match fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return AppSettings {
+                    garden: crate::aeterna::GardenSettings {
+                        region_music: true,
+                        region_volume: 0.65,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+            }
+            Err(_) => return AppSettings::default(),
         };
         let mut settings: AppSettings = serde_json::from_str(&raw).unwrap_or_default();
         settings.master_volume = settings.master_volume.clamp(0.0, 1.0);
@@ -857,6 +868,19 @@ mod tests {
             std::env::temp_dir().join(format!("noema-test-{label}-{}-{seq}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         (PersistenceStore::with_root(dir.clone()), dir)
+    }
+
+    #[test]
+    fn regional_score_is_a_fresh_install_default_not_a_migration_override() {
+        let (store, dir) = isolated_store("first-run-sound");
+        assert!(store.load_settings().garden.region_music);
+        let saved = AppSettings {
+            muted: true,
+            ..AppSettings::default()
+        };
+        store.save_settings(&saved).unwrap();
+        assert_eq!(store.load_settings(), saved);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

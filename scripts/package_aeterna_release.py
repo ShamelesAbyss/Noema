@@ -1,14 +1,16 @@
 """Package the already qualified native binary. No user data are inputs."""
 import gzip
+import hashlib
 import io
 import os
 from pathlib import Path
 import shutil
 import sys
 import tarfile
+import tomllib
 from zipfile import ZipFile, ZIP_DEFLATED
 
-version = "0.14.0"
+version = tomllib.loads(Path("Cargo.toml").read_text("utf-8-sig"))["package"]["version"]
 stem = f"NOEMA-{version}"
 out = Path("aeterna-release")
 out.mkdir()
@@ -57,3 +59,9 @@ else:
                 package.write(path, path.relative_to("extension").as_posix())
         package.writestr("LICENSE", assets["LICENSE"])
         package.writestr("RELEASE-NOTES.md", assets["RELEASE-NOTES.md"])
+
+
+for path in sorted(out.iterdir()):
+    path.with_name(path.name + ".sha256").write_text(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n", encoding="ascii"
+    )

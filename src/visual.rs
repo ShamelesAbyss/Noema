@@ -441,16 +441,18 @@ impl FrameMeter {
             let data = &mut buf[..self.count];
             data.sort_by(f32::total_cmp);
             self.label = format!(
-                "FRAME   {:.1} ms median    {:.1} ms p95",
+                "FRAME   {:.1} ms median    {:.1} ms p95    {:.1} ms max",
                 data[self.count / 2],
-                data[self.count * 95 / 100]
+                data[self.count * 95 / 100],
+                data[self.count - 1]
             );
         }
     }
     pub fn draw(&self, width: f32) {
         if self.enabled {
-            let x = (width - 326.).max(0.);
-            draw_rectangle(x, 8., 318., 25., Color::new(0.012, 0.020, 0.031, 0.94));
+            let span = (width - 8.).clamp(1., 425.);
+            let x = (width - span - 8.).max(0.);
+            draw_rectangle(x, 8., span, 25., Color::new(0.012, 0.020, 0.031, 0.94));
             draw_text(
                 if self.label.is_empty() {
                     "Measuring frame pace..."

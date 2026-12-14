@@ -38,6 +38,12 @@ impl Form {
         Self::Dragonfly,
     ];
 
+    /// Constrains fresh interactive emergence without changing legacy seed decoding.
+    pub fn for_emergence(seed: u64) -> Self {
+        let index = SplitMix64::mix_u64(seed ^ 0xE449_4D45_5247_454E) % Self::PRISM.len() as u64;
+        Self::PRISM[index as usize]
+    }
+
     pub fn airborne(self) -> bool {
         matches!(self, Self::Gnat | Self::Moth | Self::Dragonfly)
     }
@@ -412,6 +418,31 @@ mod tests {
             let other = Form::ALL[(i + 1) % Form::ALL.len()].generate(444);
             assert_eq!(Form::identify(&Genome::crossbreed(&a, &other, 999)), None);
         }
+    }
+
+    #[test]
+    fn interactive_emergence_is_readable_and_has_an_explicit_replay_seed() {
+        let mut seen = [false; Form::PRISM.len()];
+        for seed in 0..512 {
+            let form = Form::for_emergence(seed);
+            seen[form as usize] = true;
+            let organism = form.generate(seed);
+            assert_eq!(Form::identify(&organism), Some(form));
+            let token = format!("micro:{}:{}", form.label(), organism.hex_seed());
+            assert_eq!(
+                crate::parse_seed_input(&token),
+                Ok(crate::SeedSpec::Microfauna(form, seed))
+            );
+            assert_eq!(Form::for_emergence(seed).generate(seed), organism);
+            assert_eq!(
+                crate::parse_seed_input(&organism.hex_seed()),
+                Ok(crate::SeedSpec::HexSeed(seed))
+            );
+            assert_ne!(Genome::from_seed(seed), organism);
+        }
+        assert!(seen.into_iter().all(|found| found));
+        assert!(crate::parse_seed_input("micro:unknown:0x01").is_err());
+        assert!(crate::parse_seed_input("micro:ant:invalid").is_err());
     }
 
     #[test]

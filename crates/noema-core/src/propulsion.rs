@@ -119,7 +119,11 @@ impl Propulsion {
         }
         let dt = dt.min(0.033);
         let distance = target_delta.length();
-        if !distance.is_finite() || distance <= 16.0 || !phase.is_finite() || !speed.is_finite() {
+        if !distance.is_finite()
+            || distance <= f32::EPSILON
+            || !phase.is_finite()
+            || !speed.is_finite()
+        {
             return current * (-dt * 4.0).exp();
         }
         let direction = target_delta / distance;
@@ -155,7 +159,12 @@ impl Propulsion {
             ),
         };
         let speed = speed.clamp(0.2, 3.0);
-        let drive = (distance * 1.9).min(195.0) * speed;
+        // Ease across the arrival region instead of hard-switching the motor
+        // at 16 px. The old cutoff could turn gait thrust off on one frame
+        // and back on the next as inertia and habitat currents crossed it.
+        let approach = (distance / 40.0).clamp(0.0, 1.0);
+        let arrival = approach * approach * (3.0 - 2.0 * approach);
+        let drive = (distance * 1.9).min(195.0) * speed * arrival;
         let longitudinal = gait.0
             * match self.style {
                 LocomotionStyle::ArticulatedGait | LocomotionStyle::TensegrityRoll => self.traction,
@@ -166,7 +175,8 @@ impl Propulsion {
         let desired = (direction * (longitudinal * self.flight_effort(phase))
             + direction.perp() * lateral)
             * drive;
-        let response = 1.0 - (-dt * gait.2 / (0.7 + self.inertia)).exp();
+        let steering_rate = gait.2 / (0.7 + self.inertia);
+        let response = 1.0 - (-dt * (4.0 + (steering_rate - 4.0) * arrival)).exp();
         current.lerp(desired, response)
     }
 }
@@ -250,9 +260,33 @@ mod tests {
             p.steer(Vec2::new(f32::NAN, 0.0), Vec2::ZERO, 0.0, 1.0, 0.016),
             Vec2::ZERO
         );
-        assert_eq!(
-            p.steer(Vec2::ZERO, Vec2::new(3.0, 4.0), 1.0, 1.0, 0.016),
-            Vec2::ZERO
-        );
+        assert_eq!(p.steer(Vec2::ZERO, Vec2::ZERO, 1.0, 1.0, 0.016), Vec2::ZERO);
+        let gentle = p.steer(Vec2::ZERO, Vec2::new(3.0, 4.0), 1.0, 1.0, 0.016);
+        assert!(gentle.length() < 0.1);
+    }
+
+    #[test]
+    fn every_gait_eases_through_the_previous_arrival_cutoff() {
+        let mut genome = Genome::from_seed(17);
+        let prior = Vec2::new(10.0, -4.0);
+        for style in LocomotionStyle::ALL {
+            genome.locomotion = style;
+            let movement = Propulsion::from_genome(&genome);
+            for i in 0..20 {
+                let phase = std::f32::consts::TAU * i as f32 / 20.0;
+                let velocity = |distance| {
+                    movement.steer(prior, Vec2::new(distance, 0.0), phase, 1.8, 1.0 / 30.0)
+                };
+                assert!(
+                    velocity(15.99).distance(velocity(16.01)) < 0.03,
+                    "{style:?}"
+                );
+                assert!(velocity(0.00).distance(velocity(0.01)) < 0.002, "{style:?}");
+                assert!(
+                    velocity(39.99).distance(velocity(40.01)) < 0.03,
+                    "{style:?}"
+                );
+            }
+        }
     }
 }
