@@ -99,3 +99,21 @@ durable checkpoint in place. Two initialization checkpoints are excluded;
 four samples per policy rotate AB/BA within the same running process. The
 trace reports actual settings replacements as well as elapsed settings/save
 time. Changes still use the existing atomic staging, sync and rename path.
+
+### Separating save work from frame work
+
+In the [paired first-light trace](https://github.com/ShamelesAbyss/Noema/actions/runs/49252216434),
+skipping an identical preferences file cut median settings time from 0.453
+to 0.067 ms on Windows and 0.850 to 0.024 ms on Linux. It did not eliminate
+hitches. One Windows frame took 110.154 ms to reach the next update, with
+81.397 ms on the synchronous save path but only 0.076 ms in preferences.
+The trace did not identify which other operation was slow.
+
+The next fixture runs with both 2 and 8 synthetic creatures and records
+432 frames per fixture, after 24 warmup frames. It separates the durable world
+checkpoint, in-memory companion snapshot, durable collection checkpoint, and
+preferences. It also times CPU draw submission before and during creature
+drawing; these are not measurements of when GPU work finishes. It repeats
+eight settings comparisons per policy and checks both primary and prior
+checkpoints afterward. It does not write to real player saves or alter live
+simulation/fps policies.

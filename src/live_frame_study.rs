@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 const WARMUP: u32 = 24;
-const SAMPLES: u32 = 240;
+const SAMPLES: u32 = 432;
+pub(crate) const MAX_FIXTURE_POPULATION: usize = 8;
 const CHECKPOINT_STRIDE: u32 = 24;
 
 pub(crate) struct Study {
@@ -20,7 +21,7 @@ struct Sample {
     input_frame_ms: f64,
     creature_dt_discarded_ms: f64,
     creature_dt_budget_ms: f64,
-    sample_heads: [[f32; 2]; 2],
+    sample_heads: [[f32; 2]; MAX_FIXTURE_POPULATION],
     before_save_ms: f64,
     save_ms: f64,
     after_save_to_submit_ms: f64,
@@ -30,11 +31,18 @@ struct Sample {
     preferences_policy: Option<&'static str>,
     preferences_written: Option<bool>,
     preferences_ms: Option<f64>,
+    world_checkpoint_ms: Option<f64>,
+    companion_snapshot_ms: Option<f64>,
+    collection_checkpoint_ms: Option<f64>,
+    environment_submit_ms: f64,
+    creatures_submit_ms: f64,
 }
 
 pub(crate) struct Frame {
     started: Instant,
     index: u32,
+    render_at: Option<Instant>,
+    creatures_at: Option<Instant>,
     row: Sample,
 }
 impl Frame {
@@ -42,14 +50,35 @@ impl Frame {
         self.row.before_save_ms = self.started.elapsed().as_secs_f64() * 1000.;
     }
     pub(crate) fn mark_before_render(&mut self) {
-        let at = self.started.elapsed().as_secs_f64() * 1000.;
+        let now = Instant::now();
+        let at = now.duration_since(self.started).as_secs_f64() * 1000.;
+        self.render_at = Some(now);
         self.row.save_ms = if self.row.checkpoint {
             at - self.row.before_save_ms
         } else {
             0.
         };
     }
-    pub(crate) fn heads(&mut self) -> &mut [[f32; 2]; 2] {
+    pub(crate) fn mark_before_creatures(&mut self) {
+        let now = Instant::now();
+        self.creatures_at = Some(now);
+        if let Some(start) = self.render_at {
+            self.row.environment_submit_ms = now.duration_since(start).as_secs_f64() * 1000.;
+        }
+    }
+    pub(crate) fn mark_after_creatures(&mut self) {
+        if let Some(start) = self.creatures_at {
+            self.row.creatures_submit_ms = start.elapsed().as_secs_f64() * 1000.;
+        }
+    }
+    pub(crate) fn record_world_checkpoint(&mut self, elapsed: f64) {
+        self.row.world_checkpoint_ms = Some(elapsed);
+    }
+    pub(crate) fn record_collection_checkpoint(&mut self, snapshot: f64, durable_write: f64) {
+        self.row.companion_snapshot_ms = Some(snapshot);
+        self.row.collection_checkpoint_ms = Some(durable_write);
+    }
+    pub(crate) fn heads(&mut self) -> &mut [[f32; 2]; MAX_FIXTURE_POPULATION] {
         &mut self.row.sample_heads
     }
     pub(crate) fn checkpoint(&self) -> bool {
@@ -77,7 +106,7 @@ fn preferences_policy(frame: u32) -> Option<&'static str> {
     let checkpoint = (frame - WARMUP) / CHECKPOINT_STRIDE;
     Some(match checkpoint {
         1 | 2 => "warmup",
-        3 | 6 | 7 | 10 => "legacy",
+        n if matches!((n - 3) % 4, 0 | 3) => "legacy",
         _ => "skip-identical",
     })
 }
@@ -107,12 +136,14 @@ impl Study {
         Some(Frame {
             started: now,
             index: self.frame,
+            render_at: None,
+            creatures_at: None,
             row: Sample {
                 index: self.frame,
                 input_frame_ms: dt * 1000.,
                 creature_dt_discarded_ms: (dt - safe_dt) * 1000.,
                 creature_dt_budget_ms: safe_dt * 1000.,
-                sample_heads: [[0.; 2]; 2],
+                sample_heads: [[0.; 2]; MAX_FIXTURE_POPULATION],
                 before_save_ms: 0.,
                 save_ms: 0.,
                 submit_ms: 0.,
@@ -122,6 +153,11 @@ impl Study {
                 preferences_policy: preferences_policy(self.frame),
                 preferences_written: None,
                 preferences_ms: None,
+                world_checkpoint_ms: None,
+                companion_snapshot_ms: None,
+                collection_checkpoint_ms: None,
+                environment_submit_ms: 0.,
+                creatures_submit_ms: 0.,
             },
         })
     }
@@ -136,13 +172,13 @@ impl Study {
     }
     pub(crate) fn finish(&self, width: f32, height: f32, population: usize) -> std::io::Result<()> {
         let proof = serde_json::json!({
-            "schema": "noema.aetherium.live-frame-study.v2",
+            "schema": "noema.aetherium.live-frame-study.v3",
             "version": env!("CARGO_PKG_VERSION"),
             "viewport": [width, height],
             "population": population,
             "warmup_frames": WARMUP,
             "checkpoint_stride_frames": CHECKPOINT_STRIDE,
-            "notes": "Actual live update and draw path on a synthetic fixture. Run without user input. Checkpoints deliberately scheduled at fixed frame indices for matched phase timing. Preferences write control rotates AB/BA within one run; first two checkpoints are excluded from the paired comparison. CPU submission does not measure GPU completion.",
+            "notes": "Actual live update and draw path on a synthetic fixture. Run without user input. Checkpoints deliberately scheduled at fixed frame indices for matched phase timing. Preferences write control rotates AB/BA within one run; first two checkpoints are excluded from the paired comparison. World and collection phases include validation, backups and durable writes. CPU submission does not measure GPU completion.",
             "frames": self.rows,
         });
         std::fs::write(self.output.join("live-frame-study.json"), proof.to_string())
@@ -157,25 +193,15 @@ mod tests {
         let marks: Vec<_> = (0..=WARMUP + SAMPLES + 1)
             .filter(|n| selected_checkpoint(*n))
             .collect();
-        assert_eq!(marks, [48, 72, 96, 120, 144, 168, 192, 216, 240, 264]);
+        assert_eq!(marks, (2..=19).map(|n| n * 24).collect::<Vec<_>>());
+        let policies: Vec<_> = marks.into_iter().map(preferences_policy).collect();
+        assert_eq!(&policies[..2], &[Some("warmup"); 2]);
         assert_eq!(
-            marks
-                .into_iter()
-                .map(preferences_policy)
-                .collect::<Vec<_>>(),
-            [
-                "warmup",
-                "warmup",
-                "legacy",
-                "skip-identical",
-                "skip-identical",
-                "legacy",
-                "legacy",
-                "skip-identical",
-                "skip-identical",
-                "legacy"
-            ]
-            .map(Some)
+            &policies[2..],
+            ["legacy", "skip-identical", "skip-identical", "legacy"]
+                .map(Some)
+                .repeat(4)
         );
+        assert_eq!(preferences_policy(457), None);
     }
 }

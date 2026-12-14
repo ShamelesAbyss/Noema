@@ -418,13 +418,18 @@ async fn main() {
         std::fs::create_dir(&out).expect("Create an isolated first-launch evidence directory");
         out
     });
-    let study_path = (subcommand.as_deref() == Some("--study-live-frames")).then(|| {
+    let study_case = (subcommand.as_deref() == Some("--study-live-frames")).then(|| {
         let out = std::path::PathBuf::from(
             args.next()
                 .expect("Supply a new live frame study directory"),
         );
+        let population = match args.next().as_deref() {
+            None | Some("2") => 2,
+            Some("8") => live_frame_study::MAX_FIXTURE_POPULATION,
+            _ => panic!("Use a live-frame study population of 2 or 8"),
+        };
         std::fs::create_dir(&out).expect("Create isolated live frame evidence directory");
-        out
+        (out, population)
     });
     let capture_demo_dir = parse_capture_demo_arg();
     if let Some(dir) = &capture_demo_dir {
@@ -443,10 +448,11 @@ async fn main() {
     let store = first_launch_probe.as_ref().map_or(store, |dir| {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
-    let store = study_path.as_ref().map_or(store, |dir| {
+    let store = study_case.as_ref().map_or(store, |(dir, _)| {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
-    let mut live_study = study_path.map(live_frame_study::Study::new);
+    let study_population = study_case.as_ref().map(|(_, population)| *population);
+    let mut live_study = study_case.map(|(dir, _)| live_frame_study::Study::new(dir));
     let mut settings = store.load_settings();
     let (mut collection, mut storage_warning) = match store.load_collection() {
         Ok(collection) => (collection, None),
@@ -497,6 +503,23 @@ async fn main() {
             Crawler::from_microfauna(Form::Moth, 0x7E9C_4A1F_82B6_D305, Vec2::new(110.0, -70.0)),
         ]
     };
+
+    if study_population == Some(live_frame_study::MAX_FIXTURE_POPULATION) {
+        // Keep the same starter pair and exercise every other body plan.
+        for (i, form) in Form::PRISM
+            .into_iter()
+            .filter(|form| !matches!(form, Form::Ant | Form::Moth))
+            .enumerate()
+        {
+            let position = Vec2::new(-300. + (i % 3) as f32 * 300., 30. + (i / 3) as f32 * 145.);
+            crawlers.push(Crawler::from_microfauna(
+                form,
+                0xA37E_4A00 + i as u64,
+                position,
+            ));
+        }
+        assert_eq!(crawlers.len(), live_frame_study::MAX_FIXTURE_POPULATION);
+    }
 
     let mut focal_idx: usize = 0;
     let mut founding_cursor: usize = 7;
@@ -1861,7 +1884,12 @@ async fn main() {
         if checkpoint {
             autosave_timer = 0.0;
             if world_mode {
-                if let Err(error) = store.save_aetherium(&world_memory) {
+                let study_watch = profile_frame.as_ref().map(|_| std::time::Instant::now());
+                let world_result = store.save_aetherium(&world_memory);
+                if let (Some(frame), Some(start)) = (&mut profile_frame, study_watch) {
+                    frame.record_world_checkpoint(start.elapsed().as_secs_f64() * 1000.);
+                }
+                if let Err(error) = world_result {
                     if world_warning.is_none() {
                         toast_message = error.clone();
                         toast_timer = 4.;
@@ -1870,8 +1898,16 @@ async fn main() {
                 }
             }
             if let Some(frame) = &mut profile_frame {
+                let started = std::time::Instant::now();
                 let updated = collection_with_active(&collection, &crawlers);
-                let result = store.save_collection(&updated).and_then(|()| {
+                let snapshot_ms = started.elapsed().as_secs_f64() * 1000.;
+                let started = std::time::Instant::now();
+                let result = store.save_collection(&updated);
+                frame.record_collection_checkpoint(
+                    snapshot_ms,
+                    started.elapsed().as_secs_f64() * 1000.,
+                );
+                let result = result.and_then(|()| {
                     let start = std::time::Instant::now();
                     let written = store
                         .save_settings_measured(&settings, frame.force_identical_settings())?;
@@ -1941,6 +1977,9 @@ async fn main() {
             web.draw(&lexicon, crawlers[focal_idx].primary_rgb(), Some(view));
         }
 
+        if let Some(frame) = &mut profile_frame {
+            frame.mark_before_creatures();
+        }
         for (i, crawler) in crawlers.iter().enumerate() {
             draw_crawler_view(
                 crawler,
@@ -1949,6 +1988,10 @@ async fn main() {
                 i == focal_idx && crawlers.len() > 1,
                 Some(view),
             );
+        }
+
+        if let Some(frame) = &mut profile_frame {
+            frame.mark_after_creatures();
         }
 
         // =====================================================================
@@ -2250,7 +2293,7 @@ async fn main() {
         }
 
         if let (Some(study), Some(mut frame)) = (&mut live_study, profile_frame) {
-            // Bounded pair of synthetic starter positions, not personal save data.
+            // Bounded synthetic fixture positions, not personal save data.
             for (slot, crawler) in frame.heads().iter_mut().zip(&crawlers) {
                 let head = crawler.head_pos();
                 *slot = [head.x, head.y];
