@@ -690,7 +690,12 @@ pub(crate) fn listening_panel(
     } else if settings.region_music {
         line("Follows the companion, not the camera", 55., 15, subtle);
     }
-    line("Alt+N toggle   |   , . level   |   / nature", 74., 15, subtle);
+    line(
+        "Alt+N toggle   |   , . level   |   / nature",
+        74.,
+        15,
+        subtle,
+    );
 }
 
 pub(crate) async fn capture_listening_atlas(path: &std::path::Path) {
