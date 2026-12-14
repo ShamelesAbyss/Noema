@@ -2,6 +2,13 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.10.0] — AETERNA · Moonlit Garden
+
+- Open the Moonlit Garden with Z, without changing the active habitat or furthering its simulation clock. Lunar light, roses, daffodils, and the violet sky are drawn by the native renderer.
+- Three original synthetic cues with optional weather, smooth scene fades, persistent music/volume controls, and lunar rings driven by actual audio levels. No sampled or generated voices.
+- Open a private local room for writings and selected original media, with verified no-clobber import/export and no automatic playback or network access.
+- Reduced motion and independent atmosphere controls, plus a recorded hosted native render assay in four configurations. Existing creature, world, and browser formats are unchanged.
+
 ## [0.9.0] — AETHERIUM
 
 - **Riverglass:** a continuous seeded native landscape with five distinct regions, a four-minute simulated lighting cycle, and a clickable atlas.
