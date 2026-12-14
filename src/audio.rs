@@ -914,13 +914,18 @@ impl SoundEngine {
     }
 
     /// Stage the soundscape controls for the next drone/control update.
-    pub(crate) fn update_aeterna(&self, active: bool, cue: u8, nature: bool, gain: f32) {
+    pub(crate) fn update_aeterna(&self, active: bool, settings: crate::aeterna::GardenSettings) {
         self.aeterna_controls.set(AeternaControls {
             active,
             underlay: false,
-            cue,
-            nature,
-            gain,
+            cue: settings.cue(),
+            nature: settings.nature,
+            weather: settings.weather,
+            gain: if settings.playing {
+                settings.volume()
+            } else {
+                0.
+            },
         });
     }
 
@@ -932,6 +937,7 @@ impl SoundEngine {
                     underlay: true,
                     cue: sound.cue,
                     nature: sound.nature,
+                    weather: Default::default(),
                     gain: sound.gain,
                 }),
             );
@@ -1183,6 +1189,15 @@ pub(crate) fn capture_brush(
 
 /// Render a short original synthetic excerpt through the live Aeterna mixer.
 pub(crate) fn capture_aeterna(path: &Path, cue: u8, nature: bool) -> io::Result<()> {
+    capture_aeterna_weather(path, cue, nature, Default::default())
+}
+
+pub(crate) fn capture_aeterna_weather(
+    path: &Path,
+    cue: u8,
+    nature: bool,
+    weather: crate::aeterna_audio::Weather,
+) -> io::Result<()> {
     let (_tx, rx) = mpsc::sync_channel(1);
     let (_mood_tx, moods) = mpsc::sync_channel(1);
     let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
@@ -1191,6 +1206,7 @@ pub(crate) fn capture_aeterna(path: &Path, cue: u8, nature: bool) -> io::Result<
         underlay: false,
         cue,
         nature,
+        weather,
         gain: 0.85,
     };
     write_stereo(
@@ -1256,6 +1272,7 @@ fn capture_region_score_with(
                         underlay: true,
                         cue: sound.cue,
                         nature: sound.nature,
+                        weather: Default::default(),
                         gain: sound.gain,
                     }),
                 })
@@ -1371,6 +1388,7 @@ mod tests {
             underlay: false,
             cue: 2,
             nature: true,
+            weather: Default::default(),
             gain: 0.8,
         };
         for _ in 0..22_050 {

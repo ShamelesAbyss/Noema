@@ -2,6 +2,9 @@
 //! All voices and filters fit in fixed-size state; oscillator coefficients are
 //! calculated only at note onset. Schedules are counted in audio frames.
 
+mod weather;
+pub(crate) use weather::Weather;
+
 const VOICE_COUNT: usize = 12;
 const CUE_COUNT: usize = 3;
 const BED_CAP: f32 = 0.26;
@@ -12,6 +15,7 @@ pub(crate) struct Controls {
     pub underlay: bool,
     pub cue: u8,
     pub nature: bool,
+    pub weather: Weather,
     pub gain: f32,
 }
 
@@ -191,6 +195,8 @@ pub(crate) struct Soundscape {
     cues: [Cue; CUE_COUNT],
     weights: [f32; CUE_COUNT],
     nature_weight: f32,
+    weather_weights: [f32; 3],
+    textures: [weather::Texture; 3],
     blend: f32,
     duck: f32,
     // Independent channels of slow filtered noise simulate wind, water and
@@ -209,6 +215,8 @@ impl Soundscape {
             cues: std::array::from_fn(|i| Cue::new(rate, i)),
             weights: [0.0; CUE_COUNT],
             nature_weight: 0.0,
+            weather_weights: [0.; 3],
+            textures: std::array::from_fn(|i| weather::Texture::new(rate, i)),
             blend: 0.0,
             duck: 0.0,
             filters: [0.0; 4],
@@ -255,7 +263,8 @@ impl Soundscape {
                 r += sr * self.weights[i];
             }
         }
-        let nature_target = if control.active && control.nature {
+        let texture = control.weather as usize;
+        let nature_target = if control.active && control.nature && texture == 0 {
             gain
         } else {
             0.0
@@ -272,6 +281,20 @@ impl Soundscape {
                 * self.nature_weight;
             r += (self.filters[1] * (0.08 + 0.11 * drift) + self.filters[3] * 0.025)
                 * self.nature_weight;
+        }
+        for (i, layer) in self.textures.iter_mut().enumerate() {
+            let target = if control.active && control.nature && texture == i + 1 {
+                gain
+            } else {
+                0.0
+            };
+            let weight = &mut self.weather_weights[i];
+            *weight += (target - *weight) * self.mix_rate;
+            if *weight > DEAD {
+                let [left, right] = layer.sample(i);
+                l += left * *weight;
+                r += right * *weight;
+            }
         }
         (
             l.clamp(-BED_CAP, BED_CAP),
@@ -293,7 +316,40 @@ mod tests {
             underlay: false,
             cue,
             nature,
+            weather: Weather::Garden,
             gain: 0.75,
+        }
+    }
+
+    #[test]
+    fn weather_switching_keeps_bounded_stereo_and_identical_duck() {
+        let mut wet = Soundscape::new(22_050);
+        let mut dry = Soundscape::new(22_050);
+        for weather in Weather::ALL {
+            let mut contrast = 0.0_f32;
+            let mut delta = 0.0_f32;
+            let mut prev = (0., 0.);
+            for frame in 0..44_100 {
+                let (wl, wr, wd) = wet.next(Controls {
+                    weather,
+                    ..enter(2, true)
+                });
+                let (dl, dr, dd) = dry.next(Controls {
+                    weather,
+                    ..enter(2, false)
+                });
+                assert_eq!(wd, dd);
+                assert!(wl.abs() <= BED_CAP && wr.abs() <= BED_CAP);
+                contrast += (wl - dl).abs() + (wr - dr).abs();
+                if frame > 0 {
+                    delta = delta.max((wl - prev.0).abs()).max((wr - prev.1).abs());
+                }
+                prev = (wl, wr);
+            }
+            assert!(
+                contrast > 5. && delta < 0.1,
+                "{weather:?}: {contrast}, {delta}"
+            );
         }
     }
 

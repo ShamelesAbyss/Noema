@@ -16,6 +16,7 @@ pub struct GardenSettings {
     pub playing: bool,
     pub cue: u8,
     pub nature: bool,
+    pub(crate) weather: crate::aeterna_audio::Weather,
     pub volume: f32,
     pub region_music: bool,
     pub region_volume: f32,
@@ -30,6 +31,7 @@ impl Default for GardenSettings {
             playing: false,
             cue: 0,
             nature: false,
+            weather: Default::default(),
             volume: 0.55,
             region_music: false,
             region_volume: 1.,
@@ -284,6 +286,9 @@ impl Garden {
                 draw_circle(x, y, unit * (0.5 + sample(i, 20)), fade(LAVENDER, a * 0.32));
             }
         }
+        if settings.nature && a > 0.01 {
+            weather_layer(vec2(w, h), unit, a, time, settings.weather);
+        }
         let left = w * 0.075;
         draw_text(
             "N O E M A   /   A E T E R N A",
@@ -335,7 +340,87 @@ impl Garden {
         let playing = if settings.playing { "on" } else { "off" };
         let nature = if settings.nature { "on" } else { "off" };
         let sound = format!("SPACE  Music: {playing}      C  {}      N  Nature: {nature}      - / +  Volume: {:.0}%", settings.cue_name(), settings.volume() * 100.);
-        draw_text(&sound, left, h - 20. * unit, 18. * unit, SILVER);
+        if settings.nature || settings.weather != crate::aeterna_audio::Weather::Garden {
+            let sound = format!("SPACE  Music: {playing}   C  {}   N  Nature: {nature}   SHIFT+N  {}   - / +  {:.0}%", settings.cue_name(), settings.weather.name(), settings.volume() * 100.);
+            let bounds = measure_text(&sound, None, 18, unit);
+            let fit = ((w - 2. * left) / bounds.width.max(1.)).clamp(0.1, 1.);
+            draw_text(&sound, left, h - 20. * unit, 18. * unit * fit, SILVER);
+        } else {
+            draw_text(&sound, left, h - 20. * unit, 18. * unit, SILVER);
+        }
+    }
+}
+
+fn weather_layer(
+    viewport: Vec2,
+    unit: f32,
+    intensity: f32,
+    time: f32,
+    mode: crate::aeterna_audio::Weather,
+) {
+    use crate::aeterna_audio::Weather;
+    let (w, h) = (viewport.x, viewport.y);
+    match mode {
+        Weather::Garden => (),
+        Weather::Rain => {
+            for i in 0..82 {
+                let depth = sample(i, 43);
+                let phase = (sample(i, 42) + time * (0.14 + depth * 0.15)).fract();
+                let x = (sample(i, 41) * w - phase * 30. * unit).rem_euclid(w);
+                let y = phase * h * 0.9;
+                let length = (6. + depth * 19.) * unit;
+                let tint = Color::new(0.69, 0.71, 0.99, intensity * (0.10 + depth * 0.18));
+                draw_line(x, y, x - length * 0.29, y + length, 0.7 * unit, tint);
+            }
+            for i in 0..22 {
+                let phase = (sample(i, 53) + time * 0.36).fract();
+                let x = w * (0.33 + 0.50 * sample(i, 51));
+                let y = h * (0.65 + 0.13 * sample(i, 52));
+                let width = (3. + 24. * phase) * unit;
+                let c = fade(LAVENDER, (1. - phase) * intensity * 0.27);
+                let point = |j: u32| {
+                    let (dy, dx) = (j as f32 / 12. * TAU).sin_cos();
+                    vec2(x + width * dx, y + width * 0.2 * dy)
+                };
+                for j in 0..12 {
+                    let p = point(j);
+                    let q = point(j + 1);
+                    draw_line(p.x, p.y, q.x, q.y, 0.7 * unit, c);
+                }
+            }
+        }
+        Weather::Wind => {
+            for i in 0..10 {
+                let center = sample(i, 61);
+                let phase = (sample(i, 62) + time * 0.017).fract();
+                let y = h * (0.24 + 0.48 * center);
+                let shape = |j: u32| {
+                    let t = j as f32 / 18.;
+                    vec2(
+                        w * (phase - 0.15 + 0.30 * t),
+                        y + (t * TAU + center * PI + time * 0.25).sin() * 12. * unit,
+                    )
+                };
+                for j in 0..18 {
+                    let a = shape(j);
+                    let b = shape(j + 1);
+                    let opacity = (PI * (j as f32 + 0.5) / 18.).sin() * 0.18 * intensity;
+                    draw_line(a.x, a.y, b.x, b.y, 0.8 * unit, fade(LAVENDER, opacity));
+                }
+            }
+        }
+        Weather::Night => {
+            for i in 0..24 {
+                let p = sample(i, 73);
+                let x = w * sample(i, 71) + (p * TAU + time * 0.21).sin() * 13. * unit;
+                let y =
+                    h * (0.45 + 0.32 * sample(i, 72)) + (p * TAU + time * 0.17).cos() * 10. * unit;
+                let light = (0.5 + 0.5 * (time * 0.8 + p * TAU).sin()).powi(2) * intensity;
+                let c = Color::new(0.86, 0.70, 1.0, light * 0.55);
+                draw_circle(x, y, (0.65 + light) * unit, c);
+                draw_circle(x, y, (4. + 4. * light) * unit, fade(c, 0.10));
+            }
+        }
     }
 }
 

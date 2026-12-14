@@ -83,5 +83,22 @@ if __name__ == "__main__":
     assert pixels[:8] == b"\x89PNG\r\n\x1a\n" and len(pixels) > 10_000
     assert list(struct.unpack(">II", pixels[16:24])) == report["viewport"]
     report["listening_atlas_sha256"] = hashlib.sha256(pixels).hexdigest()
+    weather_dir = output / "weather"
+    subprocess.run([*command, str(executable), "--capture-aeterna-weather", str(weather_dir)], check=True, timeout=45, env=env)
+    weather_files = {p.name: p.read_bytes() for p in weather_dir.glob("*.wav")}
+    assert set(weather_files) == {"dry.wav", "garden.wav", "rain.wav", "wind.wav", "night.wav"}
+    assert len(set(weather_files.values())) == 5
+    assert weather_files["garden.wav"] == (output / "aeterna-quiet-garden.wav").read_bytes()
+    for name in weather_files:
+        with wave.open(str(weather_dir / name), "rb") as wav:
+            assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (2, 2, 44_100, 529_200)
+    report["weather_pcm_sha256"] = {name: hashlib.sha256(raw).hexdigest() for name, raw in weather_files.items()}
+    weather_frames = {p.name: p.read_bytes() for p in weather_dir.glob("*.png")}
+    assert set(weather_frames) == {"rain.png", "wind.png", "night.png"}
+    assert len(set(weather_frames.values())) == 3
+    for pixels in weather_frames.values():
+        assert pixels[:8] == b"\x89PNG\r\n\x1a\n"
+        assert list(struct.unpack(">II", pixels[16:24])) == report["viewport"]
+    report["weather_png_sha256"] = {name: hashlib.sha256(raw).hexdigest() for name, raw in weather_frames.items()}
     (output / "aeterna-validation.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("AETERNA_NATIVE_CAPTURE_OK", report)

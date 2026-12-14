@@ -104,6 +104,36 @@ async fn main() {
         aetherium::capture_listening_atlas(&path).await;
         return;
     }
+    if subcommand.as_deref() == Some("--capture-aeterna-weather") {
+        let out = std::path::PathBuf::from(args.next().expect("Supply a new capture directory"));
+        std::fs::create_dir(&out).expect("Create isolated weather capture directory");
+        for weather in aeterna_audio::Weather::ALL {
+            let path = out.join(format!("{}.wav", weather.name().to_ascii_lowercase()));
+            audio::capture_aeterna_weather(&path, 2, true, weather)
+                .expect("Render matched weather through the native audio engine");
+            if weather != aeterna_audio::Weather::Garden {
+                let mut view = aeterna::Garden::default();
+                let config = aeterna::GardenSettings {
+                    nature: true,
+                    weather,
+                    playing: true,
+                    cue: 2,
+                    ..Default::default()
+                };
+                for _ in 0..4 {
+                    view.advance(0.05, config);
+                    view.draw(Vec2::new(screen_width(), screen_height()), config, 0.);
+                    next_frame().await;
+                }
+                view.draw(Vec2::new(screen_width(), screen_height()), config, 0.);
+                let png = path.with_extension("png");
+                get_screen_data().export_png(png.to_str().expect("PNG path must be UTF-8"));
+            }
+        }
+        audio::capture_aeterna(&out.join("dry.wav"), 2, false)
+            .expect("Render the same cue without a texture");
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-aeterna") {
         let out = std::path::PathBuf::from(args.next().expect("Supply a new directory"));
         std::fs::create_dir(&out).expect("Create a new isolated output directory");
@@ -468,7 +498,7 @@ async fn main() {
             }
             if garden_transition.tick(dt, settings.garden.reduced_motion) {
                 garden = None;
-                audio.update_aeterna(false, 0, false, 0.);
+                audio.update_aeterna(false, Default::default());
                 if !settings.garden.reduced_motion {
                     return_transition = Some(aeterna::Dissolve::new());
                 }
@@ -487,7 +517,12 @@ async fn main() {
                 settings.garden.cue = (settings.garden.cue() + 1) % 3;
             }
             if is_key_pressed(KeyCode::N) {
-                settings.garden.nature = !settings.garden.nature;
+                if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
+                    settings.garden.weather = settings.garden.weather.next();
+                    settings.garden.nature = true;
+                } else {
+                    settings.garden.nature = !settings.garden.nature;
+                }
             }
             if is_key_pressed(KeyCode::Minus) {
                 settings.garden.volume = (settings.garden.volume() - 0.1).max(0.);
@@ -508,12 +543,7 @@ async fn main() {
                 }
             }
             let config = settings.garden;
-            audio.update_aeterna(
-                true,
-                config.cue(),
-                config.nature,
-                if config.playing { config.volume() } else { 0. },
-            );
+            audio.update_aeterna(true, config);
             audio.update_drone(
                 &crawlers[focal_idx].genome.sonic,
                 crawlers[focal_idx].mood_curiosity(),
