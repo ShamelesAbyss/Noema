@@ -30,13 +30,27 @@ float veins(vec2 p) {
     }
     return exp(-32.0*(b-a));
 }
+// The two paths represent the same powers over their nonnegative domain.
+#ifdef NOEMA_TERRAIN_CHAINS
+float power6(float a) { float b=a*a, c=b*a; return c*c; }
+float power7(float a) { return power6(a)*a; }
+float power11(float a) { float b=a*a, c=b*b; return c*c*b*a; }
+float power12(float a) { float b=a*a, c=b*a, d=c*c; return d*d; }
+#else
+float power6(float a) { return pow(a,6.); }
+float power7(float a) { return pow(a,7.); }
+float power11(float a) { return pow(a,11.); }
+float power12(float a) { return pow(a,12.); }
+#endif
 void main() {
     vec2 p=world-Geography.xy;
     float z=Lighting.x;
     float day=Lighting.y;
     float tc=Geography.z;
     float r=420.0*sin(p.x*.00115+tc)+135.0*sin(p.x*.0031);
-    float rw=138.0+58.0*pow(cos(world.x*.0021+tc),2.0);
+    // GLSL pow is undefined for negative inputs, even with a square exponent.
+    float breadth=cos(world.x*.0021+tc);
+    float rw=138.0+58.0*(breadth*breadth);
     float d=abs(p.y-r)/rw;
     float n=grain(p*.0032), n2=grain(p*.012);
     vec2 bent=p+180.0*vec2(n-.5,grain(p*.002+78.)-.5);
@@ -48,16 +62,16 @@ void main() {
     vec3 violet=vec3(.26,.14,.34), ruby=vec3(.31,.075,.12);
     vec3 dye=w.x*jade+w.y*violet+w.z*ruby+w.w*amber;
     float ridge=1.0-abs(2.0*fract(n*5.0+n2*.62)-1.0);
-    float relief=.05+.16*n*n+.10*pow(ridge,12.0);
+    float relief=.05+.16*n*n+.10*power12(ridge);
     vec3 color=vec3(.013,.017,.035)+dye*(relief*(.62+day*.42));
     float detail=Geography.w > 0.0 ? veins(bent*.021) : 0.0;
     color+=dye*detail*(.033+.16*w.z)*n2*Geography.w;
     float mist=smoothstep(.40,.91,grain(bent*.002+vec2(z*.012,-z*.009)));
     color+=mist*dye*(.065+.046*day);
     float water=1.0-smoothstep(.82,1.07,d+(n2-.5)*.24);
-    float ripple=pow(.5+.5*sin(p.x*.037+(p.y-r)*.046-2.4*z+11.0*n),7.);
-    float fine=pow(.5+.5*sin((p.y-r)*.13+7.0*n2-p.x*.024+z*2.3),6.);
-    float streak=pow(grain(vec2(p.x*.03-z*.56,(p.y-r)*.094)),11.);
+    float ripple=power7(.5+.5*sin(p.x*.037+(p.y-r)*.046-2.4*z+11.0*n));
+    float fine=power6(.5+.5*sin((p.y-r)*.13+7.0*n2-p.x*.024+z*2.3));
+    float streak=power11(grain(vec2(p.x*.03-z*.56,(p.y-r)*.094)));
     vec3 deep=mix(vec3(.027,.036,.12),vec3(.066,.25,.36),.36+.54*n);
     vec3 water_color=deep+ripple*vec3(.06,.13,.18)+fine*vec3(.015,.07,.14)
                      +streak*vec3(.43,.75,.8);

@@ -265,3 +265,28 @@ shader. It requires the shader to load and keeps flora, silhouettes,
 camera, samples, simulation, and sound configuration the same.
 Disabling an effect here is a controlled measurement, not a release
 default or a judgment that the visual detail should be removed.
+
+The isolated terrain-veins ablation (draft `4dae87c`,
+[run 49325852313](https://github.com/ShamelesAbyss/Noema/actions/runs/49325852313))
+passed all five jobs. Both ZIP hashes, all eight previews and 3,456
+frame rows were independently checked. With matched viewport and actual
+default framebuffer samples within each OS, disabling veins lowered the
+median hosted Windows frame from 33.924→32.405 ms and 34.171→32.574 ms
+in opposite-order rounds. Windows p95 moved 35.010→33.707 and
+35.537→34.934 ms. Hosted Linux medians were 26.687→23.865 and
+26.624→24.742 ms; p95 was 30.897→24.822 and 30.333→26.811 ms.
+Veins are not the entire cost. No removal of that layer is recommended:
+the effect is part of the visual identity and these are hosted runs.
+
+While inspecting the shader, we found a correctness issue independent
+of frame timing: the river width used `pow(cos(...), 2)`, whose negative
+base is [undefined in GLSL](https://registry.khronos.org/OpenGL/specs/gl/GLSLangSpec.1.10.pdf#page=58).
+The current draft gives both comparison arms a defined signed square
+for the same width formula, and keeps veins on in both. It also
+compares a separate compile-time shader variant replacing four remaining
+fixed positive integer powers with multiplication chains for relief,
+ripples and river streaks. These have the same mathematical shapes
+over their nonnegative domain. Any actual improvement is driver-specific
+and must be demonstrated independently; equal performance is plausible.
+No full-detail change has been deployed and the screenshots are not
+pixel-matched (real elapsed motion in each session).

@@ -192,13 +192,13 @@ jobs:
           path: aeterna-live-study/*/live-frame-study.json
           if-no-files-found: error
 
-      - name: Measure the isolated terrain vein shader cost
+      - name: Measure terrain shader arithmetic with full detail
         if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-presentation-study'
         shell: bash
         run: |
-          mkdir aeterna-terrain-veins
+          mkdir aeterna-terrain-math
           run_case() {
-            local mode="$2" out="aeterna-terrain-veins/$1-$2"
+            local mode="$2" out="aeterna-terrain-math/$1-$2"
             if [ "$RUNNER_OS" = Windows ]; then
               native-smoke/noema.exe "--study-present-${mode}" "$out" 8
             else
@@ -206,21 +206,22 @@ jobs:
             fi
           }
           run_case 1 natural
-          run_case 1 no-veins
-          run_case 2 no-veins
+          run_case 1 shader-math
+          run_case 2 shader-math
           run_case 2 natural
           python - <<'PYRUN'
           import json, math, struct
           from pathlib import Path
-          roots = Path("aeterna-terrain-veins")
+          roots = Path("aeterna-terrain-math")
           viewports = set()
-          for trial, mode in ((r, m) for r in (1, 2) for m in ("natural", "no-veins")):
+          for trial, mode in ((r, m) for r in (1, 2) for m in ("natural", "shader-math")):
               case = roots / f"{trial}-{mode}"
               assert {p.name for p in case.iterdir()} == {"presentation-study.json", "warmup-preview.png"}
               d = json.loads((case / "presentation-study.json").read_bytes())
               assert d["schema"] == "noema.aetherium.present-boundary.v1"
               assert d["requested_samples"] == 4 and d["population"] == 8 and d["present_probe"] == mode
-              assert d["terrain_veins"] is (mode == "natural")
+              assert d["terrain_veins"] is True
+              assert d["shader_power_chains"] is (mode == "shader-math")
               fb = d["framebuffer"]
               if fb is not None:
                   assert set(fb) == {"draw_binding", "sample_buffers", "samples"}
@@ -244,8 +245,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-presentation-study'
         with:
-          name: terrain-veins-${{ runner.os }}
-          path: aeterna-terrain-veins/
+          name: terrain-math-${{ runner.os }}
+          path: aeterna-terrain-math/
           if-no-files-found: error
 
       - name: Package the exact checked release executable

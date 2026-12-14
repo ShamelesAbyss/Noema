@@ -588,10 +588,18 @@ async fn main() {
     };
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
-    let mut terrain = world_mode.then(aetherium::Terrain::new);
+    let mut terrain = world_mode.then(|| {
+        aetherium::Terrain::with_arithmetic(
+            present_probe == Some(live_frame_study::PresentProbe::ShaderMath),
+        )
+    });
     if matches!(
         present_probe,
-        Some(live_frame_study::PresentProbe::NoVeins | live_frame_study::PresentProbe::Natural)
+        Some(
+            live_frame_study::PresentProbe::NoVeins
+                | live_frame_study::PresentProbe::Natural
+                | live_frame_study::PresentProbe::ShaderMath
+        )
     ) {
         assert!(terrain
             .as_ref()

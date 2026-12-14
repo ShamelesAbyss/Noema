@@ -13,6 +13,7 @@ const CHECKPOINT_STRIDE: u32 = 24;
 pub(crate) enum PresentProbe {
     Natural,
     NoVeins,
+    ShaderMath,
     Flush,
     Finish,
 }
@@ -22,6 +23,7 @@ impl PresentProbe {
         match arg {
             Some("--study-present-natural") => Some(Self::Natural),
             Some("--study-present-no-veins") => Some(Self::NoVeins),
+            Some("--study-present-shader-math") => Some(Self::ShaderMath),
             Some("--study-present-flush") => Some(Self::Flush),
             Some("--study-present-finish") => Some(Self::Finish),
             _ => None,
@@ -32,6 +34,7 @@ impl PresentProbe {
         match self {
             Self::Natural => "natural",
             Self::NoVeins => "no-veins",
+            Self::ShaderMath => "shader-math",
             Self::Flush => "flush",
             Self::Finish => "finish",
         }
@@ -303,6 +306,7 @@ impl Study {
                 },
                 "present_probe": self.present_probe.map(PresentProbe::label),
                 "terrain_veins": self.present_probe.map(|p| p != PresentProbe::NoVeins),
+                "shader_power_chains": self.present_probe.map(|p| p == PresentProbe::ShaderMath),
                 "version": env!("CARGO_PKG_VERSION"),
                 "requested_samples": samples,
                 "framebuffer": self.framebuffer,
@@ -356,6 +360,7 @@ mod tests {
         for (arg, mode) in [
             ("--study-present-natural", PresentProbe::Natural),
             ("--study-present-no-veins", PresentProbe::NoVeins),
+            ("--study-present-shader-math", PresentProbe::ShaderMath),
             ("--study-present-flush", PresentProbe::Flush),
             ("--study-present-finish", PresentProbe::Finish),
         ] {
