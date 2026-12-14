@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*.*.*'
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -13,7 +15,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  intent:
+    # Permit the reviewed First Light merge to create exactly its own tag.
+    # Later main pushes never publish automatically. Explicit version tags remain supported.
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == '40a9998926109b76c9fda4d0f66e058565e94921')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          version="$(python -c 'import tomllib; print(tomllib.loads(open("Cargo.toml", encoding="utf-8-sig").read())["package"]["version"])')"
+          tag="v$version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "$GITHUB_REF_NAME" = "$tag"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            test "$tag" = v0.14.1
+          fi
+          test -s ".github/releases/$tag.md"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   verify:
+    needs: intent
     name: Release quality gates
     runs-on: ubuntu-latest
     steps:
@@ -40,6 +65,7 @@ jobs:
 
 
   extension-parity:
+    needs: intent
     name: Extension genome parity gate
     runs-on: ubuntu-latest
     steps:
@@ -131,10 +157,15 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [verify, extension-parity, build]
+    needs: [intent, verify, extension-parity, build]
     runs-on: ubuntu-latest
+    concurrency:
+      group: noema-publish-${{ needs.intent.outputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ needs.intent.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,7 +174,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="$RELEASE_TAG"
           version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
           test "$tag" = "v$version"
           git fetch origin main
@@ -156,7 +187,7 @@ jobs:
           readme = Path("README.md").read_bytes()
           assert readme.count(marker) == 1
           assert hashlib.sha256(readme[readme.index(marker):]).hexdigest() == "8b08fab48d624cf645e50f0b0608131b971b5297913e2a86d2bc3fb3aaf83869"
-          assert json.loads(Path("extension/manifest.json").read_bytes())["version"] == os.environ["GITHUB_REF_NAME"][1:]
+          assert json.loads(Path("extension/manifest.json").read_bytes())["version"] == os.environ["RELEASE_TAG"][1:]
           PY
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $tag already exists; refusing to overwrite it." >&2
@@ -178,7 +209,7 @@ jobs:
       - name: Verify and include the field kit in both desktop downloads
         run: |
           (cd dist && sha256sum --check *.sha256)
-          python scripts/bundle_field_kit.py native-evidence dist "${GITHUB_REF_NAME#v}"
+          python scripts/bundle_field_kit.py native-evidence dist "${RELEASE_TAG#v}"
       - name: Verify release payload
         run: |
           test -s dist/NOEMA-*-windows-x64.zip
@@ -196,7 +227,7 @@ jobs:
           from pathlib import Path
           folder = Path(".")
           manifest = {
-              "version": os.environ["GITHUB_REF_NAME"].removeprefix("v"),
+              "version": os.environ["RELEASE_TAG"].removeprefix("v"),
               "source_commit": os.environ["GITHUB_SHA"],
               "run_id": os.environ["GITHUB_RUN_ID"],
               "files": {
@@ -212,19 +243,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="$RELEASE_TAG"
           title="$(head -n 1 ".github/releases/${tag}.md" | sed 's/^# *//')"
           if [ -z "$title" ]; then
             title="NOEMA $tag"
           fi
-          gh release create "$tag" \
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+              echo "::error::Unexpected existing tag $tag; refusing to reuse it."
+              exit 1
+            else
+              test "$?" = 2
+            fi
+            created="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq .object.sha)"
+            test "$created" = "$GITHUB_SHA"
+          fi
+          gh release create "$tag" --verify-tag \
             --repo "$GITHUB_REPOSITORY" \
             --title "$title" \
-            --draft --verify-tag \
+            --draft \
             --notes-file ".github/releases/${tag}.md" \
             dist/NOEMA-*.zip dist/NOEMA-*.exe dist/NOEMA-*.tar.gz dist/NOEMA-*.sha256 \
             dist/SHA256SUMS.txt dist/release-manifest.json
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*' --dir verified-upload
           for f in dist/*; do cmp "$f" "verified-upload/${f##*/}"; done
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          fi
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
