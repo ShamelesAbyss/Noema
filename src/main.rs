@@ -418,7 +418,10 @@ async fn main() {
         std::fs::create_dir(&out).expect("Create an isolated first-launch evidence directory");
         out
     });
-    let study_case = (subcommand.as_deref() == Some("--study-live-frames")).then(|| {
+    let background_world_study = subcommand.as_deref() == Some("--study-background-world");
+    let study_case = (background_world_study
+        || subcommand.as_deref() == Some("--study-live-frames"))
+    .then(|| {
         let out = std::path::PathBuf::from(
             args.next()
                 .expect("Supply a new live frame study directory"),
@@ -452,7 +455,9 @@ async fn main() {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
     let study_population = study_case.as_ref().map(|(_, population)| *population);
-    let mut live_study = study_case.map(|(dir, _)| live_frame_study::Study::new(dir));
+    let mut live_study =
+        study_case.map(|(dir, _)| live_frame_study::Study::new(dir, background_world_study));
+    let mut checkpoint_worker = persistence::WorldCheckpoint::default();
     let mut settings = store.load_settings();
     let (mut collection, mut storage_warning) = match store.load_collection() {
         Ok(collection) => (collection, None),
@@ -595,10 +600,16 @@ async fn main() {
 
     loop {
         let frame_time = get_frame_time();
+        checkpoint_worker
+            .poll()
+            .expect("Synthetic world checkpoint");
         let mut profile_frame = live_study
             .as_mut()
             .and_then(|study| study.begin(frame_time));
         if let (Some(study), None) = (&live_study, &profile_frame) {
+            checkpoint_worker
+                .flush()
+                .expect("Last synthetic world checkpoint");
             study
                 .finish(screen_width(), screen_height(), crawlers.len())
                 .expect("Write isolated live-frame timing");
@@ -1135,11 +1146,13 @@ async fn main() {
             }
 
             if is_key_pressed(KeyCode::F3) {
-                toast_message = match store.snapshot(
-                    &settings,
-                    &collection_with_active(&collection, &crawlers),
-                    &trail,
-                ) {
+                toast_message = match checkpoint_worker.flush().and_then(|()| {
+                    store.snapshot(
+                        &settings,
+                        &collection_with_active(&collection, &crawlers),
+                        &trail,
+                    )
+                }) {
                     Ok(path) => format!("Sanctuary copied: {}", path.display()),
                     Err(error) => error,
                 };
@@ -1473,7 +1486,7 @@ async fn main() {
                 };
                 toast_timer = 4.0;
             }
-            if world_mode && is_key_pressed(KeyCode::Y) {
+            if world_mode && !background_world_study && is_key_pressed(KeyCode::Y) {
                 world_memory.field_disabled = !world_memory.field_disabled;
                 if let Err(error) = store.save_aetherium(&world_memory) {
                     world_warning = Some(error.clone());
@@ -1566,7 +1579,10 @@ async fn main() {
         }
 
         if started_in_world && !world_mode {
-            if let Err(error) = store.save_aetherium(&world_memory) {
+            if let Err(error) = checkpoint_worker
+                .flush()
+                .and_then(|()| store.save_aetherium(&world_memory))
+            {
                 world_warning = Some(error);
             }
         }
@@ -1885,7 +1901,17 @@ async fn main() {
             autosave_timer = 0.0;
             if world_mode {
                 let study_watch = profile_frame.as_ref().map(|_| std::time::Instant::now());
-                let world_result = store.save_aetherium(&world_memory);
+                let world_result = if background_world_study {
+                    checkpoint_worker.schedule(&store, &world_memory).and_then(|scheduled| {
+                        if scheduled {
+                            Ok(())
+                        } else {
+                            Err("Synthetic world checkpoint did not finish before the next sample".into())
+                        }
+                    })
+                } else {
+                    store.save_aetherium(&world_memory)
+                };
                 if let (Some(frame), Some(start)) = (&mut profile_frame, study_watch) {
                     frame.record_world_checkpoint(start.elapsed().as_secs_f64() * 1000.);
                 }

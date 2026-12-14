@@ -117,3 +117,9 @@ drawing; these are not measurements of when GPU work finishes. It repeats
 eight settings comparisons per policy and checks both primary and prior
 checkpoints afterward. It does not write to real player saves or alter live
 simulation/fps policies.
+
+### Native live-frame study v3: checkpoint tails vs. ordinary pacing
+
+Exact draft `23b4f858b0d07d583f417e5e0b4dc34d62858806`, CI run `49257524220`, five green jobs. Both ZIP digests were verified before reading the four native traces (432 frames each, 18 controlled checkpoints per trace). On the hosted Linux runs, the worst two- and eight-companion frames took 393.023 and 286.211 ms, of which world checkpoint I/O took 360.710 and 247.887 ms. The eight-companion second-worst frame also coincided with 120.386 ms in that stage. On hosted Windows, world I/O explained a 52.545 ms two-companion checkpoint only in part (14.605 ms world I/O). The worst eight-companion Windows frame took 56.816 ms without any save, with 12.150 ms before submission and 44.667 ms remaining until the next update. Ordinary Windows p95 was 36.896 ms with two and 47.518 ms with eight; both cohorts hit the 33 ms simulation clamp in all sampled updates. These are runner measurements, not hardware FPS or evidence that saves explain all stutter.
+
+The v4 probe compares the existing inline path with a single in-flight world-save worker on the same native entry point at both populations. It preserves the exact existing validation, atomic writes and backup rotation; only the world checkpoint moves in the candidate, and the final pending write is joined before evidence checks. The worker is selected only inside the isolated probe, not in a normal user session. Preferences and collection saves remain inline. Candidate timing and production integration are not yet qualified.

@@ -11,6 +11,7 @@ const CHECKPOINT_STRIDE: u32 = 24;
 pub(crate) struct Study {
     output: PathBuf,
     frame: u32,
+    background_world: bool,
     rows: Vec<Sample>,
     prior: Option<(Instant, Sample)>,
 }
@@ -112,9 +113,10 @@ fn preferences_policy(frame: u32) -> Option<&'static str> {
 }
 
 impl Study {
-    pub(crate) fn new(output: PathBuf) -> Self {
+    pub(crate) fn new(output: PathBuf, background_world: bool) -> Self {
         Self {
             output,
+            background_world,
             frame: 0,
             rows: Vec::with_capacity(SAMPLES as usize),
             prior: None,
@@ -172,13 +174,14 @@ impl Study {
     }
     pub(crate) fn finish(&self, width: f32, height: f32, population: usize) -> std::io::Result<()> {
         let proof = serde_json::json!({
-            "schema": "noema.aetherium.live-frame-study.v3",
+            "schema": "noema.aetherium.live-frame-study.v4",
+            "world_checkpoint_mode": if self.background_world { "worker" } else { "inline" },
             "version": env!("CARGO_PKG_VERSION"),
             "viewport": [width, height],
             "population": population,
             "warmup_frames": WARMUP,
             "checkpoint_stride_frames": CHECKPOINT_STRIDE,
-            "notes": "Actual live update and draw path on a synthetic fixture. Run without user input. Checkpoints deliberately scheduled at fixed frame indices for matched phase timing. Preferences write control rotates AB/BA within one run; first two checkpoints are excluded from the paired comparison. World and collection phases include validation, backups and durable writes. CPU submission does not measure GPU completion.",
+            "notes": "Actual live update and draw path on a synthetic fixture. Run without user input. Checkpoints deliberately scheduled at fixed frame indices for matched phase timing. Preferences write control rotates AB/BA within one run; first two checkpoints are excluded from the paired comparison. World checkpoint time measures the main-thread call: durable I/O inline or dispatch on the worker. Collection time always includes validation, backups and durable writes. CPU submission does not measure GPU completion.",
             "frames": self.rows,
         });
         std::fs::write(self.output.join("live-frame-study.json"), proof.to_string())
