@@ -106,7 +106,23 @@ if __name__ == "__main__":
     assert set(solo) == {"solo.wav", "solo-control.wav", "with-score.wav"}
     assert solo["solo.wav"] == solo["solo-control.wav"]
     assert solo["solo.wav"] != solo["with-score.wav"]
-    assert any(solo["solo.wav"][44:])
+    for name in solo:
+        with wave.open(str(solo_dir / name), "rb") as wav:
+            assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (2, 2, 44_100, 529_200)
+            samples = array.array("h", wav.readframes(wav.getnframes()))
+        if sys.byteorder != "little":
+            samples.byteswap()
+        assert 0 < max(abs(sample) for sample in samples) < 28_000
     report["solo_pcm_sha256"] = {name: hashlib.sha256(raw).hexdigest() for name, raw in solo.items()}
+    listening_dir = output / "listening"
+    subprocess.run([*command, str(executable), "--capture-aeterna-listening", str(listening_dir)], check=True, timeout=45, env=env)
+    listening = {p.name: p.read_bytes() for p in listening_dir.glob("*.png")}
+    assert set(listening) == {"still-a.png", "still-b.png", "listening-room.png"}
+    assert listening["still-a.png"] == listening["still-b.png"], "Reduced motion must freeze the native frame despite a changing audio envelope"
+    assert listening["listening-room.png"] != listening["still-a.png"]
+    for pixels in listening.values():
+        assert pixels[:8] == b"\x89PNG\r\n\x1a\n"
+        assert list(struct.unpack(">II", pixels[16:24])) == report["viewport"]
+    report["listening_png_sha256"] = {name: hashlib.sha256(raw).hexdigest() for name, raw in listening.items()}
     (output / "aeterna-validation.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("AETERNA_NATIVE_CAPTURE_OK", report)

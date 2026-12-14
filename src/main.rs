@@ -123,6 +123,41 @@ async fn main() {
         }
         return;
     }
+    if subcommand.as_deref() == Some("--capture-aeterna-listening") {
+        let out = std::path::PathBuf::from(args.next().expect("Supply a new capture directory"));
+        std::fs::create_dir(&out).expect("Create isolated listening capture directory");
+        let mut garden = aeterna::Garden::default();
+        let viewport = Vec2::new(screen_width(), screen_height());
+        let config = aeterna::GardenSettings {
+            nature: true,
+            weather: aeterna_audio::Weather::Rain,
+            weather_only: true,
+            playing: true,
+            reduced_motion: true,
+            ..Default::default()
+        };
+        for (name, frames, level, panel) in [
+            ("still-a", 4, 0., false),
+            ("still-b", 12, 0.8, false),
+            ("listening-room", 4, 0.8, true),
+        ] {
+            for _ in 0..frames {
+                garden.advance(0.05, config);
+                garden.draw(viewport, config, level);
+                if panel {
+                    aeterna::listening_panel(viewport, config);
+                }
+                next_frame().await;
+            }
+            garden.draw(viewport, config, level);
+            if panel {
+                aeterna::listening_panel(viewport, config);
+            }
+            let path = out.join(format!("{name}.png"));
+            get_screen_data().export_png(path.to_str().expect("PNG path must be UTF-8"));
+        }
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-aeterna-weather") {
         let out = std::path::PathBuf::from(args.next().expect("Supply a new capture directory"));
         std::fs::create_dir(&out).expect("Create isolated weather capture directory");
@@ -419,6 +454,7 @@ async fn main() {
     let mut frame_meter = visual::FrameMeter::default();
     let mut scope: Option<circuit_scope::Scope> = None;
     let mut garden: Option<aeterna::Garden> = None;
+    let mut garden_listening = false;
     let mut memory_room: Option<memory_room::Room> = None;
     let mut garden_transition = aeterna::Dissolve::new();
     let mut return_transition: Option<aeterna::Dissolve> = None;
@@ -506,17 +542,21 @@ async fn main() {
                 next_frame().await;
                 continue;
             }
-            if is_key_pressed(KeyCode::I) {
+            if !garden_listening && is_key_pressed(KeyCode::I) {
                 memory_room = Some(memory_room::Room::open());
                 next_frame().await;
                 continue;
             }
             let viewport = Vec2::new(sw, sh);
-            if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Z) {
+            if is_key_pressed(KeyCode::F2) || (garden_listening && is_key_pressed(KeyCode::Escape))
+            {
+                garden_listening = !garden_listening;
+            } else if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Z) {
                 garden_transition.request_return();
             }
             if garden_transition.tick(dt, settings.garden.reduced_motion) {
                 garden = None;
+                garden_listening = false;
                 audio.update_aeterna(false, Default::default());
                 if !settings.garden.reduced_motion {
                     return_transition = Some(aeterna::Dissolve::new());
@@ -526,36 +566,36 @@ async fn main() {
                 continue;
             }
             let previous = settings.garden;
-            if is_key_pressed(KeyCode::R) {
-                settings.garden.reduced_motion = !settings.garden.reduced_motion;
-            }
-            if is_key_pressed(KeyCode::Space) {
-                if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
-                    settings.garden.weather_only = !settings.garden.weather_only;
-                    if settings.garden.weather_only {
-                        settings.garden.nature = true;
-                        settings.garden.playing = true;
-                    }
-                } else {
-                    settings.garden.playing = !settings.garden.playing;
+            use aeterna::ListeningAction as Listen;
+            let shifted = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+            for (key, action) in [
+                (KeyCode::R, Listen::Motion),
+                (
+                    KeyCode::Space,
+                    if shifted {
+                        Listen::Solo
+                    } else {
+                        Listen::Playback
+                    },
+                ),
+                (KeyCode::C, Listen::Piece),
+                (
+                    KeyCode::N,
+                    if shifted {
+                        Listen::Weather
+                    } else {
+                        Listen::Nature
+                    },
+                ),
+                (KeyCode::Minus, Listen::Softer),
+                (KeyCode::Equal, Listen::Louder),
+            ] {
+                if is_key_pressed(key) {
+                    action.apply(&mut settings.garden);
                 }
             }
-            if is_key_pressed(KeyCode::C) {
-                settings.garden.cue = (settings.garden.cue() + 1) % 3;
-            }
-            if is_key_pressed(KeyCode::N) {
-                if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
-                    settings.garden.weather = settings.garden.weather.next();
-                    settings.garden.nature = true;
-                } else {
-                    settings.garden.nature = !settings.garden.nature;
-                }
-            }
-            if is_key_pressed(KeyCode::Minus) {
-                settings.garden.volume = (settings.garden.volume() - 0.1).max(0.);
-            }
-            if is_key_pressed(KeyCode::Equal) {
-                settings.garden.volume = (settings.garden.volume() + 0.1).min(1.);
+            if let Some(action) = garden_listening.then(Listen::pressed).flatten() {
+                action.apply(&mut settings.garden);
             }
             if is_key_pressed(KeyCode::LeftBracket) {
                 settings.garden.tune(-0.1);
@@ -578,6 +618,11 @@ async fn main() {
             );
             view.advance(dt, config);
             view.draw(viewport, config, audio.aeterna_level());
+            if garden_listening {
+                aeterna::listening_panel(viewport, config);
+            } else {
+                aeterna::listening_hint(viewport);
+            }
             aeterna::veil(viewport, garden_transition.veil());
             next_frame().await;
             continue;

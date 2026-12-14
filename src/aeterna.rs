@@ -80,6 +80,195 @@ impl GardenSettings {
     }
 }
 
+/// The reference panel and ordinary Garden controls share this dispatch table.
+pub enum ListeningAction {
+    Playback,
+    Solo,
+    Piece,
+    Nature,
+    Weather,
+    Motion,
+    Softer,
+    Louder,
+}
+
+impl ListeningAction {
+    const ALL: [Self; 8] = [
+        Self::Playback,
+        Self::Solo,
+        Self::Piece,
+        Self::Nature,
+        Self::Weather,
+        Self::Motion,
+        Self::Softer,
+        Self::Louder,
+    ];
+
+    pub fn apply(&self, settings: &mut GardenSettings) {
+        match self {
+            Self::Playback => settings.playing = !settings.playing,
+            Self::Solo => {
+                settings.weather_only = !settings.weather_only;
+                if settings.weather_only {
+                    settings.nature = true;
+                    settings.playing = true;
+                }
+            }
+            Self::Piece => settings.cue = (settings.cue() + 1) % 3,
+            Self::Nature => settings.nature = !settings.nature,
+            Self::Weather => {
+                settings.weather = settings.weather.next();
+                settings.nature = true;
+            }
+            Self::Motion => settings.reduced_motion = !settings.reduced_motion,
+            Self::Softer => settings.volume = (settings.volume() - 0.1).max(0.),
+            Self::Louder => settings.volume = (settings.volume() + 0.1).min(1.),
+        }
+    }
+
+    pub fn pressed() -> Option<&'static Self> {
+        let keys = [
+            KeyCode::Key1,
+            KeyCode::Key2,
+            KeyCode::Key3,
+            KeyCode::Key4,
+            KeyCode::Key5,
+            KeyCode::Key6,
+            KeyCode::Key7,
+            KeyCode::Key8,
+        ];
+        keys.iter()
+            .position(|key| is_key_pressed(*key))
+            .map(|i| &Self::ALL[i])
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Playback => "Play / pause",
+            Self::Solo => "Change listening mix",
+            Self::Piece => "Choose next piece",
+            Self::Nature => "Toggle weather",
+            Self::Weather => "Choose next weather",
+            Self::Motion => "Toggle reduced motion",
+            Self::Softer => "Lower volume",
+            Self::Louder => "Raise volume",
+        }
+    }
+
+    fn value(&self, config: GardenSettings) -> String {
+        match self {
+            Self::Playback => if !config.playing {
+                "Paused"
+            } else if config.weather_only && !config.nature {
+                "Silent (weather off)"
+            } else if config.volume() == 0. {
+                "Muted"
+            } else {
+                "Playing"
+            }
+            .into(),
+            Self::Solo => if config.weather_only {
+                "Weather only"
+            } else {
+                "Music mix"
+            }
+            .into(),
+            Self::Piece => config.cue_name().into(),
+            Self::Nature => if config.nature { "On" } else { "Off" }.into(),
+            Self::Weather => config.weather.name().into(),
+            Self::Motion => if config.reduced_motion {
+                "Still"
+            } else {
+                "Animated"
+            }
+            .into(),
+            Self::Softer | Self::Louder => format!("{:.0}%", config.volume() * 100.),
+        }
+    }
+}
+
+pub fn listening_hint(viewport: Vec2) {
+    let label = "F2  Listening controls";
+    let size = (viewport.y * 0.026).clamp(15., 23.);
+    let width = measure_text(label, None, size as u16, 1.).width;
+    draw_text(
+        label,
+        (viewport.x - width - 16.).max(5.),
+        size + 10.,
+        size,
+        SILVER,
+    );
+}
+
+fn listening_layout(viewport: Vec2) -> (Vec2, Vec2, f32) {
+    let size = vec2(
+        (viewport.x * 0.92).clamp(1., 610.),
+        (viewport.y * 0.85).clamp(1., 454.),
+    );
+    let origin = (viewport - size) * 0.5;
+    (origin, size, (size.y / 18.).min(24.))
+}
+
+pub fn listening_panel(viewport: Vec2, settings: GardenSettings) {
+    let (origin, size, line) = listening_layout(viewport);
+    let left = origin.x + size.x * 0.06;
+    let right = origin.x + size.x * 0.94;
+    let fit = |text: &str, width: f32, nominal: f32| {
+        let metrics = measure_text(text, None, nominal.max(1.) as u16, 1.);
+        nominal * (width / metrics.width.max(1.)).min(1.)
+    };
+    draw_rectangle(
+        0.,
+        0.,
+        viewport.x,
+        viewport.y,
+        Color::new(0.025, 0.016, 0.04, 0.52),
+    );
+    draw_rectangle(
+        origin.x,
+        origin.y,
+        size.x,
+        size.y,
+        Color::from_rgba(24, 16, 42, 255),
+    );
+    draw_rectangle_lines(origin.x, origin.y, size.x, size.y, 1., LAVENDER);
+    let title = "The Listening Room";
+    draw_text(
+        title,
+        left,
+        origin.y + line * 2.,
+        fit(title, right - left, line * 1.45),
+        SILVER,
+    );
+    let hint = "Use keys 1–8  /  F2 or Esc closes";
+    draw_text(
+        hint,
+        left,
+        origin.y + line * 3.4,
+        fit(hint, right - left, line),
+        LAVENDER,
+    );
+    let row_y = |index: usize| origin.y + line * (5.2 + index as f32 * 1.55);
+    for (index, action) in ListeningAction::ALL.iter().enumerate() {
+        let y = row_y(index);
+        let label = format!("{}   {}", index + 1, action.label());
+        let value = action.value(settings);
+        if index % 2 == 0 {
+            draw_rectangle(
+                left - 4.,
+                y - line,
+                right - left + 8.,
+                line * 1.4,
+                Color::from_rgba(39, 26, 62, 255),
+            );
+        }
+        draw_text(&label, left, y, fit(&label, size.x * 0.48, line), SILVER);
+        let font = fit(&value, size.x * 0.34, line);
+        let width = measure_text(&value, None, font.max(1.) as u16, 1.).width;
+        draw_text(&value, right - width, y, font, SILVER);
+    }
+}
+
 const DISSOLVE_SECONDS: f32 = 0.52;
 
 #[derive(Clone, Copy, Debug)]
@@ -671,6 +860,37 @@ mod tests {
         let mut still = Dissolve::new();
         assert!(!still.tick(f32::NAN, true));
         assert_eq!(still.veil(), 0.);
+    }
+
+    #[test]
+    fn listening_actions_share_controls_and_preserve_choice_when_paused() {
+        let mut config = GardenSettings::default();
+        ListeningAction::Solo.apply(&mut config);
+        assert!(config.playing && config.weather_only && config.nature);
+        ListeningAction::Weather.apply(&mut config);
+        assert_eq!(config.weather, crate::aeterna_audio::Weather::Rain);
+        ListeningAction::Motion.apply(&mut config);
+        ListeningAction::Playback.apply(&mut config);
+        assert!(config.reduced_motion && !config.playing && config.weather_only);
+        for _ in 0..16 {
+            ListeningAction::Softer.apply(&mut config);
+        }
+        assert_eq!(config.volume(), 0.);
+        for _ in 0..16 {
+            ListeningAction::Louder.apply(&mut config);
+        }
+        assert_eq!(config.volume(), 1.);
+    }
+
+    #[test]
+    fn listening_panel_fits_a_short_narrow_viewport() {
+        for viewport in [vec2(360., 320.), vec2(1028., 749.), vec2(2560., 1440.)] {
+            let (origin, size, line) = listening_layout(viewport);
+            assert!(origin.x > 0. && origin.y > 0.);
+            assert!(origin.x + size.x < viewport.x && origin.y + size.y < viewport.y);
+            assert!(line * (5.2 + 7. * 1.55 + 0.5) < size.y);
+            assert!(line >= 15.);
+        }
     }
 
     #[test]

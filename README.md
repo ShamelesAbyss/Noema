@@ -54,6 +54,8 @@ On Windows, launch the EXE or extract the portable ZIP and run `noema.exe`. On L
 
 With music enabled, <kbd>Shift</kbd>+<kbd>N</kbd> cycles the original Garden ambience, rain, wind and night. Watch silver raindrops and ripples, slow wind currents, or violet night lights. <kbd>N</kbd> turns the selected texture off. The field kit includes native renders and recordings over the same score, with a dry comparison.
 
+Open the **Listening Room** with <kbd>F2</kbd> for on-screen controls. Use <kbd>Shift</kbd>+<kbd>Space</kbd> to hear the weather without music; <kbd>Esc</kbd> closes the panel without leaving the garden.
+
 In the garden, <kbd>I</kbd> opens a separate local space for your own writings and photographs or recordings you choose. It never posts, plays, or sends anything on your behalf. [Controls, storage limits, and privacy details](docs/AETERNA.md).
 
 ## AETHERIUM · The living world
