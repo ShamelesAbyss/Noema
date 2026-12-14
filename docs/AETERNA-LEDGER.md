@@ -171,3 +171,23 @@ The next study queries the [bound draw framebuffer state](https://registry.khron
 once during warmup and reverses case order in a second replication. Equal
 or unknown actual sample counts do not support an antialiasing inference.
 Post-submit wall time includes both platform and driver work, not just GPU time.
+
+The replicated no-save study (draft
+`01f7860ae71c94abfe6ab5dd99c11dce8e47e9ce`, run `49301235218`) was
+green. Both artifact checksums, 16 previews, and 16 traces of 432 frames
+were verified. The actual bound default framebuffer was identical across
+requests: Windows used four samples in **all** eight cases; Linux used
+zero multisample buffers in **all** eight cases. This was not a valid
+sample-count comparison. The eight-companion Windows runs still had
+p50 near 45.4–45.6 ms with 432/432 clamped motion updates. Linux clamped
+none. No change to antialiasing defaults follows from these data.
+
+The separate `gait_clock_lab` example replays the recorded, no-save
+frame-time tape plus stable and interrupted controls. It compares the
+legacy 33 ms cap, a bounded integration candidate (up to four substeps
+and 66.7 ms accepted in one call), and a 120 Hz numerical reference under
+the same deterministic steering curve. Metrics are rig-space position
+and contact proxies, not subjective motion quality, actual display
+pacing, cognition, or shader behavior. The example exercises all eight
+modern faunal grammars and three preserved catalog genomes. No runtime
+clock, save, asset, or rendering policy changes.
