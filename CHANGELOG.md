@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.13.0] — AETERNA · Moonweather
+
+- Select procedural rain, wind or night over the Moonlit Garden music, with gentle crossfades and the original Garden texture still available.
+- The visual weather draws rain and water ripples, shifting wind lines and violet night lights, all subject to reduced motion and atmosphere intensity.
+- Native Windows and Linux field captures include four same-score weather takes plus a dry comparison, and all three new scenes.
+
 ## [0.12.0] — AETERNA · Listening Atlas
 
 - See the settled and upcoming music regions in the atlas, with a live dwell meter.
