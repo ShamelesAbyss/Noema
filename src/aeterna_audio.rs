@@ -16,6 +16,7 @@ pub(crate) struct Controls {
     pub cue: u8,
     pub nature: bool,
     pub weather: Weather,
+    pub nature_only: bool,
     pub gain: f32,
 }
 
@@ -251,7 +252,7 @@ impl Soundscape {
         let mut l = 0.0;
         let mut r = 0.0;
         for (i, instrument) in self.cues.iter_mut().enumerate() {
-            let target = if control.active && cue == i {
+            let target = if control.active && !control.nature_only && cue == i {
                 gain
             } else {
                 0.0
@@ -317,8 +318,28 @@ mod tests {
             cue,
             nature,
             weather: Weather::Garden,
+            nature_only: false,
             gain: 0.75,
         }
+    }
+
+    #[test]
+    fn weather_only_does_not_render_any_musical_cue() {
+        let mut first = Soundscape::new(44_100);
+        let mut second = Soundscape::new(44_100);
+        let mut activity = 0.0_f32;
+        for _ in 0..44_100 {
+            let controls = Controls {
+                weather: Weather::Rain,
+                nature_only: true,
+                ..enter(0, true)
+            };
+            let a = first.next(controls);
+            let b = second.next(Controls { cue: 2, ..controls });
+            assert_eq!(a, b);
+            activity = activity.max(a.0.abs()).max(a.1.abs());
+        }
+        assert!(activity > 0.001);
     }
 
     #[test]

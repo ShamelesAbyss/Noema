@@ -8,6 +8,7 @@ Aeterna is an optional, quiet desktop environment dedicated to Ashlan Haley Rapp
 | R | Freeze all garden animation and audio-reactive pulses |
 | [ / ] | Adjust atmospheric intensity independently of motion |
 | Space | Start or stop the garden soundscape (initially off) |
+| Shift+Space | Listen to weather without the musical score; repeat to restore the score |
 | C | Cycle Moonlit Piano, Celestial Veil, and Quiet Garden |
 | N | Turn the selected nature texture on or off |
 | Shift+N | Cycle Garden, Rain, Wind, and Night; music must be enabled |
@@ -20,7 +21,7 @@ The garden uses a separate render and input path. It does not advance creature m
 
 Bounded native synthesis uses three original note schedules, different oscillator partials and attack/decay envelopes, stereo placement and a smooth scene blend. Optional filtered noise and quiet synthetic calls represent night weather; no recordings, instrument samples, person's voice or external model are used. Activity measured in the mixer modulates the lunar rings; stars and pollen are decorative and independent of audio. Reduced motion disables both kinds of visual motion.
 
-Rain uses bright stereo droplet noise, Wind uses slower low-pass gusts, and Night uses sparse quiet chirps. Choosing a texture crossfades only its layer. The original Garden mix remains the default, while the weather choice and enabled state persist locally. Rain has silver streaks and water rings, Wind draws diffuse currents, and Night adds small violet lights. Reduced motion fixes their time at zero and atmosphere intensity bounds their visibility. The matched weather captures render four textures over the same music plus a dry control, and three illustrations from the native Garden renderer.
+Rain uses bright stereo droplet noise, Wind uses slower low-pass gusts, and Night uses sparse quiet chirps. Choosing a texture crossfades only its layer. For weather-only listening, **Shift+Space** removes the score without resetting the weather; press it again to restore the score. In the matched native solo check, changing the selected cue has no effect on the weather-only PCM. The original Garden mix remains the default, while the weather choice and enabled state persist locally. Rain has silver streaks and water rings, Wind draws diffuse currents, and Night adds small violet lights. Reduced motion fixes their time at zero and atmosphere intensity bounds their visibility. The matched weather captures render four textures over the same music plus a dry control, and three illustrations from the native Garden renderer.
 
 The garden uses a deterministic layout: a crescent, a low rippling reflection, individual six-petal daffodils and layered roses. The --capture-aeterna command renders a real native frame and gives original 12-second stereo PCM excerpts from the production mixer. It never opens your settings, private room, or existing files. Software-rendered hosted captures check function, not physical GPU performance.
 

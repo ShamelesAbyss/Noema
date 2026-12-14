@@ -104,6 +104,25 @@ async fn main() {
         aetherium::capture_listening_atlas(&path).await;
         return;
     }
+    if subcommand.as_deref() == Some("--capture-aeterna-weather-solo") {
+        let out = std::path::PathBuf::from(args.next().expect("Supply a new capture directory"));
+        std::fs::create_dir(&out).expect("Create isolated weather capture directory");
+        for (name, cue, solo) in [
+            ("solo", 0, true),
+            ("solo-control", 2, true),
+            ("with-score", 0, false),
+        ] {
+            audio::capture_aeterna_weather_mix(
+                &out.join(format!("{name}.wav")),
+                cue,
+                true,
+                aeterna_audio::Weather::Rain,
+                solo,
+            )
+            .expect("Render weather through the live mixer");
+        }
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-aeterna-weather") {
         let out = std::path::PathBuf::from(args.next().expect("Supply a new capture directory"));
         std::fs::create_dir(&out).expect("Create isolated weather capture directory");
@@ -511,7 +530,15 @@ async fn main() {
                 settings.garden.reduced_motion = !settings.garden.reduced_motion;
             }
             if is_key_pressed(KeyCode::Space) {
-                settings.garden.playing = !settings.garden.playing;
+                if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
+                    settings.garden.weather_only = !settings.garden.weather_only;
+                    if settings.garden.weather_only {
+                        settings.garden.nature = true;
+                        settings.garden.playing = true;
+                    }
+                } else {
+                    settings.garden.playing = !settings.garden.playing;
+                }
             }
             if is_key_pressed(KeyCode::C) {
                 settings.garden.cue = (settings.garden.cue() + 1) % 3;

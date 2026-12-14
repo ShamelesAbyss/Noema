@@ -17,6 +17,7 @@ pub struct GardenSettings {
     pub cue: u8,
     pub nature: bool,
     pub(crate) weather: crate::aeterna_audio::Weather,
+    pub weather_only: bool,
     pub volume: f32,
     pub region_music: bool,
     pub region_volume: f32,
@@ -32,6 +33,7 @@ impl Default for GardenSettings {
             cue: 0,
             nature: false,
             weather: Default::default(),
+            weather_only: false,
             volume: 0.55,
             region_music: false,
             region_volume: 1.,
@@ -340,7 +342,17 @@ impl Garden {
         let playing = if settings.playing { "on" } else { "off" };
         let nature = if settings.nature { "on" } else { "off" };
         let sound = format!("SPACE  Music: {playing}      C  {}      N  Nature: {nature}      - / +  Volume: {:.0}%", settings.cue_name(), settings.volume() * 100.);
-        if settings.nature || settings.weather != crate::aeterna_audio::Weather::Garden {
+        if settings.weather_only {
+            let sound = format!(
+                "SHIFT+SPACE  Weather only: {}   SHIFT+N  {}   N  Nature: {nature}   - / +  {:.0}%",
+                if settings.playing { "on" } else { "off" },
+                settings.weather.name(),
+                settings.volume() * 100.
+            );
+            let bounds = measure_text(&sound, None, 18, unit);
+            let fit = ((w - 2. * left) / bounds.width.max(1.)).clamp(0.1, 1.);
+            draw_text(&sound, left, h - 20. * unit, 18. * unit * fit, SILVER);
+        } else if settings.nature || settings.weather != crate::aeterna_audio::Weather::Garden {
             let sound = format!("SPACE  Music: {playing}   C  {}   N  Nature: {nature}   SHIFT+N  {}   - / +  {:.0}%", settings.cue_name(), settings.weather.name(), settings.volume() * 100.);
             let bounds = measure_text(&sound, None, 18, unit);
             let fit = ((w - 2. * left) / bounds.width.max(1.)).clamp(0.1, 1.);

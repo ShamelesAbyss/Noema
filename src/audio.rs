@@ -921,6 +921,7 @@ impl SoundEngine {
             cue: settings.cue(),
             nature: settings.nature,
             weather: settings.weather,
+            nature_only: settings.weather_only,
             gain: if settings.playing {
                 settings.volume()
             } else {
@@ -938,6 +939,7 @@ impl SoundEngine {
                     cue: sound.cue,
                     nature: sound.nature,
                     weather: Default::default(),
+                    nature_only: false,
                     gain: sound.gain,
                 }),
             );
@@ -1198,6 +1200,16 @@ pub(crate) fn capture_aeterna_weather(
     nature: bool,
     weather: crate::aeterna_audio::Weather,
 ) -> io::Result<()> {
+    capture_aeterna_weather_mix(path, cue, nature, weather, false)
+}
+
+pub(crate) fn capture_aeterna_weather_mix(
+    path: &Path,
+    cue: u8,
+    nature: bool,
+    weather: crate::aeterna_audio::Weather,
+    nature_only: bool,
+) -> io::Result<()> {
     let (_tx, rx) = mpsc::sync_channel(1);
     let (_mood_tx, moods) = mpsc::sync_channel(1);
     let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
@@ -1207,6 +1219,7 @@ pub(crate) fn capture_aeterna_weather(
         cue,
         nature,
         weather,
+        nature_only,
         gain: 0.85,
     };
     write_stereo(
@@ -1273,6 +1286,7 @@ fn capture_region_score_with(
                         cue: sound.cue,
                         nature: sound.nature,
                         weather: Default::default(),
+                        nature_only: false,
                         gain: sound.gain,
                     }),
                 })
@@ -1389,6 +1403,7 @@ mod tests {
             cue: 2,
             nature: true,
             weather: Default::default(),
+            nature_only: false,
             gain: 0.8,
         };
         for _ in 0..22_050 {

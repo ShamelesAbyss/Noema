@@ -1112,6 +1112,7 @@ mod tests {
                 reduced_motion: true,
                 cue: 2,
                 weather: crate::aeterna_audio::Weather::Rain,
+                weather_only: true,
                 region_music: true,
                 region_volume: 0.4,
                 region_music_nature: false,
