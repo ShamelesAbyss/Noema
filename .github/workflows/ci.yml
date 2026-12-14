@@ -106,27 +106,27 @@ jobs:
           if-no-files-found: error
 
       - name: Package the exact checked release executable
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '8666f9e06a44bdd4d13359903138f191f817ed48'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '4c5dee5b62b58ede02e2e5446aeb76556ad470bb'
         shell: bash
         run: |
           binary=target/release/noema
           if [ "$RUNNER_OS" = Windows ]; then binary=native-smoke/noema.exe; fi
           python scripts/package_aeterna_release.py "$binary"
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '8666f9e06a44bdd4d13359903138f191f817ed48'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '4c5dee5b62b58ede02e2e5446aeb76556ad470bb'
         with:
           name: aeterna-release-${{ runner.os }}
           path: aeterna-release/
           if-no-files-found: error
 
   publish-aeterna:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '8666f9e06a44bdd4d13359903138f191f817ed48'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '4c5dee5b62b58ede02e2e5446aeb76556ad470bb'
     needs: [build, extension-parity]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: noema-v0.10.0-release
+      group: noema-v0.11.0-release
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -148,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(python -c 'import tomllib; print(tomllib.loads(open("Cargo.toml",encoding="utf-8-sig").read())["package"]["version"])')" = 0.10.0
+          test "$(python -c 'import tomllib; print(tomllib.loads(open("Cargo.toml",encoding="utf-8-sig").read())["package"]["version"])')" = 0.11.0
           git show HEAD:README.md > readme-check
           python - <<'PY'
           import hashlib, json, os
@@ -158,46 +158,50 @@ jobs:
           marker = b"## In Loving Memory of Ashlan Haley Rapponotti"
           assert d.count(marker) == 1
           assert hashlib.sha256(d[d.index(marker):]).hexdigest() == "8b08fab48d624cf645e50f0b0608131b971b5297913e2a86d2bc3fb3aaf83869"
-          assert json.loads(Path("extension/manifest.json").read_bytes())["version"] == "0.10.0"
+          assert json.loads(Path("extension/manifest.json").read_bytes())["version"] == "0.11.0"
           out = Path("release-payload")
-          stem = "NOEMA-0.10.0"
+          stem = "NOEMA-0.11.0"
           assert {p.name for p in out.iterdir()} == {
               f"{stem}-windows-x64.exe", f"{stem}-windows-x64.zip", f"{stem}-linux-x64.tar.gz", f"{stem}-chromium-extension.zip",
           }
+          regional = {"regional/regional-control.wav", "regional/regional-companion.wav"}
           expected = {"aeterna-garden.png", "aeterna-moonlit-piano.wav", "aeterna-quiet-garden.wav", "aeterna-validation.json", "aeterna-native-timing.json"}
           with ZipFile(out / f"{stem}-aeterna-field-kit.zip", "w", ZIP_DEFLATED) as kit:
               for os_name in ("Linux", "Windows"):
                   root = Path("qualified-evidence") / f"aeterna-{os_name}"
-                  assert {p.name for p in root.iterdir()} == expected
+                  assert {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} == expected | regional
                   proof = json.loads((root / "aeterna-validation.json").read_bytes())
                   assert proof["private_content"] is False
                   assert hashlib.sha256((root / "aeterna-garden.png").read_bytes()).hexdigest() == proof["png_sha256"]
                   for name, info in proof["procedural_pcm"].items():
                       assert hashlib.sha256((root / name).read_bytes()).hexdigest() == info["sha256"]
-                  for name in sorted(expected):
+                  assert {f"regional/{name}" for name in proof["regional_pcm_sha256"]} == regional
+                  for name, digest in proof["regional_pcm_sha256"].items():
+                      assert hashlib.sha256((root / "regional" / name).read_bytes()).hexdigest() == digest
+                  for name in sorted(expected | regional):
                       kit.write(root / name, f"{os_name}/{name}")
-          manifest = { "version": "0.10.0", "source_commit": os.environ["GITHUB_SHA"],
+          manifest = { "version": "0.11.0", "source_commit": os.environ["GITHUB_SHA"],
                        "run_id": os.environ["GITHUB_RUN_ID"], "files": {
                            p.name: {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "bytes": p.stat().st_size}
                            for p in sorted(out.iterdir()) } }
           (out / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
           PY
           (cd release-payload && sha256sum -- * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
-          if ! gh release view v0.10.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            if git ls-remote --exit-code origin refs/tags/v0.10.0 >/dev/null; then
+          if ! gh release view v0.11.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if git ls-remote --exit-code origin refs/tags/v0.11.0 >/dev/null; then
               echo "::error::Tag exists without release; refusing to replace."
               exit 1
             else
               test "$?" = 2
             fi
-            gh release create v0.10.0 release-payload/* --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title 'v0.10.0 | AETERNA · Moonlit Garden' --notes-file .github/releases/v0.10.0.md
+            gh release create v0.11.0 release-payload/* --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title 'v0.11.0 | AETERNA · Intervals' --notes-file .github/releases/v0.11.0.md
           fi
-          test "$(gh release view v0.10.0 --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
-          gh release download v0.10.0 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir checked-upload
+          test "$(gh release view v0.11.0 --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          gh release download v0.11.0 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir checked-upload
           for f in release-payload/*; do cmp "$f" "checked-upload/${f##*/}"; done
-          if [ "$(gh release view v0.10.0 --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
-            gh release edit v0.10.0 --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          if [ "$(gh release view v0.11.0 --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
+            gh release edit v0.11.0 --repo "$GITHUB_REPOSITORY" --draft=false --latest
           fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.10.0" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.10.0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.11.0" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.11.0

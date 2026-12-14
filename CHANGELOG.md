@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.11.0] — AETERNA · Intervals
+
+- Optional companion-led music in AETHERIUM: five quiet regional palettes follow the focused companion, not the camera. Short boundary crossings do not interrupt the current cue.
+- The regional layer leaves the tactile FM mix and companion behavior unchanged. Leaving AETHERIUM fades the layer; mute and the existing output limiter still apply.
+- The field kit includes paired native renders of the same 15-second audio route on Windows and Linux. The companion score matches its tactile-only control before entrance and after exit, with audible differences in each visited region.
+
 ## [0.10.0] — AETERNA · Moonlit Garden
 
 - Open the Moonlit Garden with Z, without changing the active habitat or furthering its simulation clock. Lunar light, roses, daffodils, and the violet sky are drawn by the native renderer.
