@@ -155,10 +155,10 @@ async fn main() {
             }
             let path = out.join(format!("{name}.png"));
             let frame = get_screen_data();
+            frame.export_png(path.to_str().expect("PNG path must be UTF-8"));
             if panel {
                 aeterna::assert_listening_capture(viewport, &frame);
             }
-            frame.export_png(path.to_str().expect("PNG path must be UTF-8"));
         }
         return;
     }

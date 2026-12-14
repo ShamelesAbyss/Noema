@@ -100,6 +100,12 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then binary=native-smoke/noema.exe; fi
           python scripts/verify_aeterna.py "$binary" aeterna-evidence
       - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: failed-listening-${{ runner.os }}
+          path: aeterna-evidence/listening/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
         with:
           name: aeterna-${{ runner.os }}
           path: aeterna-evidence/

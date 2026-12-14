@@ -368,7 +368,8 @@ pub fn assert_listening_capture(viewport: Vec2, capture: &Image) {
         (y0..y1)
             .flat_map(|y| (x0..x1).map(move |x| (x, y)))
             .filter(|&(x, y)| {
-                let c = capture.get_pixel(x, y);
+                // Macroquad exports this bottom-up framebuffer with its rows flipped.
+                let c = capture.get_pixel(x, u32::from(capture.height) - 1 - y);
                 c.r > 0.55 && c.g > 0.48 && c.b > 0.62
             })
             .count()
@@ -1001,6 +1002,28 @@ mod tests {
             ListeningAction::Louder.apply(&mut config);
         }
         assert_eq!(config.volume(), 1.);
+    }
+
+    #[test]
+    fn listening_capture_checks_screen_coordinates_in_bottom_up_pixels() {
+        let viewport = vec2(800., 600.);
+        let (origin, size, line) = listening_layout(viewport);
+        let mut screen = Image::gen_image_color(800, 600, BLACK);
+        let mut put_mark = |fraction: f32, baseline: f32| {
+            let x = (origin.x + size.x * fraction) as u32;
+            let y = (origin.y + baseline - line * 0.55) as u32;
+            for dx in 0..8 {
+                for dy in 0..4 {
+                    screen.set_pixel(x + dx, 599 - y - dy, SILVER);
+                }
+            }
+        };
+        put_mark(0.15, line * 2.);
+        for row in 0..ListeningAction::ALL.len() {
+            put_mark(0.15, listening_row(line, row));
+            put_mark(0.82, listening_row(line, row));
+        }
+        assert_listening_capture(viewport, &screen);
     }
 
     #[test]
