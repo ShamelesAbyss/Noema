@@ -65,7 +65,12 @@ fn window_conf() -> Conf {
         sample_count: 4,
         platform: macroquad::miniquad::conf::Platform {
             swap_interval: std::env::args()
-                .any(|a| matches!(a.as_str(), "--benchmark-visual" | "--benchmark-aetherium"))
+                .any(|a| {
+                    matches!(
+                        a.as_str(),
+                        "--benchmark-visual" | "--benchmark-aetherium" | "--benchmark-aeterna"
+                    )
+                })
                 .then_some(0),
             ..Default::default()
         },
@@ -77,6 +82,13 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--benchmark-aeterna") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new timing JSON path"));
+        aeterna::benchmark(&path)
+            .await
+            .expect("Write bounded garden timing report");
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-aeterna") {
         let out = std::path::PathBuf::from(args.next().expect("Supply a new directory"));
         std::fs::create_dir(&out).expect("Create a new isolated output directory");
@@ -344,6 +356,8 @@ async fn main() {
     let mut scope: Option<circuit_scope::Scope> = None;
     let mut garden: Option<aeterna::Garden> = None;
     let mut memory_room: Option<memory_room::Room> = None;
+    let mut garden_transition = aeterna::Dissolve::new();
+    let mut return_transition: Option<aeterna::Dissolve> = None;
     let mut last_mouse_screen = Vec2::from(mouse_position());
 
     let mut habitat = if capture_demo_dir.is_some() {
@@ -410,8 +424,6 @@ async fn main() {
         let sh = screen_height();
         let aspect = sw / sh.max(1.0);
         toast_timer = (toast_timer - dt).max(0.0);
-        autosave_timer += dt;
-        habitat_time += dt;
 
         if is_key_pressed(KeyCode::F1) && modal == ModalInput::None {
             frame_meter.enabled = !frame_meter.enabled;
@@ -434,9 +446,16 @@ async fn main() {
                 next_frame().await;
                 continue;
             }
+            let viewport = Vec2::new(sw, sh);
             if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Z) {
+                garden_transition.request_return();
+            }
+            if garden_transition.tick(dt, settings.garden.reduced_motion) {
                 garden = None;
                 audio.update_aeterna(false, 0, false, 0.);
+                if !settings.garden.reduced_motion {
+                    return_transition = Some(aeterna::Dissolve::new());
+                }
                 last_mouse_screen = Vec2::from(mouse_position());
                 next_frame().await;
                 continue;
@@ -485,7 +504,8 @@ async fn main() {
                 crawlers[focal_idx].mood_vitality(),
             );
             view.advance(dt, config);
-            view.draw(Vec2::new(sw, sh), config, audio.aeterna_level());
+            view.draw(viewport, config, audio.aeterna_level());
+            aeterna::veil(viewport, garden_transition.veil());
             next_frame().await;
             continue;
         }
@@ -497,11 +517,18 @@ async fn main() {
             && is_key_pressed(KeyCode::Z)
         {
             let view = aeterna::Garden::default();
-            view.draw(Vec2::new(sw, sh), settings.garden, 0.);
+            garden_transition = aeterna::Dissolve::new();
+            garden_transition.tick(dt, settings.garden.reduced_motion);
+            let viewport = Vec2::new(sw, sh);
+            view.draw(viewport, settings.garden, 0.);
+            aeterna::veil(viewport, garden_transition.veil());
             garden = Some(view);
             next_frame().await;
             continue;
         }
+
+        autosave_timer += dt;
+        habitat_time += dt;
 
         // The microscope is an isolated inspection view: never move the
         // Sanctuary camera or dispatch normal controls while examining a pose.
@@ -1855,6 +1882,13 @@ async fn main() {
         set_default_camera();
 
         frame_meter.draw(screen_width());
+        if let Some(transition) = &mut return_transition {
+            transition.tick(dt, settings.garden.reduced_motion);
+            aeterna::veil(Vec2::new(sw, sh), transition.veil());
+            if transition.veil() <= 0.002 {
+                return_transition = None;
+            }
+        }
 
         if let Some(out_dir) = &capture_demo_dir {
             demo_elapsed += dt;

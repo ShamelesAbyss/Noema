@@ -62,6 +62,60 @@ impl GardenSettings {
     }
 }
 
+const DISSOLVE_SECONDS: f32 = 0.52;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Dissolve {
+    reveal: f32,
+    returning: bool,
+}
+
+impl Dissolve {
+    pub fn new() -> Self {
+        Self {
+            reveal: 0.,
+            returning: false,
+        }
+    }
+
+    pub fn request_return(&mut self) {
+        self.returning = true;
+    }
+
+    pub fn tick(&mut self, dt: f32, reduced_motion: bool) -> bool {
+        let step = if reduced_motion {
+            1.
+        } else if dt.is_finite() {
+            dt.clamp(0., 0.06) / DISSOLVE_SECONDS
+        } else {
+            0.
+        };
+        self.reveal = if self.returning {
+            (self.reveal - step).max(0.)
+        } else {
+            (self.reveal + step).min(1.)
+        };
+        self.returning && self.reveal == 0.
+    }
+
+    pub fn veil(self) -> f32 {
+        let t = self.reveal;
+        1. - t * t * (3. - 2. * t)
+    }
+}
+
+pub fn veil(viewport: Vec2, alpha: f32) {
+    if alpha > 0.002 {
+        draw_rectangle(
+            0.,
+            0.,
+            viewport.x,
+            viewport.y,
+            Color::new(0.025, 0.016, 0.04, alpha),
+        );
+    }
+}
+
 #[derive(Default)]
 pub struct Garden {
     clock: f32,
@@ -351,6 +405,75 @@ fn flower(base: Vec2, s: f32, sway: f32, daffodil: bool, atmosphere: f32) {
     }
 }
 
+/// Comparison of native frames on the same viewport and process. Raster/driver
+/// timing is intentionally not attributed to a physical GPU.
+pub async fn benchmark(path: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::time::Instant;
+
+    const WARMUP: u32 = 12;
+    const SAMPLES: u32 = 40;
+    let viewport = vec2(screen_width(), screen_height());
+    let mut rows = Vec::with_capacity(4);
+    for (name, intensity, reduced_motion) in [
+        ("normal", 0.72, false),
+        ("still", 0.72, true),
+        ("subtle", 0.0, false),
+        ("high", 1.0, false),
+    ] {
+        let config = GardenSettings {
+            intensity,
+            reduced_motion,
+            ..Default::default()
+        };
+        let mut garden = Garden::default();
+        let mut submit = Vec::with_capacity(SAMPLES as usize);
+        let mut wall = Vec::with_capacity(SAMPLES as usize);
+        for frame in 0..WARMUP + SAMPLES {
+            let begin = Instant::now();
+            garden.advance(1. / 60., config);
+            // Fixed 0.08 envelope input tests the same deterministic visual load.
+            garden.draw(viewport, config, 0.08);
+            let duration_submit = begin.elapsed();
+            next_frame().await;
+            if frame >= WARMUP {
+                submit.push(duration_submit.as_secs_f64() * 1000.);
+                wall.push(begin.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+        rows.push(serde_json::json!({
+            "case": name,
+            "reduced_motion": reduced_motion,
+            "intensity": intensity,
+            "submit_ms": percentiles(&mut submit),
+            "wall_ms": percentiles(&mut wall),
+        }));
+    }
+    let data = serde_json::json!({
+        "schema": "noema.aeterna.native-timing.v1",
+        "viewport": [viewport.x, viewport.y],
+        "warmup": WARMUP,
+        "samples_per_case": SAMPLES,
+        "metric_scope": "software/host-specific; submit is CPU geometry and graphics submission, wall includes frame presentation",
+        "cases": rows,
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    serde_json::to_writer_pretty(&mut file, &data)?;
+    file.write_all(b"\n")
+}
+
+fn percentiles(values: &mut [f64]) -> serde_json::Value {
+    values.sort_by(f64::total_cmp);
+    let rank = |p: usize| (p * values.len()).div_ceil(100).saturating_sub(1);
+    serde_json::json!({
+        "p50": values[rank(50)],
+        "p95": values[rank(95)],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,6 +503,28 @@ mod tests {
         garden.advance(0.05, still);
         garden.advance(f32::INFINITY, GardenSettings::default());
         assert_eq!(garden.clock, 0.05);
+    }
+
+    #[test]
+    fn dissolve_is_bounded_reversible_and_bypassed_in_still_mode() {
+        let mut dissolve = Dissolve::new();
+        assert_eq!(dissolve.veil(), 1.);
+        for _ in 0..15 {
+            assert!(!dissolve.tick(0.05, false));
+        }
+        assert_eq!(dissolve.veil(), 0.);
+        dissolve.request_return();
+        let mut previous = 0.;
+        for _ in 0..4 {
+            assert!(!dissolve.tick(0.05, false));
+            assert!(dissolve.veil() > previous);
+            previous = dissolve.veil();
+        }
+        assert!(dissolve.tick(0., true));
+        assert_eq!(dissolve.veil(), 1.);
+        let mut still = Dissolve::new();
+        assert!(!still.tick(f32::NAN, true));
+        assert_eq!(still.veil(), 0.);
     }
 
     #[test]

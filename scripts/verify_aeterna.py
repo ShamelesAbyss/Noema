@@ -2,6 +2,7 @@
 import array
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -43,12 +44,24 @@ def validate(output):
 if __name__ == "__main__":
     executable = Path(sys.argv[1]).resolve(strict=True)
     output = Path(sys.argv[2]).resolve()
-    command = [str(executable), "--capture-aeterna", str(output)]
+    command = []
     env = dict(os.environ)
     if os.name != "nt" and not env.get("DISPLAY"):
-        command = ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24", *command]
+        command = ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24"]
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-    subprocess.run(command, check=True, timeout=45, env=env)
+    subprocess.run([*command, str(executable), "--capture-aeterna", str(output)], check=True, timeout=45, env=env)
     report = validate(output)
+    bench = output / "aeterna-native-timing.json"
+    subprocess.run([*command, str(executable), "--benchmark-aeterna", str(bench)], check=True, timeout=90, env=env)
+    timing = json.loads(bench.read_bytes())
+    assert timing["schema"] == "noema.aeterna.native-timing.v1"
+    assert timing["viewport"] == report["viewport"]
+    assert timing["warmup"] == 12 and timing["samples_per_case"] == 40
+    assert [row["case"] for row in timing["cases"]] == ["normal", "still", "subtle", "high"]
+    for row in timing["cases"]:
+        for metric in ("submit_ms", "wall_ms"):
+            p50, p95 = row[metric]["p50"], row[metric]["p95"]
+            assert all(map(math.isfinite, (p50, p95))) and 0. < p50 <= p95
+        assert row["submit_ms"]["p95"] <= row["wall_ms"]["p95"]
     (output / "aeterna-validation.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("AETERNA_NATIVE_CAPTURE_OK", report)
