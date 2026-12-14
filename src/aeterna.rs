@@ -459,6 +459,11 @@ impl Garden {
 
     pub fn draw(&self, viewport: Vec2, settings: GardenSettings, sound_level: f32) {
         set_default_camera();
+        self.draw_scene(viewport, settings, sound_level);
+        Self::draw_hud(viewport, settings);
+    }
+
+    fn draw_scene(&self, viewport: Vec2, settings: GardenSettings, sound_level: f32) {
         clear_background(Color::from_rgba(9, 7, 18, 255));
         let (w, h) = (viewport.x.max(1.0), viewport.y.max(1.0));
         let unit = (w / 1120.).min(h / 740.).max(0.25);
@@ -602,6 +607,12 @@ impl Garden {
         if settings.nature && a > 0.01 {
             weather_layer(vec2(w, h), unit, a, time, settings.weather);
         }
+    }
+
+    fn draw_hud(viewport: Vec2, settings: GardenSettings) {
+        let (w, h) = (viewport.x.max(1.0), viewport.y.max(1.0));
+        let unit = (w / 1120.).min(h / 740.).max(0.25);
+        let a = settings.intensity();
         let left = w * 0.075;
         draw_text(
             "N O E M A   /   A E T E R N A",
@@ -862,6 +873,198 @@ fn flower(base: Vec2, s: f32, sway: f32, daffodil: bool, atmosphere: f32) {
     }
 }
 
+const SCENE_PIXEL_LIMIT: u32 = 4_194_304;
+const SCENE_EDGE_LIMIT: u32 = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StillSceneKey {
+    width: u32,
+    height: u32,
+    viewport: [u32; 2],
+    intensity: u32,
+    weather: Option<crate::aeterna_audio::Weather>,
+}
+
+impl StillSceneKey {
+    fn new(viewport: Vec2, dpi: f32, settings: GardenSettings) -> Option<Self> {
+        if !settings.reduced_motion || !viewport.is_finite() || !dpi.is_finite() || dpi <= 0. {
+            return None;
+        }
+        let width = (viewport.x * dpi).round() as u32;
+        let height = (viewport.y * dpi).round() as u32;
+        if width == 0
+            || height == 0
+            || width > SCENE_EDGE_LIMIT
+            || height > SCENE_EDGE_LIMIT
+            || width.checked_mul(height)? > SCENE_PIXEL_LIMIT
+        {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            viewport: [viewport.x.to_bits(), viewport.y.to_bits()],
+            intensity: settings.intensity().to_bits(),
+            weather: settings.nature.then_some(settings.weather),
+        })
+    }
+}
+
+/// A single bounded texture containing procedural scenery only. The live
+/// dedication, controls, dialog, private room and fades never enter this target.
+#[derive(Default)]
+struct StillScene {
+    target: Option<(StillSceneKey, RenderTarget)>,
+    renders: u32,
+}
+
+impl StillScene {
+    fn draw(&mut self, garden: &Garden, viewport: Vec2, settings: GardenSettings) -> bool {
+        let Some(key) =
+            StillSceneKey::new(viewport, macroquad::miniquad::window::dpi_scale(), settings)
+        else {
+            self.target = None;
+            return false;
+        };
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|(previous, _)| *previous != key)
+        {
+            let preferred = self.target.take().and_then(|(old, surface)| {
+                (old.width == key.width && old.height == key.height).then_some(surface)
+            });
+            let surface = preferred.unwrap_or_else(|| render_target(key.width, key.height));
+            surface.texture.set_filter(FilterMode::Nearest);
+            set_camera(&Camera2D {
+                render_target: Some(surface.clone()),
+                ..Camera2D::from_display_rect(Rect::new(0., 0., viewport.x, viewport.y))
+            });
+            garden.draw_scene(viewport, settings, 0.);
+            set_default_camera();
+            self.renders += 1;
+            self.target = Some((key, surface));
+        } else {
+            set_default_camera();
+        }
+        let (_, surface) = self.target.as_ref().expect("existing still scene");
+        draw_texture_ex(
+            &surface.texture,
+            0.,
+            0.,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(viewport),
+                flip_y: true,
+                ..Default::default()
+            },
+        );
+        Garden::draw_hud(viewport, settings);
+        true
+    }
+}
+
+/// Standalone qualification command; the interactive app is left on the reference path.
+pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()> {
+    use std::time::Instant;
+
+    std::fs::create_dir(out)?;
+    let viewport = vec2(screen_width(), screen_height());
+    let settings = GardenSettings {
+        reduced_motion: true,
+        nature: true,
+        weather: crate::aeterna_audio::Weather::Rain,
+        ..GardenSettings::default()
+    };
+    let garden = Garden::default();
+    let mut cache = StillScene::default();
+    let begin = Instant::now();
+    if !cache.draw(&garden, viewport, settings) {
+        return Err(std::io::Error::other(
+            "viewport exceeds cache texture budget",
+        ));
+    }
+    next_frame().await;
+    let first_frame_ms = begin.elapsed().as_secs_f64() * 1000.;
+
+    const WARMUP_PAIRS: usize = 8;
+    const SAMPLES: usize = 48;
+    let mut submit = [Vec::with_capacity(SAMPLES), Vec::with_capacity(SAMPLES)];
+    let mut wall = [Vec::with_capacity(SAMPLES), Vec::with_capacity(SAMPLES)];
+    for pair in 0..WARMUP_PAIRS + SAMPLES {
+        let order = if pair.is_multiple_of(2) {
+            [0, 1]
+        } else {
+            [1, 0]
+        };
+        for lane in order {
+            let begin = Instant::now();
+            if lane == 0 {
+                garden.draw(viewport, settings, 0.08);
+            } else {
+                assert!(cache.draw(&garden, viewport, settings));
+            }
+            let submit_ms = begin.elapsed().as_secs_f64() * 1000.;
+            next_frame().await;
+            if pair >= WARMUP_PAIRS {
+                submit[lane].push(submit_ms);
+                wall[lane].push(begin.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+    }
+    assert_eq!(
+        cache.renders, 1,
+        "still terrain should reuse just one render"
+    );
+
+    garden.draw(viewport, settings, 0.08);
+    let direct = get_screen_data();
+    next_frame().await;
+    assert!(cache.draw(&garden, viewport, settings));
+    let cached = get_screen_data();
+    assert_eq!((direct.width, direct.height), (cached.width, cached.height));
+    let mut pixels = [0_u64; 3];
+    let mut sum = 0_u64;
+    for (a, b) in direct
+        .bytes
+        .chunks_exact(4)
+        .zip(cached.bytes.chunks_exact(4))
+    {
+        let diffs = [
+            a[0].abs_diff(b[0]),
+            a[1].abs_diff(b[1]),
+            a[2].abs_diff(b[2]),
+        ];
+        sum += diffs.into_iter().map(u64::from).sum::<u64>();
+        let delta = *diffs.iter().max().unwrap();
+        pixels[0] += u64::from(delta == 0);
+        pixels[1] += u64::from(delta > 8);
+        pixels[2] += u64::from(delta > 32);
+    }
+    let area = u64::from(direct.width) * u64::from(direct.height);
+    for (name, frame) in [("reference.png", direct), ("cached.png", cached)] {
+        let file = out.join(name);
+        frame.export_png(
+            file.to_str()
+                .ok_or_else(|| std::io::Error::other("non-UTF-8 output path"))?,
+        );
+    }
+    let options = |lane: usize, submit: &mut [Vec<f64>; 2], wall: &mut [Vec<f64>; 2]| serde_json::json!({"submit_ms": percentiles(&mut submit[lane]), "wall_ms": percentiles(&mut wall[lane])});
+    let report = serde_json::json!({
+        "schema": "noema.aeterna.still-cache.v1",
+        "fixture": "still rain, same viewport, AB/BA interleaving, reference vs cached",
+        "physical_capture": [area, cache.target.as_ref().map(|(k, _)| [k.width, k.height])],
+        "first_cached_frame_ms": first_frame_ms,
+        "cached_scene_renders": cache.renders,
+        "pairs": SAMPLES,
+        "reference": options(0, &mut submit, &mut wall),
+        "cached": options(1, &mut submit, &mut wall),
+        "pixels": { "total": area, "exact_rgb": pixels[0], "over_8": pixels[1], "over_32": pixels[2],
+            "mean_abs_channel": sum as f64 / (area as f64 * 3.) },
+    });
+    std::fs::write(out.join("timing.json"), serde_json::to_vec_pretty(&report)?)
+}
+
 /// Comparison of native frames on the same viewport and process. Raster/driver
 /// timing is intentionally not attributed to a physical GPU.
 pub async fn benchmark(path: &std::path::Path) -> std::io::Result<()> {
@@ -1002,6 +1205,31 @@ mod tests {
             ListeningAction::Louder.apply(&mut config);
         }
         assert_eq!(config.volume(), 1.);
+    }
+
+    #[test]
+    fn still_scene_budget_and_dependencies_exclude_playback() {
+        use crate::aeterna_audio::Weather;
+        let size = vec2(1440., 900.);
+        let mut config = GardenSettings {
+            reduced_motion: true,
+            ..Default::default()
+        };
+        let original = StillSceneKey::new(size, 1., config).unwrap();
+        config.playing = true;
+        config.cue = 2;
+        config.weather = Weather::Rain;
+        assert_eq!(StillSceneKey::new(size, 1., config), Some(original));
+        config.nature = true;
+        assert_ne!(StillSceneKey::new(size, 1., config), Some(original));
+        assert_ne!(
+            StillSceneKey::new(size + vec2(1., 0.), 1., config),
+            Some(original)
+        );
+        assert!(StillSceneKey::new(size, 2., config).is_none());
+        assert!(StillSceneKey::new(vec2(4200., 300.), 1., config).is_none());
+        config.reduced_motion = false;
+        assert!(StillSceneKey::new(size, 1., config).is_none());
     }
 
     #[test]

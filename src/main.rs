@@ -69,7 +69,10 @@ fn window_conf() -> Conf {
                 .any(|a| {
                     matches!(
                         a.as_str(),
-                        "--benchmark-visual" | "--benchmark-aetherium" | "--benchmark-aeterna"
+                        "--benchmark-visual"
+                            | "--benchmark-aetherium"
+                            | "--benchmark-aeterna"
+                            | "--benchmark-aeterna-cache"
                     )
                 })
                 .then_some(0),
@@ -83,6 +86,14 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
+    if subcommand.as_deref() == Some("--benchmark-aeterna-cache") {
+        let path =
+            std::path::PathBuf::from(args.next().expect("Supply a new cache evidence directory"));
+        aeterna::benchmark_still_cache(&path)
+            .await
+            .expect("Write matched still Garden experiment");
+        return;
+    }
     if subcommand.as_deref() == Some("--benchmark-aeterna") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a new timing JSON path"));
         aeterna::benchmark(&path)
