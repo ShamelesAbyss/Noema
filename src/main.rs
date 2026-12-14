@@ -7,6 +7,7 @@ mod circuit_scope;
 mod creature;
 mod individual;
 mod lexicon;
+mod live_frame_study;
 mod marginalia;
 mod memory_archive;
 mod memory_room;
@@ -417,6 +418,22 @@ async fn main() {
         std::fs::create_dir(&out).expect("Create an isolated first-launch evidence directory");
         out
     });
+    let background_batch_study = subcommand.as_deref() == Some("--study-background-checkpoint");
+    let study_case = (background_batch_study
+        || subcommand.as_deref() == Some("--study-live-frames"))
+    .then(|| {
+        let out = std::path::PathBuf::from(
+            args.next()
+                .expect("Supply a new live frame study directory"),
+        );
+        let population = match args.next().as_deref() {
+            None | Some("2") => 2,
+            Some("8") => live_frame_study::MAX_FIXTURE_POPULATION,
+            _ => panic!("Use a live-frame study population of 2 or 8"),
+        };
+        std::fs::create_dir(&out).expect("Create isolated live frame evidence directory");
+        (out, population)
+    });
     let capture_demo_dir = parse_capture_demo_arg();
     if let Some(dir) = &capture_demo_dir {
         std::fs::create_dir_all(dir).expect("Set up native capture");
@@ -434,6 +451,13 @@ async fn main() {
     let store = first_launch_probe.as_ref().map_or(store, |dir| {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
+    let store = study_case.as_ref().map_or(store, |(dir, _)| {
+        PersistenceStore::with_root(dir.join("isolated-noema-data"))
+    });
+    let study_population = study_case.as_ref().map(|(_, population)| *population);
+    let mut live_study =
+        study_case.map(|(dir, _)| live_frame_study::Study::new(dir, background_batch_study));
+    let mut checkpoint_worker = persistence::CheckpointWorker::default();
     let mut settings = store.load_settings();
     let (mut collection, mut storage_warning) = match store.load_collection() {
         Ok(collection) => (collection, None),
@@ -484,6 +508,23 @@ async fn main() {
             Crawler::from_microfauna(Form::Moth, 0x7E9C_4A1F_82B6_D305, Vec2::new(110.0, -70.0)),
         ]
     };
+
+    if study_population == Some(live_frame_study::MAX_FIXTURE_POPULATION) {
+        // Keep the same starter pair and exercise every other body plan.
+        for (i, form) in Form::PRISM
+            .into_iter()
+            .filter(|form| !matches!(form, Form::Ant | Form::Moth))
+            .enumerate()
+        {
+            let position = Vec2::new(-300. + (i % 3) as f32 * 300., 30. + (i / 3) as f32 * 145.);
+            crawlers.push(Crawler::from_microfauna(
+                form,
+                0xA37E_4A00 + i as u64,
+                position,
+            ));
+        }
+        assert_eq!(crawlers.len(), live_frame_study::MAX_FIXTURE_POPULATION);
+    }
 
     let mut focal_idx: usize = 0;
     let mut founding_cursor: usize = 7;
@@ -553,11 +594,76 @@ async fn main() {
     let mut show_settings = false;
     let mut toast_message = String::from("Welcome to Aetherium");
     let mut first_launch_frames = 0;
+    let mut first_launch_previous_clock = None;
+    let mut first_launch_last_dispatch = false;
     let mut pending_sound_test = None;
     let mut toast_timer: f32 = 4.5;
     let mut autosave_timer: f32 = 0.0;
+    macroquad::input::prevent_quit();
 
     loop {
+        let closing = macroquad::input::is_quit_requested();
+        if closing {
+            store.drain_autosave();
+        }
+        if let Some(receipt) = store.poll_autosave() {
+            if let Some(error) = receipt.world_error {
+                if world_warning.is_none() {
+                    eprintln!("NOEMA world storage: {error}");
+                    toast_message = error.clone();
+                    toast_timer = 4.;
+                }
+                world_warning = Some(error);
+            }
+            record_persist_result(receipt.storage_result, &mut storage_warning);
+        }
+        if closing {
+            if let Some(out_dir) = &first_launch_probe {
+                assert_eq!(first_launch_frames, 30);
+                assert!(world_warning.is_none() && storage_warning.is_none());
+                std::fs::write(
+                    out_dir.join("normal-close.json"),
+                    b"{\"normal_close\":true}\n",
+                )
+                .expect("Record native close handler");
+            }
+            return;
+        }
+        if first_launch_probe.is_some() && first_launch_frames == 30 {
+            // The capture and its final autosave are already sealed. Let the
+            // window backend deliver the native close without advancing the
+            // fixture or letting another autosave alter the expected files.
+            next_frame().await;
+            continue;
+        }
+        let frame_time = get_frame_time();
+        if let Some(study) = &mut live_study {
+            assert!(
+                macroquad::input::get_last_key_pressed().is_none()
+                    && !is_mouse_button_down(MouseButton::Left)
+                    && !is_mouse_button_down(MouseButton::Right)
+                    && !is_mouse_button_down(MouseButton::Middle),
+                "Synthetic checkpoint study does not accept operator input"
+            );
+            if let Some(completion) = checkpoint_worker.poll().expect("Synthetic checkpoint") {
+                study.complete(completion);
+            }
+        }
+        let mut profile_frame = live_study
+            .as_mut()
+            .and_then(|study| study.begin(frame_time));
+        if let (Some(study), None) = (&mut live_study, &profile_frame) {
+            if let Some(completion) = checkpoint_worker
+                .flush()
+                .expect("Last synthetic checkpoint")
+            {
+                study.complete(completion);
+            }
+            study
+                .finish(screen_width(), screen_height(), crawlers.len())
+                .expect("Write isolated live-frame timing");
+            return;
+        }
         let mut capture_requested = false;
         let started_in_world = world_mode;
         audio.poll_output();
@@ -583,7 +689,6 @@ async fn main() {
                 pending_sound_test = None;
             }
         }
-        let frame_time = get_frame_time();
         frame_meter.observe(frame_time);
         let dt = frame_time.min(0.04);
         if let Some((_, age)) = &mut cathedral_trace {
@@ -1830,29 +1935,94 @@ async fn main() {
             crawlers[focal_idx].mood_vitality(),
         );
 
-        if autosave_timer >= 12.0 {
-            autosave_timer = 0.0;
-            if world_mode {
-                if let Err(error) = store.save_aetherium(&world_memory) {
-                    if world_warning.is_none() {
-                        toast_message = error.clone();
-                        toast_timer = 4.;
+        if let Some(frame) = &mut profile_frame {
+            frame.mark_before_save();
+        }
+        // Exercise the real autosave dispatch path without a 12-second CI wait.
+        if first_launch_probe.is_some() {
+            if first_launch_frames == 12 {
+                autosave_timer = 12.;
+            } else if first_launch_frames == 29 {
+                store.drain_autosave();
+                if let Some(receipt) = store.poll_autosave() {
+                    assert!(receipt.world_error.is_none() && receipt.storage_result.is_ok());
+                }
+                let previous = store
+                    .load_aetherium()
+                    .expect("Read first durable checkpoint");
+                assert!(previous.clock > 0. && previous.clock < world_memory.clock);
+                first_launch_previous_clock = Some(previous.clock);
+                autosave_timer = 12.;
+            }
+        }
+        let checkpoint = profile_frame
+            .as_ref()
+            .map_or(autosave_timer >= 12.0, live_frame_study::Frame::checkpoint);
+        if checkpoint {
+            if let Some(frame) = &mut profile_frame {
+                assert!(world_mode, "Synthetic study left Aetherium");
+                let started = std::time::Instant::now();
+                let updated = collection_with_active(&collection, &crawlers);
+                let ready = std::time::Instant::now();
+                let index = frame.index();
+                let force = frame.force_identical_settings();
+                if background_batch_study {
+                    let scheduled = checkpoint_worker
+                        .schedule(
+                            &store,
+                            index,
+                            world_memory.clone(),
+                            updated,
+                            settings.clone(),
+                            force,
+                        )
+                        .expect("Start synthetic checkpoint");
+                    assert!(scheduled, "Previous synthetic checkpoint did not finish");
+                } else {
+                    let completion = store
+                        .measured_checkpoint(index, &world_memory, &updated, &settings, force)
+                        .expect("Write synthetic checkpoint");
+                    live_study
+                        .as_mut()
+                        .expect("Active study")
+                        .complete(completion);
+                }
+                frame.record_dispatch(
+                    (ready - started).as_secs_f64() * 1000.,
+                    ready.elapsed().as_secs_f64() * 1000.,
+                );
+            } else {
+                match store.try_autosave(
+                    world_mode.then_some(&world_memory),
+                    || collection_with_active(&collection, &crawlers),
+                    &settings,
+                ) {
+                    Ok(true) => {
+                        autosave_timer = 0.;
+                        first_launch_last_dispatch =
+                            first_launch_probe.is_some() && first_launch_frames == 29;
                     }
-                    world_warning = Some(error);
+                    Ok(false) => {} // Retry with a fresh snapshot after completion.
+                    Err(error) => {
+                        autosave_timer = 0.; // Avoid repeatedly reporting a spawn failure.
+                        record_persist_result(Err(error), &mut storage_warning);
+                    }
                 }
             }
-            persist_now(
-                &store,
-                &crawlers,
-                &collection,
-                &settings,
-                &mut storage_warning,
-            );
         }
 
         // =====================================================================
         // RENDER WORLD SPACE
         // =====================================================================
+        if let Some(frame) = &mut profile_frame {
+            if checkpoint {
+                assert!(
+                    storage_warning.is_none() && world_warning.is_none(),
+                    "Synthetic study checkpoint failed"
+                );
+            }
+            frame.mark_before_render();
+        }
         clear_background(Color::new(0.020, 0.018, 0.030, 1.0));
         if !world_mode && (pelagic_view || settings.quality == persistence::QualityPreset::Ultra) {
             atmosphere.draw(
@@ -1892,6 +2062,9 @@ async fn main() {
             web.draw(&lexicon, crawlers[focal_idx].primary_rgb(), Some(view));
         }
 
+        if let Some(frame) = &mut profile_frame {
+            frame.mark_before_creatures();
+        }
         for (i, crawler) in crawlers.iter().enumerate() {
             draw_crawler_view(
                 crawler,
@@ -1900,6 +2073,10 @@ async fn main() {
                 i == focal_idx && crawlers.len() > 1,
                 Some(view),
             );
+        }
+
+        if let Some(frame) = &mut profile_frame {
+            frame.mark_after_creatures();
         }
 
         // =====================================================================
@@ -2200,6 +2377,15 @@ async fn main() {
             }
         }
 
+        if let (Some(study), Some(mut frame)) = (&mut live_study, profile_frame) {
+            // Bounded synthetic fixture positions, not personal save data.
+            for (slot, crawler) in frame.heads().iter_mut().zip(&crawlers) {
+                let head = crawler.head_pos();
+                *slot = [head.x, head.y];
+            }
+            study.submit(frame);
+        }
+
         if let Some(out_dir) = &first_launch_probe {
             first_launch_frames += 1;
             if first_launch_frames == 30 {
@@ -2210,6 +2396,11 @@ async fn main() {
                     .filter_map(|c| Form::identify(&c.genome).map(Form::label))
                     .collect();
                 assert_eq!(forms, ["Ant", "Moth"]);
+                assert!(
+                    first_launch_last_dispatch,
+                    "Close smoke must schedule a new checkpoint"
+                );
+                let previous_clock = first_launch_previous_clock.expect("First checkpoint clock");
                 let screen = get_screen_data();
                 let png = out_dir.join("first-launch.png");
                 screen.export_png(png.to_str().expect("PNG path must be UTF-8"));
@@ -2222,12 +2413,26 @@ async fn main() {
                     "population": crawlers.len(),
                     "forms": forms,
                     "regional_music_enabled": settings.garden.region_music,
+                    "background_autosave_dispatched": true,
+                    "closing_world_clock": world_memory.clock,
+                    "previous_world_clock": previous_clock,
                     "native_callbacks": audio.output_probe().0,
                     "callback_peak": audio.output_probe().1,
                 });
                 std::fs::write(out_dir.join("first-launch.json"), proof.to_string())
                     .expect("Record actual first-launch scene");
-                return;
+                // The native backend dispatches the real quit event. Its callback
+                // cancels immediate exit so the normal close branch above can drain.
+                macroquad::miniquad::window::request_quit();
+                // Miniquad's X11 backend consumes the programmatic quit flag
+                // while processing an X event. A headless Xvfb desktop can be
+                // completely idle. Resize this test window after its capture
+                // to enqueue ConfigureNotify and wake the real quit handler.
+                #[cfg(target_os = "linux")]
+                macroquad::miniquad::window::set_window_size(
+                    (sw as u32).saturating_sub(1).max(1),
+                    sh as u32,
+                );
             }
         }
         if let Some(out_dir) = &capture_demo_dir {
@@ -2470,10 +2675,14 @@ fn persist_now(
     warning: &mut Option<String>,
 ) {
     let updated = collection_with_active(collection, crawlers);
-    if let Err(error) = store
+    let result = store
         .save_collection(&updated)
-        .and_then(|()| store.save_settings(settings))
-    {
+        .and_then(|()| store.save_settings(settings));
+    record_persist_result(result, warning);
+}
+
+fn record_persist_result(result: Result<(), String>, warning: &mut Option<String>) {
+    if let Err(error) = result {
         if warning.as_ref() != Some(&error) {
             eprintln!("NOEMA storage: {error}");
         }

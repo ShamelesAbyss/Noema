@@ -73,3 +73,81 @@ The four-sample fresh target p95 reached 274.21 ms on Linux and 245.94 ms on Win
 ### Direct geometry follow-up
 
 Instead of raster caching, the next isolated benchmark caches only the public nebula's CPU vertices, not any pixels. It submits all original triangles in the same order to the same framebuffer, leaving text, animation, weather, trails and audio live. One reusable three-plume mesh (5,184 vertices total) invalidates only when width, horizon or intensity changes. Compare full-frame RGBA, steady and rebuild-frame timings for still rain, animated wind and a new scene viewport/intensity. Current interactive drawing remains the reference until that experiment qualifies.
+
+## First Light: time a live world before changing its renderer
+
+[Native two-companion baseline](https://github.com/ShamelesAbyss/Noema/actions/runs/49248072825),
+first-light content and a bounded opt-in trace: 24 warmup frames, 240 observed
+frames and five synthetic real saves. Both runner artifact digests verified
+independently. Time is in milliseconds. Whole-frame values measure host
+presentation, not GPU completion or physical-device FPS.
+
+| Hosted software renderer | Ordinary wall p50/p95 | Ordinary CPU submit p50/p95 | First save CPU | Four subsequent saves CPU | Simulation time clipped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux 1480 × 940 | 32.68 / 38.48 | 5.28 / 5.52 | 2.88 | 4.23–6.06 | 84 of 240 frames |
+| Windows 1028 × 749 | 28.89 / 29.30 | 5.17 / 5.93 | 1.91 | 2.78–3.18 | 0 of 240 frames |
+
+On this Windows fixture, later save frames took 31.85–32.26 ms wall and
+ordinary frames reached 31.41 ms at worst. These synchronous writes add
+cost, but do not explain all motion trouble. Linux also had slower ordinary
+frames. Do not infer behavior on the owner's hardware or weaken save
+durability for a benchmark.
+
+The next bounded probe holds the scene and durable world/collection saves fixed.
+It compares writing byte-identical preferences against leaving the exact same
+durable checkpoint in place. Two initialization checkpoints are excluded;
+four samples per policy rotate AB/BA within the same running process. The
+trace reports actual settings replacements as well as elapsed settings/save
+time. Changes still use the existing atomic staging, sync and rename path.
+
+### Separating save work from frame work
+
+In the [paired first-light trace](https://github.com/ShamelesAbyss/Noema/actions/runs/49252216434),
+skipping an identical preferences file cut median settings time from 0.453
+to 0.067 ms on Windows and 0.850 to 0.024 ms on Linux. It did not eliminate
+hitches. One Windows frame took 110.154 ms to reach the next update, with
+81.397 ms on the synchronous save path but only 0.076 ms in preferences.
+The trace did not identify which other operation was slow.
+
+The next fixture runs with both 2 and 8 synthetic creatures and records
+432 frames per fixture, after 24 warmup frames. It separates the durable world
+checkpoint, in-memory companion snapshot, durable collection checkpoint, and
+preferences. It also times CPU draw submission before and during creature
+drawing; these are not measurements of when GPU work finishes. It repeats
+eight settings comparisons per policy and checks both primary and prior
+checkpoints afterward. It does not write to real player saves or alter live
+simulation/fps policies.
+
+### Native live-frame study v3: checkpoint tails vs. ordinary pacing
+
+Exact draft `23b4f858b0d07d583f417e5e0b4dc34d62858806`, CI run `49257524220`, five green jobs. Both ZIP digests were verified before reading the four native traces (432 frames each, 18 controlled checkpoints per trace). On the hosted Linux runs, the worst two- and eight-companion frames took 393.023 and 286.211 ms, of which world checkpoint I/O took 360.710 and 247.887 ms. The eight-companion second-worst frame also coincided with 120.386 ms in that stage. On hosted Windows, world I/O explained a 52.545 ms two-companion checkpoint only in part (14.605 ms world I/O). The worst eight-companion Windows frame took 56.816 ms without any save, with 12.150 ms before submission and 44.667 ms remaining until the next update. Ordinary Windows p95 was 36.896 ms with two and 47.518 ms with eight; both cohorts hit the 33 ms simulation clamp in all sampled updates. These are runner measurements, not hardware FPS or evidence that saves explain all stutter.
+
+The v4 probe compares the existing inline path with a single in-flight world-save worker on the same native entry point at both populations. It preserves the exact existing validation, atomic writes and backup rotation; only the world checkpoint moves in the candidate, and the final pending write is joined before evidence checks. The worker is selected only inside the isolated probe, not in a normal user session. Preferences and collection saves remain inline. Candidate timing and production integration are not yet qualified.
+
+### Native study v4: isolating world writes did not remove all save stalls
+
+Exact draft `b78b1cb7ba976e955ddeb805ba55459c763dddf3`, CI run `49263166931`, five green jobs. Both artifact ZIP digests were independently verified. Hosted Windows two-companion world on-frame maximum went from 406.614 ms inline to 0.107 ms for dispatch; the largest save frame went from 435.979 to 56.712 ms in the separate test sessions. At eight companions the maximum ordinary frame still hit 84.581 ms without a save. Hosted Linux eight-companion world dispatch reduced the corresponding measured call maximum from 210.451 to 0.056 ms, but the worker cohort hit a 404.623 ms save frame, 372.657 ms of it in the still-inline collection write. The Linux two-companion worker cohort also saw 141.491 ms in a forced preferences write. The runs do not establish whether foreground and background disk operations competed. The world-only worker is not a production candidate.
+
+The v5 native study instead compares the same whole serial save in both modes: world checkpoint, then collection, then preferences, using the same tested durability and paired preferences controls. Worker mode separates frame-thread dispatch from proof that all three durable operations ran; CI checks every completion, the final exact world and previous checkpoints, and the companion counts. This experiment remains isolated from user data and changes no normal persistence behavior.
+
+### Native study v5: a whole serial checkpoint moved off the frame loop
+
+Exact `21751c746e7d8ba54d96d2635a47da453ca9f37b`, CI run `49268393043` five green. Both native ZIPs passed independent SHA-256 and schema/readback checks. On Windows two-companion runs, median dispatch was 2.390 ms inline versus 0.080 ms on the worker and the worst measured save frame was 197.317 versus 21.615 ms; ordinary p95 was 21.811 versus 21.403 ms. At eight companions, median dispatch went from 2.626 to 0.075 ms and worst save frame from 30.490 to 27.555 ms; p95 over frames 1–8 after a save changed from 27.529 to 27.853 ms. Hosted Linux save-frame maxima were 27.267→24.853 ms (two) and 31.464→29.064 ms (eight). One Linux worker still spent 24.706 ms in storage; it did not appear as a matching on-frame pause. These are separate hosted sessions, not hardware frame rates or proof that every stutter is fixed. Across both platforms, all 18 durable checkpoint completions per cohort matched dispatched indices and recovered final/previous clocks.
+
+The production candidate now uses one bounded autosave job per session with the established per-file backup and durability paths. The store drains an older job before explicit shared-file access; a busy autosave tick retries from current state rather than queuing stale snapshots. On normal close it waits for in-flight work; forced termination is not covered. World failures remain independent of collection writes, and collection failures still prevent preferences from being overwritten. The packaged first-launch smoke exercises the real scheduling path and reads back all three files in a fresh synthetic directory.
+
+Native-close qualification exposed an X11 harness issue in CI run
+`49278796998`: Windows processed the requested close and verified both
+saves; Linux reached frame 30 but timed out before processing the
+programmatic quit flag. Miniquad's X11 backend checks that flag when it
+dispatches a window event, and an idle Xvfb session can send none. The Linux
+test now resizes its isolated window after taking the final screenshot to
+generate a native event. The user-session close path and release checks are
+unchanged.
+
+The next exact run (`49283586207`) confirmed the Linux native close
+callback fired, one update later than on Windows. The fixture previously
+advanced a 31st frame before the callback and rejected its own valid close.
+After sealing frame 30, it now waits without advancing the world or
+scheduling another save. The test still requires the native callback and
+exact newest/prior save readback on both platforms.

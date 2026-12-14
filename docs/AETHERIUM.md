@@ -123,6 +123,13 @@ restore it permanently, quit NOEMA, preserve the broken file under a new
 name if present, and copy the previous checkpoint to `aetherium-v1.json`.
 This never modifies the original Sanctuary or companion saves.
 
+Desktop autosaves run one background batch at a time; a busy batch never
+queues another snapshot. Explicit saves and Sanctuary archives wait for an
+older batch to finish, and normal window close drains work already in flight.
+This does not guarantee a save after forced termination or suddenly lost power.
+These are independent durable files, not a transaction across the world,
+companion collection, and preferences.
+
 ## World qualification and performance
 
 On an extracted native package, run `noema --benchmark-aetherium NEW.json`

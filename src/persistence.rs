@@ -1,12 +1,13 @@
 use crate::{individual::IndividualId, refrain::Refrain, witness::Witness};
 use noema_core::{format_hex_seed, SpecimenBundle};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QualityPreset {
@@ -180,17 +181,191 @@ impl SavedCollection {
 
 pub struct PersistenceStore {
     root_dir: PathBuf,
+    autosave: RefCell<AutosaveSlot>,
+}
+
+#[derive(Default)]
+struct AutosaveSlot {
+    active: Option<std::thread::JoinHandle<AutosaveReceipt>>,
+    receipt: Option<AutosaveReceipt>,
+}
+
+pub(crate) struct AutosaveReceipt {
+    pub(crate) world_error: Option<String>,
+    pub(crate) storage_result: Result<(), String>,
+}
+
+impl Drop for PersistenceStore {
+    fn drop(&mut self) {
+        self.drain_autosave();
+    }
+}
+
+/// One serial synthetic checkpoint in flight; there is no stale-work queue.
+#[derive(Default)]
+pub(crate) struct CheckpointWorker {
+    active: Option<std::thread::JoinHandle<Result<CheckpointProof, String>>>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CheckpointProof {
+    pub(crate) frame: u32,
+    world_clock: f32,
+    world_ms: f64,
+    collection_ms: f64,
+    preferences_ms: f64,
+    preferences_written: bool,
+    total_ms: f64,
+}
+
+impl CheckpointWorker {
+    pub(crate) fn schedule(
+        &mut self,
+        store: &PersistenceStore,
+        frame: u32,
+        world: crate::aetherium::Memory,
+        collection: SavedCollection,
+        settings: AppSettings,
+        force_identical: bool,
+    ) -> Result<bool, String> {
+        let store = PersistenceStore::with_root(store.root_dir.clone());
+        self.start(move || {
+            store.measured_checkpoint(frame, &world, &collection, &settings, force_identical)
+        })
+    }
+
+    fn start(
+        &mut self,
+        work: impl FnOnce() -> Result<CheckpointProof, String> + Send + 'static,
+    ) -> Result<bool, String> {
+        if self.active.is_some() {
+            return Ok(false);
+        }
+        self.active = Some(
+            std::thread::Builder::new()
+                .name("noema-serial-checkpoint".into())
+                .spawn(work)
+                .map_err(|error| format!("Could not start checkpoint: {error}"))?,
+        );
+        Ok(true)
+    }
+
+    pub(crate) fn poll(&mut self) -> Result<Option<CheckpointProof>, String> {
+        if self.active.as_ref().is_some_and(|job| job.is_finished()) {
+            self.flush()
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn flush(&mut self) -> Result<Option<CheckpointProof>, String> {
+        self.active
+            .take()
+            .map(|job| {
+                job.join()
+                    .map_err(|_| String::from("Checkpoint worker stopped unexpectedly"))?
+            })
+            .transpose()
+    }
 }
 
 impl PersistenceStore {
     pub fn new() -> Self {
-        Self {
-            root_dir: resolve_data_dir(),
-        }
+        Self::with_root(resolve_data_dir())
     }
 
     pub fn with_root(root_dir: PathBuf) -> Self {
-        Self { root_dir }
+        Self {
+            root_dir,
+            autosave: RefCell::default(),
+        }
+    }
+
+    /// At most one owned snapshot is in flight. A busy tick leaves no queued
+    /// copy: the caller can retry with fresh state on a later frame.
+    pub(crate) fn try_autosave(
+        &self,
+        world: Option<&crate::aetherium::Memory>,
+        collection: impl FnOnce() -> SavedCollection,
+        settings: &AppSettings,
+    ) -> Result<bool, String> {
+        let mut slot = self.autosave.borrow_mut();
+        if slot.active.is_some() || slot.receipt.is_some() {
+            return Ok(false);
+        }
+        // A private handle with no active job lets the worker use exactly the
+        // existing durable helpers without acquiring the UI-side barrier.
+        let store = Self::with_root(self.root_dir.clone());
+        let world = world.cloned();
+        let collection = collection();
+        let settings = settings.clone();
+        slot.active = Some(
+            std::thread::Builder::new()
+                .name("noema-autosave".into())
+                .spawn(move || AutosaveReceipt {
+                    world_error: world.and_then(|state| store.save_aetherium(&state).err()),
+                    storage_result: store
+                        .save_collection(&collection)
+                        .and_then(|()| store.save_settings(&settings)),
+                })
+                .map_err(|error| format!("Could not start autosave: {error}"))?,
+        );
+        Ok(true)
+    }
+
+    pub(crate) fn poll_autosave(&self) -> Option<AutosaveReceipt> {
+        if self
+            .autosave
+            .borrow()
+            .active
+            .as_ref()
+            .is_some_and(|worker| worker.is_finished())
+        {
+            self.drain_autosave();
+        }
+        self.autosave.borrow_mut().receipt.take()
+    }
+
+    /// Manual work always follows an older background batch for this store.
+    /// Preserve its outcome separately; a past world failure must not make
+    /// an unrelated later settings write fail.
+    pub(crate) fn drain_autosave(&self) {
+        let mut slot = self.autosave.borrow_mut();
+        if let Some(worker) = slot.active.take() {
+            slot.receipt = Some(worker.join().unwrap_or_else(|_| AutosaveReceipt {
+                world_error: None,
+                storage_result: Err("Background autosave stopped unexpectedly".into()),
+            }));
+        }
+    }
+
+    /// Identical ordered durable operations in the inline and worker fixtures.
+    /// Synthetic evidence aborts on the first failure; this is not the normal
+    /// user's independent world and collection error-handling policy.
+    pub(crate) fn measured_checkpoint(
+        &self,
+        frame: u32,
+        world: &crate::aetherium::Memory,
+        collection: &SavedCollection,
+        settings: &AppSettings,
+        force_identical: bool,
+    ) -> Result<CheckpointProof, String> {
+        let start = Instant::now();
+        self.save_aetherium(world)?;
+        let world_done = Instant::now();
+        self.save_collection(collection)?;
+        let collection_done = Instant::now();
+        let preferences_written = self.save_settings_measured(settings, force_identical)?;
+        let end = Instant::now();
+        Ok(CheckpointProof {
+            frame,
+            world_clock: world.clock,
+            world_ms: (world_done - start).as_secs_f64() * 1000.,
+            collection_ms: (collection_done - world_done).as_secs_f64() * 1000.,
+            preferences_ms: (end - collection_done).as_secs_f64() * 1000.,
+            preferences_written,
+            total_ms: (end - start).as_secs_f64() * 1000.,
+        })
     }
 
     fn aetherium_backup(&self) -> PathBuf {
@@ -216,6 +391,7 @@ impl PersistenceStore {
     }
 
     pub fn load_aetherium(&self) -> Result<crate::aetherium::Memory, String> {
+        self.drain_autosave();
         if let Some((state, _)) = Self::read_aetherium(&self.root_dir.join("aetherium-v1.json"))? {
             Ok(state)
         } else {
@@ -230,10 +406,12 @@ impl PersistenceStore {
     }
 
     pub fn load_aetherium_backup(&self) -> Result<Option<crate::aetherium::Memory>, String> {
+        self.drain_autosave();
         Ok(Self::read_aetherium(&self.aetherium_backup())?.map(|(state, _)| state))
     }
 
     pub fn save_aetherium(&self, state: &crate::aetherium::Memory) -> Result<(), String> {
+        self.drain_autosave();
         let path = self.root_dir.join("aetherium-v1.json");
         let prior = Self::read_aetherium(&path)?;
         if prior.is_none() {
@@ -285,6 +463,7 @@ impl PersistenceStore {
         collection: &SavedCollection,
         trail: &crate::trail::Trail,
     ) -> Result<PathBuf, String> {
+        self.drain_autosave();
         self.load_collection()?;
         self.load_trail()?;
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -353,6 +532,7 @@ impl PersistenceStore {
     }
 
     pub fn load_settings(&self) -> AppSettings {
+        self.drain_autosave();
         let path = self.root_dir.join("settings.json");
         let raw = match fs::read_to_string(path) {
             Ok(raw) => raw,
@@ -381,16 +561,34 @@ impl PersistenceStore {
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
-        fs::create_dir_all(&self.root_dir)
-            .map_err(|e| format!("Could not create settings directory: {e}"))?;
-        let json = serde_json::to_string_pretty(settings)
+        self.save_settings_measured(settings, false).map(|_| ())
+    }
+
+    /// Returns whether a replacement was committed. Only the isolated live
+    /// study forces unchanged bytes to be written as its historical control.
+    pub(crate) fn save_settings_measured(
+        &self,
+        settings: &AppSettings,
+        force_identical: bool,
+    ) -> Result<bool, String> {
+        self.drain_autosave();
+        let json = serde_json::to_vec_pretty(settings)
             .map_err(|e| format!("Could not serialize settings: {e}"))?;
+        // A corrupt or non-round-trippable candidate must not become a checkpoint.
+        serde_json::from_slice::<AppSettings>(&json)
+            .map_err(|e| format!("Invalid settings not saved: {e}"))?;
         let path = self.root_dir.join("settings.json");
         if let Some(old) = read_optional(&path)? {
+            if !force_identical && old == json {
+                return Ok(false);
+            }
             serde_json::from_slice::<AppSettings>(&old)
                 .map_err(|e| format!("Existing settings are unreadable; not overwritten: {e}"))?;
         }
-        write_staged(&path, json.as_bytes(), false)
+        fs::create_dir_all(&self.root_dir)
+            .map_err(|e| format!("Could not create settings directory: {e}"))?;
+        write_staged(&path, &json, false)?;
+        Ok(true)
     }
 
     fn collection_path(&self) -> PathBuf {
@@ -457,6 +655,7 @@ impl PersistenceStore {
     }
 
     pub fn load_collection(&self) -> Result<SavedCollection, String> {
+        self.drain_autosave();
         let Some(raw) = self.read_collection_file()? else {
             return Ok(SavedCollection::default());
         };
@@ -464,6 +663,7 @@ impl PersistenceStore {
     }
 
     pub fn save_collection(&self, collection: &SavedCollection) -> Result<(), String> {
+        self.drain_autosave();
         collection.validate_active_identities()?;
         fs::create_dir_all(&self.root_dir)
             .map_err(|e| format!("Could not create data directory: {e}"))?;
@@ -871,6 +1071,32 @@ mod tests {
     }
 
     #[test]
+    fn identical_settings_do_not_replace_the_durable_checkpoint() {
+        let (store, dir) = isolated_store("settings-no-duplicate-write");
+        let mut settings = AppSettings::default();
+        assert!(store.save_settings_measured(&settings, false).unwrap());
+        let path = dir.join("settings.json");
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let past = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        file.set_times(fs::FileTimes::new().set_modified(past))
+            .unwrap();
+        drop(file);
+        let old_stamp = fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(!store.save_settings_measured(&settings, false).unwrap());
+        assert_eq!(old_stamp, fs::metadata(&path).unwrap().modified().unwrap());
+        assert!(store.save_settings_measured(&settings, true).unwrap());
+        assert_ne!(old_stamp, fs::metadata(&path).unwrap().modified().unwrap());
+
+        settings.muted = !settings.muted;
+        assert!(store.save_settings_measured(&settings, false).unwrap());
+        assert_eq!(store.load_settings(), settings);
+        fs::write(&path, b"{broken").unwrap();
+        assert!(store.save_settings(&settings).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{broken");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn regional_score_is_a_fresh_install_default_not_a_migration_override() {
         let (store, dir) = isolated_store("first-run-sound");
         assert!(store.load_settings().garden.region_music);
@@ -924,6 +1150,141 @@ mod tests {
         assert_eq!(fs::read(&primary).unwrap(), bad);
         fs::remove_file(&primary).unwrap();
         assert!(store.save_aetherium(&world).is_err() && !primary.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn checkpoint_poll_does_not_wait_or_queue_when_busy() {
+        use std::sync::mpsc::channel;
+        let (started, ready) = channel();
+        let (unblock, blocked) = channel();
+        let mut worker = CheckpointWorker::default();
+        assert!(worker
+            .start(move || {
+                started.send(()).unwrap();
+                blocked.recv().unwrap();
+                Err("test write failure".into())
+            })
+            .unwrap());
+        ready.recv().unwrap();
+        assert!(worker.poll().unwrap().is_none());
+        assert!(!worker
+            .start(|| panic!("busy job must not be queued"))
+            .unwrap());
+        unblock.send(()).unwrap();
+        assert_eq!(worker.flush().err().unwrap(), "test write failure");
+        assert!(worker.flush().unwrap().is_none());
+    }
+
+    #[test]
+    fn serial_checkpoint_preserves_manual_order_and_refuses_to_replace_corruption() {
+        let (store, dir) = isolated_store("ordered-checkpoints");
+        let mut world = store.load_aetherium().unwrap();
+        world.advance(0.03);
+        let first = world.clock;
+        let mut worker = CheckpointWorker::default();
+        let collection = SavedCollection::default();
+        let settings = AppSettings::default();
+        assert!(worker
+            .schedule(
+                &store,
+                48,
+                world.clone(),
+                collection.clone(),
+                settings.clone(),
+                false
+            )
+            .unwrap());
+        world.advance(0.03);
+        let proof = worker.flush().unwrap().unwrap();
+        assert_eq!(proof.frame, 48);
+        assert_eq!(proof.world_clock, first);
+        assert!(proof.preferences_written);
+        assert_eq!(store.load_settings(), settings);
+        store.save_aetherium(&world).unwrap();
+        assert_eq!(store.load_aetherium().unwrap().clock, world.clock);
+        assert_eq!(store.load_aetherium_backup().unwrap().unwrap().clock, first);
+        let path = dir.join("aetherium-v1.json");
+        fs::write(&path, b"{broken").unwrap();
+        let before = fs::read(store.collection_path()).unwrap();
+        let mut changed = collection;
+        changed.specimens.push(specimen(7));
+        assert!(worker
+            .schedule(&store, 72, world, changed, settings, false)
+            .unwrap());
+        assert!(worker.flush().is_err());
+        assert_eq!(fs::read(store.collection_path()).unwrap(), before);
+        assert_eq!(fs::read(path).unwrap(), b"{broken");
+        assert_eq!(store.load_aetherium_backup().unwrap().unwrap().clock, first);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn production_autosave_orders_explicit_writes_after_older_snapshots() {
+        let (store, dir) = isolated_store("production-autosave-order");
+        let mut world = store.load_aetherium().unwrap();
+        world.advance(0.05);
+        let saved_first = world.clock;
+        let old_settings = store.load_settings();
+        assert!(store
+            .try_autosave(Some(&world), SavedCollection::default, &old_settings)
+            .unwrap());
+        assert!(!store
+            .try_autosave(
+                Some(&world),
+                || panic!("busy scheduler must not clone"),
+                &old_settings
+            )
+            .unwrap());
+        let mut newer_settings = old_settings.clone();
+        newer_settings.muted = !newer_settings.muted;
+        store.save_settings(&newer_settings).unwrap();
+        world.advance(0.05);
+        store.save_aetherium(&world).unwrap();
+        let newer_collection = SavedCollection {
+            specimens: vec![specimen(5)],
+            ..Default::default()
+        };
+        store.save_collection(&newer_collection).unwrap();
+        let receipt = store.poll_autosave().unwrap();
+        assert!(receipt.world_error.is_none() && receipt.storage_result.is_ok());
+        assert!(store.poll_autosave().is_none());
+        assert_eq!(store.load_settings(), newer_settings);
+        assert_eq!(store.load_aetherium().unwrap().clock, world.clock);
+        assert_eq!(
+            store.load_aetherium_backup().unwrap().unwrap().clock,
+            saved_first
+        );
+        assert_eq!(store.load_collection().unwrap().specimens.len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn production_autosave_reports_independent_failures_and_keeps_corrupt_files() {
+        let (store, dir) = isolated_store("production-autosave-errors");
+        let world = store.load_aetherium().unwrap();
+        let mut settings = store.load_settings();
+        let world_path = dir.join("aetherium-v1.json");
+        fs::write(&world_path, b"{broken-world").unwrap();
+        assert!(store
+            .try_autosave(Some(&world), SavedCollection::default, &settings)
+            .unwrap());
+        store.drain_autosave();
+        let receipt = store.poll_autosave().unwrap();
+        assert!(receipt.world_error.is_some() && receipt.storage_result.is_ok());
+        assert_eq!(fs::read(&world_path).unwrap(), b"{broken-world");
+        let collection_path = store.collection_path();
+        fs::write(&collection_path, b"{broken-collection").unwrap();
+        let old_settings = settings.clone();
+        settings.muted = !settings.muted;
+        assert!(store
+            .try_autosave(None, SavedCollection::default, &settings)
+            .unwrap());
+        store.drain_autosave();
+        let receipt = store.poll_autosave().unwrap();
+        assert!(receipt.world_error.is_none() && receipt.storage_result.is_err());
+        assert_eq!(store.load_settings(), old_settings);
+        assert_eq!(fs::read(&collection_path).unwrap(), b"{broken-collection");
         fs::remove_dir_all(dir).unwrap();
     }
 
