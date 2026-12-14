@@ -135,3 +135,12 @@ The v5 native study instead compares the same whole serial save in both modes: w
 Exact `21751c746e7d8ba54d96d2635a47da453ca9f37b`, CI run `49268393043` five green. Both native ZIPs passed independent SHA-256 and schema/readback checks. On Windows two-companion runs, median dispatch was 2.390 ms inline versus 0.080 ms on the worker and the worst measured save frame was 197.317 versus 21.615 ms; ordinary p95 was 21.811 versus 21.403 ms. At eight companions, median dispatch went from 2.626 to 0.075 ms and worst save frame from 30.490 to 27.555 ms; p95 over frames 1–8 after a save changed from 27.529 to 27.853 ms. Hosted Linux save-frame maxima were 27.267→24.853 ms (two) and 31.464→29.064 ms (eight). One Linux worker still spent 24.706 ms in storage; it did not appear as a matching on-frame pause. These are separate hosted sessions, not hardware frame rates or proof that every stutter is fixed. Across both platforms, all 18 durable checkpoint completions per cohort matched dispatched indices and recovered final/previous clocks.
 
 The production candidate now uses one bounded autosave job per session with the established per-file backup and durability paths. The store drains an older job before explicit shared-file access; a busy autosave tick retries from current state rather than queuing stale snapshots. On normal close it waits for in-flight work; forced termination is not covered. World failures remain independent of collection writes, and collection failures still prevent preferences from being overwritten. The packaged first-launch smoke exercises the real scheduling path and reads back all three files in a fresh synthetic directory.
+
+Native-close qualification exposed an X11 harness issue in CI run
+`49278796998`: Windows processed the requested close and verified both
+saves; Linux reached frame 30 but timed out before processing the
+programmatic quit flag. Miniquad's X11 backend checks that flag when it
+dispatches a window event, and an idle Xvfb session can send none. The Linux
+test now resizes its isolated window after taking the final screenshot to
+generate a native event. The user-session close path and release checks are
+unchanged.

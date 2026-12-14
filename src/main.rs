@@ -2417,6 +2417,15 @@ async fn main() {
                 // The native backend dispatches the real quit event. Its callback
                 // cancels immediate exit so the normal close branch above can drain.
                 macroquad::miniquad::window::request_quit();
+                // Miniquad's X11 backend consumes the programmatic quit flag
+                // while processing an X event. A headless Xvfb desktop can be
+                // completely idle. Resize this test window after its capture
+                // to enqueue ConfigureNotify and wake the real quit handler.
+                #[cfg(target_os = "linux")]
+                macroquad::miniquad::window::set_window_size(
+                    (sw as u32).saturating_sub(1).max(1),
+                    sh as u32,
+                );
             }
         }
         if let Some(out_dir) = &capture_demo_dir {
