@@ -2390,7 +2390,14 @@ async fn main() {
             first_launch_frames += 1;
             if first_launch_frames == 30 {
                 assert!(world_mode && !text_habitat && !web.has_article);
-                assert!(terrain.is_some());
+                let terrain_shader_loaded = terrain
+                    .as_ref()
+                    .is_some_and(aetherium::Terrain::shader_ready);
+                assert!(
+                    terrain_shader_loaded,
+                    "Native first launch used the terrain fallback"
+                );
+
                 let forms: Vec<_> = crawlers
                     .iter()
                     .filter_map(|c| Form::identify(&c.genome).map(Form::label))
@@ -2409,6 +2416,7 @@ async fn main() {
                     "version": env!("CARGO_PKG_VERSION"),
                     "scene": "aetherium",
                     "wikipedia_article": web.has_article,
+                    "terrain_shader_loaded": terrain_shader_loaded,
                     "frames": first_launch_frames,
                     "population": crawlers.len(),
                     "forms": forms,

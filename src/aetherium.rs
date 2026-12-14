@@ -130,6 +130,9 @@ impl Terrain {
         .ok();
         Self(mat)
     }
+    pub(crate) fn shader_ready(&self) -> bool {
+        self.0.is_some()
+    }
     pub fn draw(&self, world: World, shelters: &Shelters, view: View, time: f32, detailed: bool) {
         if let Some(mat) = &self.0 {
             mat.set_uniform(
@@ -983,6 +986,29 @@ pub async fn capture(out: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terrain_width_square_matches_world_over_both_cosine_halves() {
+        // Pin the signed-safe shader expression; the native startup smoke
+        // separately compiles and draws the actual shader on both platforms.
+        let terrain = include_str!("aetherium/terrain.glsl");
+        assert!(terrain.contains("float breadth=cos(world.x*.0021+tc);"));
+        assert!(terrain.contains("float rw=138.0+58.0*(breadth*breadth);"));
+        let (mut positive, mut negative) = (false, false);
+        for seed in [0, 1, 42, u64::MAX] {
+            let world = World::new(seed);
+            for i in -400..=400 {
+                let x = i as f32 * 13.;
+                let breadth = (x * 0.0021 + world.phase).cos();
+                positive |= breadth > 0.;
+                negative |= breadth < 0.;
+                let shader_width = 138. + 58. * (breadth * breadth);
+                assert!((138. ..=196.).contains(&shader_width));
+                assert!((shader_width - world.river_width(x)).abs() <= 2e-5);
+            }
+        }
+        assert!(positive && negative);
+    }
+
     #[test]
     fn legacy_state_and_bounded_survey_history() {
         let mut m: Memory =

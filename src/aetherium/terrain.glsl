@@ -36,7 +36,10 @@ void main() {
     float day=Lighting.y;
     float tc=Geography.z;
     float r=420.0*sin(p.x*.00115+tc)+135.0*sin(p.x*.0031);
-    float rw=138.0+58.0*pow(cos(world.x*.0021+tc),2.0);
+    // The cosine has both signs. GLSL pow is undefined for a negative base,
+    // even for exponent 2. Match the signed square in World::river_width.
+    float breadth=cos(world.x*.0021+tc);
+    float rw=138.0+58.0*(breadth*breadth);
     float d=abs(p.y-r)/rw;
     float n=grain(p*.0032), n2=grain(p*.012);
     vec2 bent=p+180.0*vec2(n-.5,grain(p*.002+78.)-.5);
