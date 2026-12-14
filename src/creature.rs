@@ -177,7 +177,7 @@ pub(crate) fn capture_minds(path: &std::path::Path) {
             8.2,
             &web,
             true,
-            None,
+            (None, None),
         );
         targets.push(c.target_pos);
         assert!(c.thought.iter().any(|x| x.abs() > 0.001));
@@ -611,6 +611,11 @@ impl Crawler {
         self.guided_for <= 0.0 && self.wander_timer <= 0.0
     }
 
+    pub(crate) fn autonomy_due(&self, next_dt: f32) -> bool {
+        let step = next_dt.min(0.033);
+        self.guided_for <= step && self.wander_timer <= step
+    }
+
     pub(crate) fn thought_links(&self) -> [f32; HIDDEN] {
         self.brain.intent_wiring(self.intent)
     }
@@ -752,8 +757,9 @@ impl Crawler {
         current_speed: f32,
         web: &KnowledgeWeb,
         allowed: bool,
-        claims: Option<Neighbors<'_>>,
+        navigation: (Option<Neighbors<'_>>, Option<MqVec2>),
     ) {
+        let (claims, remembered_site) = navigation;
         self.marginalia.cancel();
         let len = if allowed { web.words.len() } else { 0 };
         let start = if len == 0 {
@@ -783,6 +789,7 @@ impl Crawler {
             Opportunity {
                 words: len > 0,
                 familiar: familiar.is_some(),
+                familiar_landmark: remembered_site.is_some(),
                 neighbor_distance: peer.map(|(_, pos)| head.distance(pos)),
                 current_speed,
             },
@@ -807,7 +814,10 @@ impl Crawler {
         self.wander_timer = self.intent.dwell_seconds() * choice.dwell_scale;
         let heading = to_mq(choice.heading);
         self.target_pos = match self.intent {
-            Intent::Revisit => familiar.map_or(head, |word| word.home_pos),
+            Intent::Revisit => familiar
+                .map(|word| word.home_pos)
+                .or(remembered_site)
+                .unwrap_or(head),
             Intent::Explore if len > 0 => {
                 if let Some((landmark, lead)) = self.lead.and_then(|l| {
                     l.target(web, head, self.profile.age_seconds)
@@ -927,6 +937,7 @@ impl Crawler {
         knowledge_interaction: bool,
         nearest_peer: Option<PeerPosition>,
         survey_claims: &[Option<SurveyClaim>],
+        remembered_site: Option<MqVec2>,
     ) {
         let dt_c = dt.min(0.033);
         self.tick_signals(dt_c);
@@ -995,7 +1006,7 @@ impl Crawler {
                 environment.flow.length(),
                 web,
                 knowledge_interaction,
-                Some(near),
+                (Some(near), remembered_site),
             );
         }
 
@@ -2528,7 +2539,7 @@ pub(crate) fn capture_wayfinder(out: &std::path::Path) {
         0.,
         &page,
         true,
-        None,
+        (None, None),
     );
     assert_eq!(receiver.intent, Intent::Explore);
     assert_eq!(receiver.target_pos, landmark);
@@ -3257,6 +3268,43 @@ mod tests {
         assert_eq!(listener.last_heard.unwrap().0, Cue::Invite);
     }
     #[test]
+    fn learned_geometry_changes_a_real_controller_choice_without_a_page() {
+        use noema_core::microfauna::Form;
+        let page = KnowledgeWeb::new(&mut LexiconEngine::new());
+        let target = MqVec2::new(150., 0.);
+        let mut learned_routes = 0;
+        for form in [Form::Ant, Form::Moth, Form::Centipede, Form::Spider] {
+            for seed in 1..=32 {
+                let mut c = Crawler::from_microfauna(form, seed, MqVec2::ZERO);
+                c.profile.age_seconds = 7.;
+                c.profile.personality.contemplation = 1.;
+                c.profile.personality.boldness = 0.05;
+                c.profile.personality.playfulness = 0.05;
+                c.wander_timer = 0.01;
+                assert!(!c.ready_for_autonomy());
+                assert!(c.autonomy_due(0.02));
+                let head = c.head_pos();
+                let original = c.intent;
+                let ordinal = c.brain_tick;
+                c.choose_waypoint(head, None, 0., &page, false, (None, None));
+                assert_ne!(c.intent, Intent::Revisit);
+                c.intent = original;
+                c.brain_tick = ordinal;
+                c.choose_waypoint(head, None, 0., &page, false, (None, Some(target)));
+                if c.intent == Intent::Revisit {
+                    assert_eq!(c.target_pos, target);
+                    learned_routes += 1;
+                }
+                c.guide_to(-target);
+                assert!(!c.autonomy_due(0.02));
+                assert_eq!(c.target_pos, -target);
+            }
+        }
+        assert!(learned_routes > 0);
+        println!("{learned_routes}/128 matched controller fixtures selected the permitted return");
+    }
+
+    #[test]
     fn only_a_verified_position_can_lead_an_exploring_creature_and_guidance_wins() {
         let mut lex = LexiconEngine::new();
         let page = KnowledgeWeb::new(&mut lex);
@@ -3269,7 +3317,7 @@ mod tests {
             0.,
             &page,
             true,
-            None,
+            (None, None),
         );
         assert_eq!(receiver.intent, Intent::Explore);
         assert_eq!(receiver.target_pos, landmark);

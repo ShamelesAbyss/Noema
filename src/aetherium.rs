@@ -5,6 +5,7 @@ pub mod echo;
 pub mod forest;
 pub mod history;
 mod shelter;
+mod waymarks;
 
 use crate::{creature::Crawler, persistence::AppSettings, visual::View, web::KnowledgeWeb};
 use macroquad::prelude::*;
@@ -34,6 +35,8 @@ pub struct Memory {
     cycle: u32,
     #[serde(default)]
     history: Vec<history::Visit>,
+    #[serde(default, skip_serializing_if = "waymarks::Waymarks::is_empty")]
+    pub(crate) waymarks: waymarks::Waymarks,
 }
 impl Default for Memory {
     fn default() -> Self {
@@ -46,6 +49,7 @@ impl Default for Memory {
             field_disabled: false,
             cycle: 0,
             history: Vec::new(),
+            waymarks: waymarks::Waymarks::default(),
         }
     }
 }
@@ -54,6 +58,7 @@ impl Memory {
         self.schema == 1
             && (0. ..240.).contains(&self.clock)
             && self.visited < 32
+            && self.waymarks.valid()
             && history::valid(&self.history, self.cycle, self.clock)
             && self
                 .surveyed
@@ -929,7 +934,7 @@ pub async fn capture(out: &std::path::Path) {
             Color::new(0.61, 0.73, 0.87, 1.),
         );
         if name == "glass-index" {
-            grove.card(vec2(width, height), &memory);
+            grove.card(vec2(width, height), &memory, None);
         }
         get_screen_data().export_png(&out.join(format!("{name}.png")).to_string_lossy());
         evidence.push(serde_json::json!({"capture":name,"clock":time,"camera":[center.x,center.y],"occupants":specimens.len()}));

@@ -16,7 +16,7 @@ impl Intent {
         match self {
             Self::Drift => "Drifting",
             Self::Explore => "Exploring words",
-            Self::Revisit => "Revisiting a word",
+            Self::Revisit => "Revisiting something familiar",
             Self::Socialize => "Seeking company",
             Self::Rest => "Resting",
             Self::Guided => "Following a waypoint",
@@ -38,6 +38,7 @@ impl Intent {
 pub struct Opportunity {
     pub words: bool,
     pub familiar: bool,
+    pub familiar_landmark: bool,
     pub neighbor_distance: Option<f32>,
     pub current_speed: f32,
 }
@@ -95,7 +96,7 @@ pub(crate) fn choose_shaped(
         ),
         (
             Intent::Revisit,
-            if scene.words && scene.familiar {
+            if (scene.words && scene.familiar) || scene.familiar_landmark {
                 0.36 + 0.54 * safe(contemplation) + 0.08 * calm
             } else {
                 -1.0
@@ -137,6 +138,31 @@ pub fn approach_edge(own: Vec2, peer: Vec2, seed: u64) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_landmark_allows_a_revisit_without_inventing_a_page() {
+        let p = PersonalityVector {
+            curiosity: 0.05,
+            boldness: 0.05,
+            sociability: 0.05,
+            playfulness: 0.05,
+            contemplation: 1.0,
+        };
+        let alone = Opportunity::default();
+        assert_eq!(choose(0, 8.5, p, alone), Intent::Drift);
+        assert_eq!(
+            choose(
+                0,
+                8.5,
+                p,
+                Opportunity {
+                    familiar_landmark: true,
+                    ..alone
+                }
+            ),
+            Intent::Revisit
+        );
+    }
+
     fn neutral() -> PersonalityVector {
         PersonalityVector {
             curiosity: 0.1,
@@ -152,6 +178,7 @@ mod tests {
         let scene = Opportunity {
             words: true,
             familiar: true,
+            familiar_landmark: false,
             neighbor_distance: Some(80.0),
             current_speed: 4.0,
         };

@@ -254,7 +254,11 @@ impl TinyBrain {
             sensor(p.playfulness),
             sensor(p.contemplation),
             if env.words { 1. } else { 0. },
-            if env.familiar { 1. } else { 0. },
+            if env.familiar || env.familiar_landmark {
+                1.
+            } else {
+                0.
+            },
             peer,
             sensor(env.current_speed / 38.),
             phase,
@@ -340,6 +344,7 @@ mod tests {
         let rich = Opportunity {
             words: true,
             familiar: true,
+            familiar_landmark: false,
             neighbor_distance: Some(40.),
             current_speed: 22.,
         };
@@ -373,6 +378,7 @@ mod tests {
         let scene = Opportunity {
             words: true,
             familiar: true,
+            familiar_landmark: false,
             neighbor_distance: Some(32.0),
             current_speed: 3.0,
         };

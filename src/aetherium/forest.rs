@@ -1,6 +1,6 @@
 //! Offline waystones: real cache identities, physical encounters, no fetching.
 use super::{as_mq, crystal, halo, line, Memory, Region, World};
-use crate::{trail::Trail, visual::View};
+use crate::{individual::IndividualId, trail::Trail, visual::View};
 use macroquad::prelude::*;
 use noema_core::SplitMix64;
 
@@ -15,6 +15,13 @@ enum Kind {
     Capture,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct Presence {
+    visitor: Option<IndividualId>,
+    seconds: f32,
+    registered: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Stone {
     pub id: u64,
@@ -24,6 +31,7 @@ pub struct Stone {
     exposure: f32,
     surveyor: Option<u64>,
     echo: f32,
+    presence: [Presence; 8],
 }
 
 impl Stone {
@@ -123,6 +131,7 @@ impl Forest {
             exposure: 0.,
             surveyor: None,
             echo: 0.,
+            presence: [Presence::default(); 8],
         });
     }
 
@@ -221,6 +230,73 @@ impl Forest {
         discoveries
     }
 
+    pub fn landmark(&self, id: u64) -> Option<Vec2> {
+        self.stones
+            .iter()
+            .find(|s| s.id == id && s.kind != Kind::Capture)
+            .map(|s| s.position)
+    }
+
+    pub fn visit(
+        &mut self,
+        heads: &[(IndividualId, Vec2)],
+        dt: f32,
+        memory: &mut Memory,
+        mut witnessed: impl FnMut(IndividualId, &Stone, u16),
+    ) {
+        if !dt.is_finite() || dt <= 0. {
+            return;
+        }
+        for site in self.stones.iter_mut().filter(|s| s.kind != Kind::Capture) {
+            let within = |position: Vec2, radius: f32| {
+                position.distance_squared(site.position) <= radius * radius
+            };
+            // Preserve dwell during list reordering. Only a true exit from a
+            // small hysteresis ring rearms an already registered visit.
+            for presence in &mut site.presence {
+                if let Some(id) = presence.visitor {
+                    let outer = if presence.registered {
+                        VISIT_RADIUS + 24.
+                    } else {
+                        VISIT_RADIUS
+                    };
+                    if !heads
+                        .iter()
+                        .any(|(who, head)| *who == id && within(*head, outer))
+                    {
+                        *presence = Presence::default();
+                    }
+                }
+            }
+            for &(id, head) in heads {
+                if !id.valid() || !within(head, VISIT_RADIUS) {
+                    continue;
+                }
+                let index = site
+                    .presence
+                    .iter()
+                    .position(|p| p.visitor == Some(id))
+                    .or_else(|| site.presence.iter().position(|p| p.visitor.is_none()));
+                let Some(index) = index else { continue };
+                let presence = &mut site.presence[index];
+                presence.visitor = Some(id);
+                if !presence.registered {
+                    presence.seconds += dt.min(0.04);
+                    if presence.seconds >= VISIT_SECONDS {
+                        presence.registered = true;
+                        let visits = memory.waymarks.record(id, site.id);
+                        // Cached stones already ring on the first shared survey.
+                        // Natural stones and personal returns have their own pulse.
+                        if !site.cached() || visits > 1 {
+                            site.echo = 1.;
+                        }
+                        witnessed(id, site, visits);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn draw(&self, view: View, time: f32, memory: &Memory) {
         for site in &self.stones {
             let p = site.position;
@@ -305,7 +381,7 @@ impl Forest {
     }
 
     /// Screen-space readings remain legible independently of terrain zoom.
-    pub fn card(&self, viewport: Vec2, memory: &Memory) {
+    pub fn card(&self, viewport: Vec2, memory: &Memory, focus: Option<IndividualId>) {
         let Some(stone) = self.chosen() else { return };
         let width = (viewport.x - 32.).clamp(100., 410.);
         let x = viewport.x - width - 16.;
@@ -328,7 +404,19 @@ impl Forest {
             "Enter: guide companion  /  PgDn: next"
         };
         let font = (width / 27.).clamp(7., 15.);
-        draw_text(stone.caption(memory), x + 13., y + 21., font, tint);
+        let visits = focus.map_or(0, |id| memory.waymarks.visits(id, stone.id));
+        if visits == 0 {
+            draw_text(stone.caption(memory), x + 13., y + 21., font, tint);
+        } else {
+            let label = format!(
+                "{} • {} visit{}",
+                stone.caption(memory),
+                visits,
+                if visits == 1 { "" } else { "s" }
+            );
+            let fit = font.min((width - 26.) / (label.chars().count() as f32 * 0.52));
+            draw_text(label, x + 13., y + 21., fit, tint);
+        }
         draw_text(&title, x + 13., y + 52., 23., WHITE);
         draw_text(step, x + 13., y + 76., font, tint);
     }
@@ -347,6 +435,41 @@ mod tests {
             retrieved_unix: stamp,
             arrived_from: None,
         }
+    }
+
+    #[test]
+    fn natural_landmark_remembers_each_visitor_and_requires_a_real_exit() {
+        let mut f = Forest::from_trail(World::new(32), &Trail::default());
+        let (site, p) = (f.stones[0].id, f.stones[0].position);
+        let (a, b) = (IndividualId::fresh(), IndividualId::fresh());
+        let mut m = Memory::default();
+        for _ in 0..80 {
+            f.visit(&[(a, p), (b, p)], 0.04, &mut m, |_, _, _| {});
+        }
+        assert_eq!(m.waymarks.visits(a, site), 1);
+        assert_eq!(m.waymarks.visits(b, site), 1);
+        assert!(!m.has_site(site)); // An uninscribed stone never becomes a Wikipedia cache.
+        f.visit(
+            &[(a, p + vec2(0., VISIT_RADIUS + 10.)), (b, p)],
+            0.04,
+            &mut m,
+            |_, _, _| {},
+        );
+        for _ in 0..20 {
+            f.visit(&[(b, p), (a, p)], 0.04, &mut m, |_, _, _| {});
+        }
+        assert_eq!(m.waymarks.visits(a, site), 1);
+        f.visit(
+            &[(b, p), (a, p + vec2(0., VISIT_RADIUS + 25.))],
+            0.04,
+            &mut m,
+            |_, _, _| {},
+        );
+        for _ in 0..20 {
+            f.visit(&[(a, p), (b, p)], 0.04, &mut m, |_, _, _| {});
+        }
+        assert_eq!(m.waymarks.visits(a, site), 2);
+        assert_eq!(m.waymarks.visits(b, site), 1);
     }
 
     #[test]

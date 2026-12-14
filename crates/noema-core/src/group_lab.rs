@@ -215,6 +215,7 @@ fn decide(
         Opportunity {
             words: true,
             familiar: false,
+            familiar_landmark: false,
             neighbor_distance: Some(distance),
             current_speed: 2.0,
         },
