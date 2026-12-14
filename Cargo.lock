@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "dasp_sample"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "noema"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "macroquad",
  "noema-core",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "noema-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde",
  "serde_json",

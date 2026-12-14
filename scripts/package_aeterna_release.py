@@ -8,7 +8,7 @@ import sys
 import tarfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
-version = "0.11.0"
+version = "0.12.0"
 stem = f"NOEMA-{version}"
 out = Path("aeterna-release")
 out.mkdir()
