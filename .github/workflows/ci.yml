@@ -122,6 +122,35 @@ jobs:
           path: aeterna-evidence/
           if-no-files-found: error
 
+      - name: Measure native live-frame phases on the isolated Aetherium fixture
+        if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-live-frame-study'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            native-smoke/noema.exe --study-live-frames aeterna-live-study
+          else
+            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" target/release/noema --study-live-frames aeterna-live-study
+          fi
+          python - <<'PYRUN'
+          import json, math
+          from pathlib import Path
+          report = json.loads(Path("aeterna-live-study/live-frame-study.json").read_bytes())
+          assert report["population"] == 2 and len(report["frames"]) == 240
+          frames = report["frames"]
+          assert [row["index"] for row in frames if row["checkpoint"]] == [72,120,168,216,264]
+          for row in frames:
+              for key in ("before_save_ms", "save_ms", "after_save_to_submit_ms", "submit_ms", "wall_to_next_update_ms"):
+                  assert math.isfinite(row[key]) and row[key] >= 0, (key, row)
+              assert (row["save_ms"] > 0) == row["checkpoint"] and row["wall_to_next_update_ms"] >= row["submit_ms"], row
+              assert all(math.isfinite(p) for head in row["sample_heads"] for p in head)
+          PYRUN
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-live-frame-study'
+        with:
+          name: live-aetherium-study-${{ runner.os }}
+          path: aeterna-live-study/live-frame-study.json
+          if-no-files-found: error
+
       - name: Package the exact checked release executable
         shell: bash
         run: |

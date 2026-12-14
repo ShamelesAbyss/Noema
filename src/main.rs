@@ -7,6 +7,7 @@ mod circuit_scope;
 mod creature;
 mod individual;
 mod lexicon;
+mod live_frame_study;
 mod marginalia;
 mod memory_archive;
 mod memory_room;
@@ -417,6 +418,14 @@ async fn main() {
         std::fs::create_dir(&out).expect("Create an isolated first-launch evidence directory");
         out
     });
+    let study_path = (subcommand.as_deref() == Some("--study-live-frames")).then(|| {
+        let out = std::path::PathBuf::from(
+            args.next()
+                .expect("Supply a new live frame study directory"),
+        );
+        std::fs::create_dir(&out).expect("Create isolated live frame evidence directory");
+        out
+    });
     let capture_demo_dir = parse_capture_demo_arg();
     if let Some(dir) = &capture_demo_dir {
         std::fs::create_dir_all(dir).expect("Set up native capture");
@@ -434,6 +443,10 @@ async fn main() {
     let store = first_launch_probe.as_ref().map_or(store, |dir| {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
+    let store = study_path.as_ref().map_or(store, |dir| {
+        PersistenceStore::with_root(dir.join("isolated-noema-data"))
+    });
+    let mut live_study = study_path.map(live_frame_study::Study::new);
     let mut settings = store.load_settings();
     let (mut collection, mut storage_warning) = match store.load_collection() {
         Ok(collection) => (collection, None),
@@ -558,6 +571,16 @@ async fn main() {
     let mut autosave_timer: f32 = 0.0;
 
     loop {
+        let frame_time = get_frame_time();
+        let mut profile_frame = live_study
+            .as_mut()
+            .and_then(|study| study.begin(frame_time));
+        if let (Some(study), None) = (&live_study, &profile_frame) {
+            study
+                .finish(screen_width(), screen_height(), crawlers.len())
+                .expect("Write isolated live-frame timing");
+            return;
+        }
         let mut capture_requested = false;
         let started_in_world = world_mode;
         audio.poll_output();
@@ -583,7 +606,6 @@ async fn main() {
                 pending_sound_test = None;
             }
         }
-        let frame_time = get_frame_time();
         frame_meter.observe(frame_time);
         let dt = frame_time.min(0.04);
         if let Some((_, age)) = &mut cathedral_trace {
@@ -1830,7 +1852,13 @@ async fn main() {
             crawlers[focal_idx].mood_vitality(),
         );
 
-        if autosave_timer >= 12.0 {
+        if let Some(frame) = &mut profile_frame {
+            frame.mark_before_save();
+        }
+        let checkpoint = profile_frame
+            .as_ref()
+            .map_or(autosave_timer >= 12.0, live_frame_study::Frame::checkpoint);
+        if checkpoint {
             autosave_timer = 0.0;
             if world_mode {
                 if let Err(error) = store.save_aetherium(&world_memory) {
@@ -1853,6 +1881,15 @@ async fn main() {
         // =====================================================================
         // RENDER WORLD SPACE
         // =====================================================================
+        if let Some(frame) = &mut profile_frame {
+            if checkpoint {
+                assert!(
+                    storage_warning.is_none() && world_warning.is_none(),
+                    "Synthetic study checkpoint failed"
+                );
+            }
+            frame.mark_before_render();
+        }
         clear_background(Color::new(0.020, 0.018, 0.030, 1.0));
         if !world_mode && (pelagic_view || settings.quality == persistence::QualityPreset::Ultra) {
             atmosphere.draw(
@@ -2198,6 +2235,15 @@ async fn main() {
             if transition.veil() <= 0.002 {
                 return_transition = None;
             }
+        }
+
+        if let (Some(study), Some(mut frame)) = (&mut live_study, profile_frame) {
+            // Bounded pair of synthetic starter positions, not personal save data.
+            for (slot, crawler) in frame.heads().iter_mut().zip(&crawlers) {
+                let head = crawler.head_pos();
+                *slot = [head.x, head.y];
+            }
+            study.submit(frame);
         }
 
         if let Some(out_dir) = &first_launch_probe {
