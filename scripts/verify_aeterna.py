@@ -75,6 +75,11 @@ if __name__ == "__main__":
     assert boot_image[:8] == b"\x89PNG\r\n\x1a\n" and len(boot_image) > 25_000
     report["first_launch"] = {**boot, "sha256": hashlib.sha256(boot_image).hexdigest()}
     report["first_launch_close_check"] = {"native_close": True, "durable_readback": True}
+    thresholds = output / "thresholds.png"
+    subprocess.run([*command, str(executable), "--capture-thresholds", str(thresholds)], check=True, timeout=45, env=env)
+    panel = thresholds.read_bytes()
+    assert panel[:8] == b"\x89PNG\r\n\x1a\n" and len(panel) > 4_000
+    report["thresholds_render"] = {"sha256": hashlib.sha256(panel).hexdigest()}
     bench = output / "aeterna-native-timing.json"
     subprocess.run([*command, str(executable), "--benchmark-aeterna", str(bench)], check=True, timeout=90, env=env)
     timing = json.loads(bench.read_bytes())

@@ -19,6 +19,7 @@ mod refrain;
 mod region_sound;
 mod render;
 mod sound_scope;
+mod thresholds;
 mod trail;
 mod visual;
 mod voiceprint;
@@ -60,7 +61,10 @@ enum ModalInput {
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: format!("NOEMA // Anima {}", env!("CARGO_PKG_VERSION")),
+        window_title: format!(
+            "NOEMA // Synthetic Natural History {}",
+            env!("CARGO_PKG_VERSION")
+        ),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,
@@ -377,6 +381,16 @@ async fn main() {
         motion_study::capture(&path, frames).await;
         return;
     }
+    if subcommand.as_deref() == Some("--capture-thresholds") {
+        let path = args.next().expect("Supply a path for the Thresholds PNG");
+        let directory = thresholds::Directory::default();
+        let extent = Vec2::new(screen_width(), screen_height());
+        directory.draw(extent, thresholds::Place::World);
+        next_frame().await;
+        directory.draw(extent, thresholds::Place::World);
+        get_screen_data().export_png(&path);
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-visual") {
         let path = std::path::PathBuf::from(args.next().expect("Supply a visual PNG path"));
         visual::capture_scene(&path);
@@ -592,7 +606,8 @@ async fn main() {
     let mut show_gallery = false;
     let mut show_lineage = false;
     let mut show_settings = false;
-    let mut toast_message = String::from("Welcome to Aetherium");
+    let mut thresholds = None::<thresholds::Directory>;
+    let mut toast_message = String::from("Welcome to Aetherium | F10 opens Thresholds");
     let mut first_launch_frames = 0;
     let mut first_launch_previous_clock = None;
     let mut first_launch_last_dispatch = false;
@@ -804,12 +819,103 @@ async fn main() {
             next_frame().await;
             continue;
         }
+        use thresholds::Place;
+        let world_shortcut = is_key_pressed(KeyCode::F10);
+        let shifted = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+        let can_travel = capture_demo_dir.is_none()
+            && modal == ModalInput::None
+            && scope.is_none()
+            && !show_chart
+            && !show_settings
+            && !show_gallery
+            && !show_lineage
+            && !show_inspector;
+        let current_place = if world_mode {
+            Place::World
+        } else if pelagic_view {
+            Place::Pelagic
+        } else {
+            Place::Archive
+        };
+        let mut destination = None;
+        if let Some(directory) = &mut thresholds {
+            let scale = settings.ui_scale;
+            let viewport = Vec2::new(sw, sh) / scale;
+            if is_key_pressed(KeyCode::Escape) || world_shortcut {
+                thresholds = None;
+                last_mouse_screen = Vec2::from(mouse_position());
+                next_frame().await;
+                continue;
+            }
+            destination = directory.input(viewport, scale);
+            if destination.is_none() {
+                directory.draw(viewport, current_place);
+                next_frame().await;
+                continue;
+            }
+            thresholds = None;
+        } else if can_travel && world_shortcut {
+            if shifted {
+                destination = Some(Place::World);
+            } else {
+                let directory = thresholds::Directory::default();
+                directory.draw(Vec2::new(sw, sh) / settings.ui_scale, current_place);
+                thresholds = Some(directory);
+                next_frame().await;
+                continue;
+            }
+        }
+        if let Some(place) = destination.filter(|p| *p != current_place && *p != Place::Garden) {
+            show_world_map = false;
+            forest.selected = None;
+            stone_route = None;
+            if place == Place::World {
+                world_mode = true;
+                pelagic_view = false;
+                terrain.get_or_insert_with(aetherium::Terrain::new);
+                navigation.return_to_world(crawlers[focal_idx].head_pos());
+                toast_message = world_warning.as_ref().map_or_else(
+                    || "Aetherium | End opens the world atlas".into(),
+                    |problem| format!("Aetherium in-memory only: {problem}"),
+                );
+            } else {
+                open_knowledge_habitat(
+                    &mut world_mode,
+                    &mut pelagic_view,
+                    &mut show_world_map,
+                    &mut navigation,
+                );
+                pelagic_view = place == Place::Pelagic;
+                toast_message = if pelagic_view {
+                    "Pelagic Waters | F10 opens Thresholds".into()
+                } else {
+                    "Knowledge Archive | Tab searches Wikipedia • F10 opens Thresholds".into()
+                };
+                if started_in_world {
+                    if let Err(error) = store.save_aetherium(&world_memory) {
+                        world_warning = Some(error);
+                    }
+                }
+            }
+            atlas_recorder = aetherium::history::Recorder::default();
+            cathedral_trace = None;
+            for c in &mut crawlers {
+                c.release_all_tethers(&mut web);
+            }
+            toast_timer = 4.;
+        }
+        if destination.is_some_and(|p| p != Place::Garden) {
+            // The click or Enter belongs to the directory, not the chosen habitat.
+            last_mouse_screen = Vec2::from(mouse_position());
+            next_frame().await;
+            continue;
+        }
         if capture_demo_dir.is_none()
             && modal == ModalInput::None
             && scope.is_none()
             && !show_chart
             && !show_settings
-            && is_key_pressed(KeyCode::Z)
+            && (is_key_pressed(KeyCode::Z) || destination == Some(Place::Garden))
         {
             let view = aeterna::Garden::default();
             garden_transition = aeterna::Dissolve::new();
@@ -870,9 +976,13 @@ async fn main() {
             let now = unix_timestamp_now();
             for c in &mut crawlers {
                 c.release_all_tethers(&mut web);
-                c.profile.record_habitat(&web.current_title, now);
+                if !world_mode && !pelagic_view {
+                    c.profile.record_habitat(&web.current_title, now);
+                }
             }
-            navigation.chapter();
+            if !world_mode && !pelagic_view {
+                navigation.chapter();
+            }
         }
 
         if modal != ModalInput::None {
@@ -1497,42 +1607,6 @@ async fn main() {
             if is_key_pressed(KeyCode::F11) {
                 show_lineage = !show_lineage;
             }
-            if is_key_pressed(KeyCode::F10) && (shift || world_mode) {
-                world_mode = !world_mode;
-                show_world_map = false;
-                atlas_recorder = aetherium::history::Recorder::default();
-                cathedral_trace = None;
-                stone_route = None;
-                forest.selected = None;
-                navigation.open_world = world_mode;
-                let around = crawlers[focal_idx].head_pos();
-                if world_mode {
-                    terrain.get_or_insert_with(aetherium::Terrain::new);
-                    navigation.focus_region(around);
-                    toast_message = world_warning.as_ref().map_or_else(
-                        || "AETHERIUM | End opens the world atlas".into(),
-                        |problem| format!("AETHERIUM in-memory only: {problem}"),
-                    );
-                } else {
-                    navigation.home();
-                    toast_message = "Knowledge habitat | Shift+F10 returns to Aetherium".into();
-                }
-                for c in &mut crawlers {
-                    c.release_all_tethers(&mut web);
-                }
-                toast_timer = 4.0;
-            } else if is_key_pressed(KeyCode::F10) {
-                pelagic_view = !pelagic_view;
-                for c in &mut crawlers {
-                    c.release_all_tethers(&mut web);
-                }
-                toast_message = if pelagic_view {
-                    "Pelagic view: F10 returns to the knowledge habitat".into()
-                } else {
-                    "Knowledge habitat restored".into()
-                };
-                toast_timer = 4.0;
-            }
             if world_mode && is_key_pressed(KeyCode::Y) {
                 world_memory.field_disabled = !world_memory.field_disabled;
                 if let Err(error) = store.save_aetherium(&world_memory) {
@@ -1850,20 +1924,33 @@ async fn main() {
             );
         }
         if world_mode {
-            let mut heads = [Vec2::ZERO; 8];
             let mut tracked = [(0, Vec2::ZERO); 8];
-            for ((slot, tel), specimen) in heads.iter_mut().zip(&mut tracked).zip(&crawlers) {
-                *slot = specimen.head_pos();
-                *tel = (specimen.voice_id(), *slot);
+            for (slot, specimen) in tracked.iter_mut().zip(&crawlers) {
+                *slot = (specimen.voice_id(), specimen.head_pos());
             }
             atlas_recorder.observe(&mut world_memory, aetherium, &tracked, dt);
-            if forest.observe(
-                &heads[..crawlers.len().min(heads.len())],
+            let mut last_survey = None;
+            forest.observe(
+                &tracked[..crawlers.len().min(tracked.len())],
                 dt,
                 &mut world_memory,
-            ) > 0
-            {
-                toast_message = "A companion surveyed a cached Wikipedia waystone.".into();
+                |id, site| {
+                    if let Some(c) = crawlers.iter().find(|c| c.voice_id() == id) {
+                        let pan = ((site.position.x - cam_target.x) / camera_half_w.max(1.))
+                            .clamp(-1., 1.);
+                        audio.play_genome_sound(
+                            audio::NodeSoundKind::SpineChamber,
+                            &c.genome.sonic,
+                            (site.id % 7) as usize,
+                            pan,
+                            0.34,
+                        );
+                        last_survey = Some((c.display_name(), site.title.clone()));
+                    }
+                },
+            );
+            if let Some((companion, title)) = last_survey {
+                toast_message = format!("{companion} sounded the {title} waystone.");
                 toast_timer = 3.;
             }
         }
@@ -2154,7 +2241,7 @@ async fn main() {
                 status_color,
             );
             draw_text(
-                "F2 Settings  /  Alt+N World music  /  Tab Wikipedia search",
+                "F10 Places  /  F2 Audio & settings  /  Alt+N World music",
                 25.0,
                 y + 35.0,
                 size,
@@ -2640,7 +2727,7 @@ fn open_knowledge_habitat(
     *world = false;
     *pelagic = false;
     *map = false;
-    navigation.open_world = false;
+    navigation.leave_world();
     navigation.chapter();
 }
 

@@ -45,7 +45,7 @@ Linux builds use the system audio and windowing stack. Debian/Ubuntu needs ALSA 
 | 1–6 / 7–9 | Summon signature founders / first three saved companions |
 | V / L / H | Inspector / Gallery / Pure Observation |
 | F2 / F6 / F7 / Shift+F12 | Settings / smaller UI / larger UI / screenshot |
-| F8 / F10 | Cycle currents / enter or leave the text-free Pelagic view |
+| F8 / F10 | Cycle currents / open Thresholds and choose a habitat |
 | F9 | Revisit a locally cached Wikipedia discovery without a network request |
 | F3 | Save an independent, portable Sanctuary snapshot |
 | F11 | View recorded parent and ancestor links for the selected companion |
@@ -83,9 +83,9 @@ The popup provides seed tools, mutation, crossbreeding, naming, a local collecti
 
 | Input | Action |
 | --- | --- |
-| Shift+F10 | Enter AETHERIUM |
+| Shift+F10 | Return directly to AETHERIUM, restoring its session camera |
 | End | Open atlas |
-| F10 | Return to Sanctuary |
+| F10 | Open Thresholds; select with a click or Arrows + Enter; Esc cancels |
 | Y | Toggle terrain effects |
 | Page Down / Enter | Select and survey a waystone |
 | T / Shift+T | Cathedral reflected / dry chime |

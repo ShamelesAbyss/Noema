@@ -7,6 +7,16 @@ const MIN_ZOOM: f32 = 0.00048;
 const MAX_ZOOM: f32 = 0.0033;
 const X_BOUND: f32 = 2600.0;
 
+#[derive(Clone, Copy)]
+struct Bookmark {
+    position: Vec2,
+    goal: Vec2,
+    zoom: f32,
+    zoom_goal: f32,
+    zoom_anchor: Vec2,
+    following: bool,
+}
+
 pub struct Navigation {
     pub position: Vec2,
     goal: Vec2,
@@ -15,6 +25,7 @@ pub struct Navigation {
     zoom_anchor: Vec2,
     pub following: bool,
     pub open_world: bool,
+    world_bookmark: Option<Bookmark>,
 }
 
 impl Default for Navigation {
@@ -27,6 +38,7 @@ impl Default for Navigation {
             zoom_anchor: Vec2::ZERO,
             following: false,
             open_world: false,
+            world_bookmark: None,
         }
     }
 }
@@ -41,6 +53,37 @@ pub(crate) fn wheel_units(raw: f32, win32: bool) -> f32 {
 }
 
 impl Navigation {
+    pub fn leave_world(&mut self) {
+        if self.open_world {
+            self.world_bookmark = Some(Bookmark {
+                position: self.position,
+                goal: self.goal,
+                zoom: self.zoom,
+                zoom_goal: self.zoom_goal,
+                zoom_anchor: self.zoom_anchor,
+                following: self.following,
+            });
+        }
+        self.open_world = false;
+    }
+
+    pub fn return_to_world(&mut self, focal: Vec2) {
+        if self.open_world {
+            return;
+        }
+        self.open_world = true;
+        if let Some(saved) = self.world_bookmark.take() {
+            self.position = saved.position;
+            self.goal = saved.goal;
+            self.zoom = saved.zoom;
+            self.zoom_goal = saved.zoom_goal;
+            self.zoom_anchor = saved.zoom_anchor;
+            self.following = saved.following;
+        } else {
+            self.focus_region(focal);
+        }
+    }
+
     pub fn home(&mut self) {
         self.goal = HOME;
         self.zoom_goal = DEFAULT_ZOOM;
@@ -131,6 +174,39 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn returning_from_other_habitats_keeps_the_world_view() {
+        let mut nav = Navigation::default();
+        nav.return_to_world(Vec2::new(1400., -1000.));
+        nav.update(0.03, 0., Vec2::ZERO);
+        nav.scroll(Vec2::Y, true, Vec2::new(600., 560.), Vec2::new(800., 600.));
+        nav.update(0.03, 0., Vec2::ZERO);
+        let (position, goal, zoom, zoom_goal, zoom_anchor) = (
+            nav.position,
+            nav.goal,
+            nav.zoom,
+            nav.zoom_goal,
+            nav.zoom_anchor,
+        );
+        nav.leave_world();
+        nav.chapter();
+        nav.leave_world();
+        nav.home();
+        nav.update(0.03, 6000., Vec2::ZERO);
+        nav.return_to_world(Vec2::ZERO);
+        assert!(nav.open_world);
+        assert_eq!(
+            (
+                nav.position,
+                nav.goal,
+                nav.zoom,
+                nav.zoom_goal,
+                nav.zoom_anchor
+            ),
+            (position, goal, zoom, zoom_goal, zoom_anchor)
+        );
+    }
 
     #[test]
     fn windows_notches_match_x11_notches_and_fractional_input_is_kept() {

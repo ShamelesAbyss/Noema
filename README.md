@@ -8,7 +8,7 @@
 [![Platforms](https://img.shields.io/badge/PLATFORMS-Windows%20%7C%20Linux%20%7C%20Chromium-687dba?style=flat-square)](#enter-the-world)
 [![License](https://img.shields.io/badge/LICENSE-MIT-b69add?style=flat-square)](LICENSE)
 
-**A native artificial-life observatory of geometric bodies, musical signals, memory and inherited form.**
+**A world of geometric life, where bodies make music and encounters leave traces.**
 
 [Enter the world](#enter-the-world) · [AETERNA](#aeterna--the-moonlit-garden) · [AETHERIUM](#aetherium--the-living-world) · [Living systems](#the-anatomy-of-noema) · [Research](#the-observatory) · [Field manual](docs/FIELD-MANUAL.md)
 
@@ -20,7 +20,7 @@
 
 NOEMA is an experimental, local-first artificial-life environment written in Rust. Its mathematical organisms inhabit knowledge, explore their surroundings, play their own anatomical instruments, exchange three-note signals, and develop individual histories. Their bodies are generated from inherited genomes; their behavior is shaped by small neural controllers and bounded experience-dependent mechanisms.
 
-The original Wikipedia Sanctuary is still here. AETHERIUM opens an additional connected landscape where a creature can drift with a river, seek a crystalline waystone, rest under a canopy, or encounter another musical organism. The browser habitat brings related procedural companions to ordinary webpages.
+AETHERIUM is home: a connected landscape where a creature can drift with a river, sound a crystalline waystone, rest under a canopy, or encounter another musical organism. The original Wikipedia Sanctuary remains as the optional Knowledge Archive. The browser habitat brings related procedural companions to ordinary webpages.
 
 **This is computational life as an artistic and scientific experiment, not a claim of biological life or subjective experience.**
 
@@ -45,7 +45,9 @@ The original Wikipedia Sanctuary is still here. AETHERIUM opens an additional co
 
 Extract the Windows portable ZIP and run `noema.exe`, or run `./noema` from the extracted Linux archive in a graphical session with OpenGL and ALSA. The `field-kit/` folder sits alongside the application, with **both** platforms' native screenshots, synthetic WAVs, and verification records. The browser package is loaded unpacked in Developer Mode; see the [extension guide](extension/README.md).
 
-**Desktop opens offline in AETHERIUM.** **End** opens the atlas, **F** follows a companion, **Z** visits the Moonlit Garden, and **Alt+N** toggles the regional score (on for fresh installs; existing sound preferences are kept). **F10** enters the knowledge habitat; **Shift+F10** returns to AETHERIUM. **Tab** opens Wikipedia search and **P** requests a featured topic. **F2** shows audio output status; **M** mutes/unmutes and **Ctrl+M** reconnects if necessary and plays a test tone without overriding mute or master volume.
+[Thresholds field notes and attribution](docs/THRESHOLDS.md)
+
+**Desktop opens offline in AETHERIUM.** **F10** opens Thresholds, a keyboard- and pointer-accessible directory for Aetherium, the Moonlit Garden, text-free Pelagic Waters, and the Knowledge Archive. **End** opens the atlas, **F** follows a companion, **Z** visits the Moonlit Garden, and **Alt+N** toggles the regional score (on for fresh installs; existing sound preferences are kept). **Shift+F10** returns directly to AETHERIUM and restores its camera for the current session. **Tab** opens Wikipedia search and **P** requests a featured topic. **F2** shows audio output status; **M** mutes/unmutes and **Ctrl+M** reconnects if necessary and plays a test tone without overriding mute or master volume.
 
 ## AETERNA · The Moonlit Garden
 
@@ -75,7 +77,7 @@ Five regions share one seeded landscape and a four-minute simulated light cycle.
 
 | Region | Landscape and implemented behavior |
 | :--- | :--- |
-| **01 · Mnemonic Forest** | Emerald fractal branches and crystalline waystones. Cached Wikipedia entries supply real inscriptions; a creature must approach and survey a stone before its extract opens offline. |
+| **01 · Mnemonic Forest** | Emerald fractal branches and crystalline waystones. Cached Wikipedia entries supply real inscriptions; a companion must stay close enough to survey a stone before its extract opens offline. Its first survey plays a note using that companion’s own timbre. |
 | **02 · Harmonic River** | Sapphire ribbons follow the same bounded local flow field that nudges a companion's motion. |
 | **03 · Genesis Groves** | Translucent seeded crystal canopies. Shade reduces voluntary movement locally by up to 26%; it is not yet a breeding or nesting system. |
 | **04 · Obsidian Expanse** | Crimson fissures and angular crystals. Ominous but safe to cross: damage and survival hazards are not implemented. |

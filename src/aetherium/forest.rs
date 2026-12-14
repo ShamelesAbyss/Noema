@@ -22,6 +22,8 @@ pub struct Stone {
     pub title: String,
     kind: Kind,
     exposure: f32,
+    surveyor: Option<u64>,
+    echo: f32,
 }
 
 impl Stone {
@@ -119,6 +121,8 @@ impl Forest {
             title: title.to_owned(),
             kind,
             exposure: 0.,
+            surveyor: None,
+            echo: 0.,
         });
     }
 
@@ -169,25 +173,49 @@ impl Forest {
         Some(hit.position)
     }
 
-    pub fn observe(&mut self, heads: &[Vec2], dt: f32, memory: &mut Memory) -> usize {
+    /// Calls the host only on a newly recorded physical survey, never on camera proximity.
+    pub fn observe(
+        &mut self,
+        heads: &[(u64, Vec2)],
+        dt: f32,
+        memory: &mut Memory,
+        mut on_survey: impl FnMut(u64, &Stone),
+    ) -> usize {
         if !dt.is_finite() || dt <= 0. {
             return 0;
         }
+        let dt = dt.min(0.04);
+        let nearby = |id, position: Vec2| {
+            heads
+                .iter()
+                .any(|(who, p)| *who == id && p.distance_squared(position) <= VISIT_RADIUS.powi(2))
+        };
         let mut discoveries = 0;
         for site in &mut self.stones {
+            site.echo = (site.echo - dt).max(0.);
             if !site.cached() || memory.has_site(site.id) {
                 continue;
             }
-            let inside = heads
-                .iter()
-                .any(|p| p.distance_squared(site.position) <= VISIT_RADIUS.powi(2));
-            if inside {
-                site.exposure += dt.min(0.04);
+            // Keep the original visitor when they remain in range. Different
+            // companions cannot stitch several brief contacts into one survey.
+            if !site.surveyor.is_some_and(|id| nearby(id, site.position)) {
+                site.exposure = 0.;
+                site.surveyor = heads
+                    .iter()
+                    .filter_map(|(id, p)| {
+                        let d = p.distance_squared(site.position);
+                        (d <= VISIT_RADIUS.powi(2)).then_some((*id, d))
+                    })
+                    .min_by(|(a, x), (b, y)| x.total_cmp(y).then_with(|| a.cmp(b)))
+                    .map(|(id, _)| id);
+            }
+            if let Some(id) = site.surveyor {
+                site.exposure += dt;
                 if site.exposure >= VISIT_SECONDS && memory.record_site(site.id) {
                     discoveries += 1;
+                    site.echo = 1.;
+                    on_survey(id, site);
                 }
-            } else {
-                site.exposure = 0.;
             }
         }
         discoveries
@@ -210,6 +238,10 @@ impl Forest {
                 continue;
             }
             halo(p, 93., color, 0.52 * pulse * strength);
+            if site.echo > 0. {
+                let radius = 78. + (1. - site.echo) * 37.;
+                draw_poly_lines(p.x, p.y, 5, radius, -90., 1.8, tint(site.echo * 0.77));
+            }
             for i in 0..5 {
                 let angle = i as f32 * std::f32::consts::TAU / 5. - 1.57;
                 let tail = p + Vec2::from_angle(angle) * 53.;
@@ -318,6 +350,35 @@ mod tests {
     }
 
     #[test]
+    fn survey_note_belongs_to_one_continuous_visitor_and_fires_once() {
+        let mut trail = Trail::default();
+        trail.record(page("Glass", 5));
+        let mut f = Forest::from_trail(World::new(42), &trail);
+        let p = f.stones[0].position;
+        let expected = f.stones[0].id;
+        let mut m = Memory::default();
+        let mut heard = Vec::new();
+        for _ in 0..12 {
+            f.observe(&[(42, p)], 0.04, &mut m, |id, site| {
+                heard.push((id, site.id))
+            });
+        }
+        for _ in 0..12 {
+            f.observe(&[(8, p), (7, p)], 0.04, &mut m, |id, site| {
+                heard.push((id, site.id))
+            });
+        }
+        assert!(heard.is_empty());
+        for _ in 0..50 {
+            f.observe(&[(8, p), (7, p)], 0.04, &mut m, |id, site| {
+                heard.push((id, site.id))
+            });
+        }
+        assert_eq!(heard, [(7, expected)]);
+        assert!(m.has_site(expected));
+    }
+
+    #[test]
     fn positions_ignore_cache_order_and_exclude_uncertain_provenance() {
         let world = World::new(42);
         let mut trail = Trail::default();
@@ -356,27 +417,37 @@ mod tests {
         let mut m = Memory::default();
         for _ in 0..100 {
             assert_eq!(
-                forest.observe(&[p + vec2(0., VISIT_RADIUS + 1.)], 0.04, &mut m),
+                forest.observe(
+                    &[(7, p + vec2(0., VISIT_RADIUS + 1.))],
+                    0.04,
+                    &mut m,
+                    |_, _| {}
+                ),
                 0
             );
         }
-        assert_eq!(forest.observe(&[p], 1000., &mut m), 0);
-        forest.observe(&[], 0.04, &mut m);
+        assert_eq!(forest.observe(&[(7, p)], 1000., &mut m, |_, _| {}), 0);
+        forest.observe(&[], 0.04, &mut m, |_, _| {});
         assert_eq!(
             (0..16)
-                .map(|_| forest.observe(&[p], 0.04, &mut m))
+                .map(|_| forest.observe(&[(7, p)], 0.04, &mut m, |_, _| {}))
                 .sum::<usize>(),
             0
         );
-        assert_eq!(forest.observe(&[p], 0.04, &mut m), 1);
+        assert_eq!(forest.observe(&[(7, p)], 0.04, &mut m, |_, _| {}), 1);
         let reopened: Memory = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
         assert!(reopened.has_site(article_id("Data Lake").unwrap()));
-        assert_eq!(forest.observe(&[p], 0.04, &mut m), 0);
+        assert_eq!(forest.observe(&[(7, p)], 0.04, &mut m, |_, _| {}), 0);
         let mut fixture = Forest::capture_fixture(world);
         assert!(fixture.cached_entry(&trail).is_none());
         assert_eq!(
             (0..100)
-                .map(|_| fixture.observe(&[fixture.stones[0].position], 0.04, &mut m))
+                .map(|_| fixture.observe(
+                    &[(7, fixture.stones[0].position)],
+                    0.04,
+                    &mut m,
+                    |_, _| {}
+                ))
                 .sum::<usize>(),
             0
         );
