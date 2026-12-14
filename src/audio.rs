@@ -1202,6 +1202,69 @@ pub(crate) fn capture_aeterna(path: &Path, cue: u8, nature: bool) -> io::Result<
     )
 }
 
+/// Controlled route through the real dwell selector and mixer. Both takes
+/// receive the same synthetic tactile stream; only the regional bed differs.
+pub(crate) fn capture_region_score(path: &Path, enabled: bool) -> io::Result<()> {
+    use noema_core::aetherium::{Region, World};
+
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (mood_tx, moods) = mpsc::sync_channel(1);
+    let source = TactileSynthSource::new(rx, moods, false, 0.78);
+    let world = World::new(0xa37e);
+    let mut selector = crate::region_sound::RegionSound::default();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    write_stereo(io::BufWriter::new(file), source, 15, |frame, rate| {
+        if frame.is_multiple_of(rate / 60) {
+            let region = match frame / rate {
+                0..=2 => Some(Region::Grove),
+                3..=5 => Some(Region::River),
+                6..=8 => Some(Region::Forest),
+                _ => None,
+            };
+            let bed = if enabled {
+                region.and_then(|r| selector.update(world, world.landmark(r), 1, 1. / 60.))
+            } else {
+                None
+            };
+            mood_tx
+                .try_send(AudioEvent::SetDroneMood {
+                    root_freq: 73.42,
+                    fm_ratio: 1.5,
+                    shimmer: 0.25,
+                    warmth: 0.4,
+                    muted: false,
+                    master_volume: 0.78,
+                    aeterna: bed.map_or_else(AeternaControls::default, |sound| AeternaControls {
+                        active: true,
+                        underlay: true,
+                        cue: sound.cue,
+                        nature: sound.nature,
+                        gain: sound.gain,
+                    }),
+                })
+                .map_err(io::Error::other)?;
+        }
+        if frame % rate == rate / 4 {
+            let note = 261.6256 + (frame / rate % 3) as f32 * 18.0;
+            tx.try_send(AudioEvent::TriggerVoice {
+                freq: note,
+                freq_end: note,
+                pan: -0.3,
+                amplitude: 0.19,
+                decay_sec: 0.31,
+                fm_index: 1.2,
+                fm_ratio: 1.5,
+                noise_mix: 0.012,
+            })
+            .map_err(io::Error::other)?;
+        }
+        Ok(())
+    })
+}
+
 fn write_stereo(
     mut wav: impl Write,
     mut source: TactileSynthSource,
@@ -1235,6 +1298,26 @@ fn write_stereo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn occupied_regions_leave_a_real_bed_then_restore_unmodified_mix() {
+        let root = std::env::temp_dir().join(format!("noema-region-audit-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let (control, scored) = (root.join("control.wav"), root.join("scored.wav"));
+        capture_region_score(&control, false).unwrap();
+        capture_region_score(&scored, true).unwrap();
+        let dry = std::fs::read(control).unwrap();
+        let wet = std::fs::read(scored).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let stride = 44_100 * 4;
+        assert_eq!(dry.len(), 44 + 15 * stride);
+        assert_eq!(dry[..44 + stride / 2], wet[..44 + stride / 2]);
+        for second in [2, 5, 8] {
+            let offset = 44 + second * stride;
+            assert_ne!(dry[offset..offset + stride], wet[offset..offset + stride]);
+        }
+        assert_eq!(dry[44 + stride * 14..], wet[44 + stride * 14..]);
+    }
 
     #[test]
     fn aeterna_meters_live_stereo_and_clears_on_mute() {

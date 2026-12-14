@@ -90,6 +90,15 @@ async fn main() {
             .expect("Write bounded garden timing report");
         return;
     }
+    if subcommand.as_deref() == Some("--capture-region-score") {
+        let out = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
+        std::fs::create_dir(&out).expect("Create isolated score test directory");
+        audio::capture_region_score(&out.join("regional-control.wav"), false)
+            .expect("Render the fixed companion without an underlay");
+        audio::capture_region_score(&out.join("regional-companion.wav"), true)
+            .expect("Render the same companion with regional accompaniment");
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-aeterna") {
         let out = std::path::PathBuf::from(args.next().expect("Supply a new directory"));
         std::fs::create_dir(&out).expect("Create a new isolated output directory");

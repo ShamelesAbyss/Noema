@@ -63,5 +63,19 @@ if __name__ == "__main__":
             p50, p95 = row[metric]["p50"], row[metric]["p95"]
             assert all(map(math.isfinite, (p50, p95))) and 0. < p50 <= p95
         assert row["submit_ms"]["p95"] <= row["wall_ms"]["p95"]
+    region_dir = output / "regional"
+    subprocess.run([*command, str(executable), "--capture-region-score", str(region_dir)], check=True, timeout=45, env=env)
+    control, companion = (region_dir / "regional-control.wav"), (region_dir / "regional-companion.wav")
+    def read_pcm(path):
+        with wave.open(str(path), "rb") as wav:
+            assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (2, 2, 44100, 661500)
+            return wav.readframes(wav.getnframes())
+    dry, wet = read_pcm(control), read_pcm(companion)
+    assert dry[:44100 * 4 // 2] == wet[:44100 * 4 // 2], "underlay starts before stable terrain dwell"
+    assert dry[-44100 * 4:] == wet[-44100 * 4:], "original mix did not return after fade"
+    for second in (2, 5, 8):
+        a, b = second * 44100 * 4, (second + 1) * 44100 * 4
+        assert dry[a:b] != wet[a:b], f"no audible regional bed at {second}s"
+    report["regional_pcm_sha256"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (control, companion)}
     (output / "aeterna-validation.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("AETERNA_NATIVE_CAPTURE_OK", report)
