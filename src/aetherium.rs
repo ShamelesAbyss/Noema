@@ -496,7 +496,7 @@ pub fn map_target(pointer: Vec2, screen: Vec2) -> Option<Vec2> {
 }
 pub fn chart_size(screen: Vec2) -> f32 {
     (screen.x.min(screen.y) * 0.63)
-        .min(screen.y - 220.)
+        .min(screen.y - 284.)
         .max(140.)
 }
 
@@ -636,18 +636,22 @@ pub(crate) fn listening_panel(
     let size = chart_size(screen);
     let left = (screen.x - size) * 0.5;
     let bottom = (screen.y + size) * 0.5;
-    let side = screen.x - (left + size + 38.) >= 286.;
+    let side = screen.x - (left + size + 38.) >= 335.;
     let (x, y, w) = if side {
-        (left + size + 38., (screen.y - size) * 0.5 - 45., 268.)
+        (left + size + 38., (screen.y - size) * 0.5 - 45., 312.)
     } else {
-        (left - 18., bottom + 47., size + 36.)
+        let width = (size + 36.).max(252.).min(screen.x - 24.);
+        ((screen.x - width) * 0.5, bottom + 47., width)
     };
-    let large = side || w >= 290.;
     let ink = Color::new(0.94, 0.88, 1., 1.);
     let subtle = Color::new(0.79, 0.76, 0.92, 1.);
-    draw_rectangle(x, y, w, 62., Color::new(0.045, 0.032, 0.077, 0.98));
-    draw_rectangle_lines(x, y, w, 62., 1., Color::new(0.61, 0.47, 0.80, 1.));
-    let font = if large { 14. } else { 11. };
+    draw_rectangle(x, y, w, 86., Color::new(0.045, 0.032, 0.077, 0.98));
+    draw_rectangle_lines(x, y, w, 86., 1., Color::new(0.61, 0.47, 0.80, 1.));
+    let line = |text: &str, dy: f32, size: u16, color: Color| {
+        let width = measure_text(text, None, size, 1.).width;
+        let fit = (f32::from(size) * (w - 22.) / width.max(1.)).min(f32::from(size));
+        draw_text(text, x + 11., y + dy, fit, color);
+    };
     let volume = settings.region_volume();
     let name = if !settings.region_music {
         "Off"
@@ -662,35 +666,31 @@ pub(crate) fn listening_panel(
     } else {
         "Waiting for companion"
     };
-    draw_text(format!("INTERVALS / {name}"), x + 10., y + 17., font, ink);
+    line(&format!("INTERVALS / {name}"), 18., 16, ink);
     let weather = if settings.region_music_nature {
         "on"
     } else {
         "off"
     };
-    draw_text(
-        format!("Level {:.0}%   |   Nature {weather}", volume * 100.),
-        x + 10.,
-        y + 34.,
-        font,
-        subtle,
-    );
-    draw_text(
-        "Alt+N toggle   |   , . level   |   / nature",
-        x + 10.,
-        y + 52.,
-        font,
+    line(
+        &format!("Level {:.0}%   |   Nature {weather}", volume * 100.),
+        37.,
+        15,
         subtle,
     );
     if let Some((region, fraction)) = listening.candidate.filter(|_| settings.region_music) {
+        line(&format!("Settling into {}", region.name()), 55., 15, subtle);
         draw_rectangle(
             x + 1.,
-            y + 58.,
+            y + 82.,
             (w - 2.) * fraction.clamp(0., 1.),
             3.,
             pigment(region, 1.),
         );
+    } else if settings.region_music {
+        line("Follows the companion, not the camera", 55., 15, subtle);
     }
+    line("Alt+N toggle   |   , . level   |   / nature", 74., 15, subtle);
 }
 
 pub(crate) async fn capture_listening_atlas(path: &std::path::Path) {
