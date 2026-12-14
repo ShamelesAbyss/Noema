@@ -192,6 +192,63 @@ jobs:
           path: aeterna-live-study/*/live-frame-study.json
           if-no-files-found: error
 
+      - name: Measure terrain shader arithmetic with full detail
+        if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-presentation-study'
+        shell: bash
+        run: |
+          mkdir aeterna-terrain-math
+          run_case() {
+            local mode="$2" out="aeterna-terrain-math/$1-$2"
+            if [ "$RUNNER_OS" = Windows ]; then
+              native-smoke/noema.exe "--study-present-${mode}" "$out" 8
+            else
+              LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" target/release/noema "--study-present-${mode}" "$out" 8
+            fi
+          }
+          run_case 1 natural
+          run_case 1 shader-math
+          run_case 2 shader-math
+          run_case 2 natural
+          python - <<'PYRUN'
+          import json, math, struct
+          from pathlib import Path
+          roots = Path("aeterna-terrain-math")
+          viewports = set()
+          for trial, mode in ((r, m) for r in (1, 2) for m in ("natural", "shader-math")):
+              case = roots / f"{trial}-{mode}"
+              assert {p.name for p in case.iterdir()} == {"presentation-study.json", "warmup-preview.png"}
+              d = json.loads((case / "presentation-study.json").read_bytes())
+              assert d["schema"] == "noema.aetherium.present-boundary.v1"
+              assert d["requested_samples"] == 4 and d["population"] == 8 and d["present_probe"] == mode
+              assert d["terrain_veins"] is True
+              assert d["shader_power_chains"] is (mode == "shader-math")
+              fb = d["framebuffer"]
+              if fb is not None:
+                  assert set(fb) == {"draw_binding", "sample_buffers", "samples"}
+                  assert all(type(v) is int and v >= 0 for v in fb.values())
+              assert d["warmup_frames"] == 24 and d["preview_frame"] == 12
+              viewports.add(tuple(d["viewport"]))
+              png = (case / "warmup-preview.png").read_bytes()
+              assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 25000
+              assert struct.unpack(">II", png[16:24]) == tuple(d["viewport"])
+              assert [f["index"] for f in d["frames"]] == list(range(25, 457))
+              for f in d["frames"]:
+                  assert f["checkpoint"] is False and f["save_ms"] == 0
+                  assert f["preferences_policy"] is None and f["dispatch_ms"] is None and f["snapshot_ms"] is None
+                  for key in ("submit_ms", "wall_to_next_update_ms", "before_save_ms", "environment_submit_ms", "creatures_submit_ms", "creature_dt_discarded_ms"):
+                      assert math.isfinite(f[key]) and f[key] >= 0
+                  assert f["explicit_flush_wall_ms"] is None and f["finish_wall_ms"] is None
+                  assert f["wall_to_next_update_ms"] >= f["submit_ms"]
+                  assert len(f["sample_heads"]) == 8
+          assert len(viewports) == 1, viewports
+          PYRUN
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-presentation-study'
+        with:
+          name: terrain-math-${{ runner.os }}
+          path: aeterna-terrain-math/
+          if-no-files-found: error
+
       - name: Package the exact checked release executable
         shell: bash
         run: |

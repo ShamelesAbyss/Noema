@@ -113,10 +113,16 @@ void main() {
 pub struct Terrain(Option<Material>);
 impl Terrain {
     pub fn new() -> Self {
+        Self::with_arithmetic(false)
+    }
+
+    pub(crate) fn with_arithmetic(chains: bool) -> Self {
+        let source = include_str!("aetherium/terrain.glsl");
+        let specialized = chains.then(|| format!("#define NOEMA_TERRAIN_CHAINS\n{source}"));
         let mat = load_material(
             ShaderSource::Glsl {
                 vertex: VERTEX,
-                fragment: include_str!("aetherium/terrain.glsl"),
+                fragment: specialized.as_deref().unwrap_or(source),
             },
             MaterialParams {
                 uniforms: vec![
@@ -130,7 +136,23 @@ impl Terrain {
         .ok();
         Self(mat)
     }
+    pub(crate) fn shader_ready(&self) -> bool {
+        self.0.is_some()
+    }
     pub fn draw(&self, world: World, shelters: &Shelters, view: View, time: f32, detailed: bool) {
+        self.draw_with_veins(world, shelters, view, time, detailed, detailed);
+    }
+    /// Explicit comparison for the isolated native timing fixture. No other
+    /// environment layer, camera, physics or audio policy is affected.
+    pub(crate) fn draw_with_veins(
+        &self,
+        world: World,
+        shelters: &Shelters,
+        view: View,
+        time: f32,
+        detailed: bool,
+        veins: bool,
+    ) {
         if let Some(mat) = &self.0 {
             mat.set_uniform(
                 "Geography",
@@ -138,7 +160,7 @@ impl Terrain {
                     world.offset.x,
                     world.offset.y,
                     world.phase,
-                    if detailed { 1. } else { 0. },
+                    if veins { 1. } else { 0. },
                 ),
             );
             mat.set_uniform("Lighting", vec4(time, world.illumination(time), 0., 0.));
@@ -1007,5 +1029,30 @@ mod tests {
         assert_eq!(d.seed, m.seed);
         assert_eq!(d.clock, m.clock);
         assert!(!Memory { schema: 2, ..m }.valid());
+    }
+}
+
+// Check the shader's arithmetic identities independently of driver timing.
+// The native capture gate separately exercises the actual compiled shaders.
+#[cfg(test)]
+#[test]
+fn terrain_power_chains_stay_within_unit_interval_float_tolerance() {
+    let mut max_error = 0_f32;
+    for i in 0..=4096 {
+        let x = i as f32 / 4096.;
+        let x2 = x * x;
+        let x3 = x2 * x;
+        let x4 = x2 * x2;
+        let x6 = x3 * x3;
+        for (n, y) in [(6, x6), (7, x6 * x), (11, x4 * x4 * x2 * x), (12, x6 * x6)] {
+            assert!((0.0..=1.0).contains(&y));
+            max_error = max_error.max((y - x.powi(n)).abs());
+        }
+    }
+    assert!(max_error <= 1.0e-6, "float error {max_error}");
+
+    for x in [-1.0_f32, -0.5, 0.0, 0.5, 1.0] {
+        let width = 138. + 58. * (x * x);
+        assert!((138.0..=196.0).contains(&width));
     }
 }

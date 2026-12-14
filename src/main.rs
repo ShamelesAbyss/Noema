@@ -58,13 +58,23 @@ enum ModalInput {
     RenameOrganism,
 }
 
+fn presentation_samples(subcommand: Option<&str>) -> Option<u8> {
+    match subcommand {
+        Some("--study-presentation-1x") => Some(1),
+        Some("--study-presentation-4x") => Some(4),
+        _ => None,
+    }
+}
+
 fn window_conf() -> Conf {
     Conf {
         window_title: format!("NOEMA // Anima {}", env!("CARGO_PKG_VERSION")),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,
-        sample_count: 4,
+        sample_count: i32::from(
+            presentation_samples(std::env::args().nth(1).as_deref()).unwrap_or(4),
+        ),
         platform: macroquad::miniquad::conf::Platform {
             swap_interval: std::env::args()
                 .any(|a| {
@@ -419,7 +429,11 @@ async fn main() {
         out
     });
     let background_batch_study = subcommand.as_deref() == Some("--study-background-checkpoint");
+    let present_probe = live_frame_study::PresentProbe::parse(subcommand.as_deref());
+    let study_samples =
+        presentation_samples(subcommand.as_deref()).or_else(|| present_probe.map(|_| 4));
     let study_case = (background_batch_study
+        || study_samples.is_some()
         || subcommand.as_deref() == Some("--study-live-frames"))
     .then(|| {
         let out = std::path::PathBuf::from(
@@ -455,8 +469,10 @@ async fn main() {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
     let study_population = study_case.as_ref().map(|(_, population)| *population);
-    let mut live_study =
-        study_case.map(|(dir, _)| live_frame_study::Study::new(dir, background_batch_study));
+    let mut live_study = study_case.map(|(dir, _)| {
+        live_frame_study::Study::new(dir, background_batch_study, study_samples)
+            .with_present_probe(present_probe)
+    });
     let mut checkpoint_worker = persistence::CheckpointWorker::default();
     let mut settings = store.load_settings();
     let (mut collection, mut storage_warning) = match store.load_collection() {
@@ -572,7 +588,25 @@ async fn main() {
     };
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
-    let mut terrain = world_mode.then(aetherium::Terrain::new);
+    let mut terrain = world_mode.then(|| {
+        aetherium::Terrain::with_arithmetic(
+            present_probe == Some(live_frame_study::PresentProbe::ShaderMath),
+        )
+    });
+    if matches!(
+        present_probe,
+        Some(
+            live_frame_study::PresentProbe::NoVeins
+                | live_frame_study::PresentProbe::Natural
+                | live_frame_study::PresentProbe::ShaderMath
+        )
+    ) {
+        assert!(terrain
+            .as_ref()
+            .is_some_and(aetherium::Terrain::shader_ready));
+        assert_ne!(settings.quality, persistence::QualityPreset::Low);
+    }
+
     let atlas = aetherium::Atlas::new(aetherium);
     let mut atlas_recorder = aetherium::history::Recorder::default();
     let mut cathedral_trace: Option<(noema_core::aetherium::echo::Strike, f32)> = None;
@@ -2037,13 +2071,19 @@ async fn main() {
         let view = visual::View::camera(&camera, sw, sh);
         if world_mode {
             if let Some(t) = &terrain {
-                t.draw(
-                    aetherium,
-                    &shelters,
-                    view,
-                    world_memory.clock,
-                    settings.quality != persistence::QualityPreset::Low,
-                );
+                let detailed = settings.quality != persistence::QualityPreset::Low;
+                if present_probe == Some(live_frame_study::PresentProbe::NoVeins) {
+                    t.draw_with_veins(
+                        aetherium,
+                        &shelters,
+                        view,
+                        world_memory.clock,
+                        detailed,
+                        false,
+                    );
+                } else {
+                    t.draw(aetherium, &shelters, view, world_memory.clock, detailed);
+                }
             }
         } else {
             draw_current(habitat, habitat_time, Some(view));
@@ -2378,11 +2418,18 @@ async fn main() {
         }
 
         if let (Some(study), Some(mut frame)) = (&mut live_study, profile_frame) {
+            if let Some(path) = study.warmup_capture(frame.index()) {
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                study.read_framebuffer_sampling();
+                get_screen_data().export_png(path.to_str().expect("UTF-8 presentation path"));
+            }
             // Bounded synthetic fixture positions, not personal save data.
             for (slot, crawler) in frame.heads().iter_mut().zip(&crawlers) {
                 let head = crawler.head_pos();
                 *slot = [head.x, head.y];
             }
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            study.observe_present(&mut frame);
             study.submit(frame);
         }
 

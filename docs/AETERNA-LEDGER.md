@@ -151,3 +151,142 @@ advanced a 31st frame before the callback and rejected its own valid close.
 After sealing frame 30, it now waits without advancing the world or
 scheduling another save. The test still requires the native callback and
 exact newest/prior save readback on both platforms.
+
+### Presentation study: baseline without saves
+
+Exact draft `aaab1064840ebe731a20bad6a93b90c833dd8aa8`, CI
+`49295097318`. Both ZIP digests and four live traces per OS were checked
+independently, at fixed per-platform viewports with unchanged world rendering
+and no checkpoint I/O. With eight companions, requested 4×→1× changed the
+Windows frame p95/p99 from 52.027/72.638 to 46.983/48.604 ms, but the median
+only from 46.203 to 45.765 ms and all 432 updates still reached the 33 ms
+creature timestep cap. Linux eight-companion p95 instead went from 22.145
+to 23.445 ms. These were separate hosted sessions; the first study did not
+query how many samples each backend actually used. The Windows 8-companion
+warmup screenshots both showed complete neon structures; different poses
+make them qualitative rather than pixel-matched. No default change is
+justified.
+
+The next study queries the [bound draw framebuffer state](https://registry.khronos.org/OpenGL/specs/gl/glspec46.core.pdf#page=677)
+once during warmup and reverses case order in a second replication. Equal
+or unknown actual sample counts do not support an antialiasing inference.
+Post-submit wall time includes both platform and driver work, not just GPU time.
+
+The replicated no-save study (draft
+`01f7860ae71c94abfe6ab5dd99c11dce8e47e9ce`, run `49301235218`) was
+green. Both artifact checksums, 16 previews, and 16 traces of 432 frames
+were verified. The actual bound default framebuffer was identical across
+requests: Windows used four samples in **all** eight cases; Linux used
+zero multisample buffers in **all** eight cases. This was not a valid
+sample-count comparison. The eight-companion Windows runs still had
+p50 near 45.4–45.6 ms with 432/432 clamped motion updates. Linux clamped
+none. No change to antialiasing defaults follows from these data.
+
+The separate `gait_clock_lab` example replays the recorded, no-save
+frame-time tape plus stable and interrupted controls. It compares the
+legacy 33 ms cap, a bounded integration candidate (up to four substeps
+and 66.7 ms accepted in one call), and a 120 Hz numerical reference under
+the same deterministic steering curve. Metrics are rig-space position
+and contact proxies, not subjective motion quality, actual display
+pacing, cognition, or shader behavior. The example exercises all eight
+modern faunal grammars and three preserved catalog genomes. No runtime
+clock, save, asset, or rendering policy changes.
+
+### Gait clock: better simulated-time agreement is not smoother displayed motion
+
+The single-rig replay study at draft
+`9b81f2f11a51869eafa6fac18a1afa5087cd6de2` passed all five jobs in
+[run 49306555001](https://github.com/ShamelesAbyss/Noema/actions/runs/49306555001).
+On the verified Windows trial `1-4-8` tape the elapsed time was 19.6655 s;
+the legacy rig advanced 14.256 s and the bounded candidate 19.6655 s.
+Across eleven specimens, the median mean body-relative node error against
+the 120 Hz reference fell from 27.006 to 0.375 px, but the median peak
+hip-relative foot distance between displayed samples **increased** from
+48.302 to 61.149 px (reference 60.531 px). The equivalent Linux tape did
+not hit the clamp. These findings do not justify a production clock switch.
+
+The optimized, renderer-free timing mode runs the same eleven rigs in
+frame order, excludes setup and position diagnostics from timing, warms
+both modes, and records eight alternating pairs with actual update and
+contact counts. On the Linux x64 cloud host (not the user's Windows PC),
+the Windows tape cost 4,752 versus 14,267 rig updates. The median paired
+wall-time ratio was 2.77× (individual-mode median totals 6.83 and
+22.50 ms over 432 frames). The synthetic irregular control was 3.14×;
+the steady, Linux and isolated pause controls were approximately 1×.
+These measure only the rig work for a replay, not absolute CPU time,
+audio, draw calls, or full app frame times. Raw per-pair values are
+printed for direct inspection:
+
+```sh
+cargo run --release --locked -p noema-core --example gait_clock_lab -- --timing
+cargo run --release --locked -p noema-core --example gait_clock_lab -- --timing /path/to/presentation-study.json
+```
+
+In that specific hosted Windows eight-creature trace, median frame wall
+time was 45.46 ms, of which the app spent 11.56 ms before submitting.
+Median creature and environment submission timings were 0.80 and
+0.68 ms. The remaining 33.92 ms median after submission can include
+driver, scheduling and display work; it is not a measured GPU time.
+Isolate this boundary before removing detail or spending three times as
+much work advancing the rigs.
+
+### Present-boundary experiment: profiling without changing release defaults
+
+The next isolated desktop fixture tests natural presentation, an explicit
+Macroquad batch flush, and that same flush followed by blocking GL
+completion. It requests the same sampling for all three, queries the
+actual framebuffer, repeats in opposite order, and records the wait
+inside CPU wall time separately from what remains until the next update.
+A forced completion changes CPU/GPU overlap; none of these durations is
+a GPU timer or direct swap measurement. Comparing a flush-only control to
+the completion mode keeps moving the command submission itself from being
+mistaken for a completion effect. No default draw, motion, or save path is
+changed. This study is not a performance improvement until native results
+support an independently tested production change.
+
+The exact native present-boundary experiment (`31f79f3`,
+[run 49319068367](https://github.com/ShamelesAbyss/Noema/actions/runs/49319068367))
+passed all five jobs; both original artifact SHA-256 digests and all
+5,184 timed frames plus the twelve warmup PNGs were verified. Each OS
+had a single viewport and sample configuration across all six sessions.
+On hosted Windows, blocking completion took a median 17.96–18.10 ms
+and moved the ordinary ~22 ms tail down to ~3.9 ms, with total frame
+medians still near 30 ms. On hosted Linux, the equivalent wait was
+31.04 ms, the ~32 ms tail dropped to ~1 ms, and total medians stayed
+near 38.6 ms. Flush-only added no measurable median wait. This supports
+testing rendering work instead of shipping the completion call or
+changing motion timing. It does not prove a physical GPU bottleneck or
+establish that the tail of every natural frame has the same cause.
+Absolute host frame rates varied substantially from earlier runs.
+
+Next, a replicated isolated native fixture changes only the costly
+nine-neighbor procedural vein layer inside the full-screen terrain
+shader. It requires the shader to load and keeps flora, silhouettes,
+camera, samples, simulation, and sound configuration the same.
+Disabling an effect here is a controlled measurement, not a release
+default or a judgment that the visual detail should be removed.
+
+The isolated terrain-veins ablation (draft `4dae87c`,
+[run 49325852313](https://github.com/ShamelesAbyss/Noema/actions/runs/49325852313))
+passed all five jobs. Both ZIP hashes, all eight previews and 3,456
+frame rows were independently checked. With matched viewport and actual
+default framebuffer samples within each OS, disabling veins lowered the
+median hosted Windows frame from 33.924→32.405 ms and 34.171→32.574 ms
+in opposite-order rounds. Windows p95 moved 35.010→33.707 and
+35.537→34.934 ms. Hosted Linux medians were 26.687→23.865 and
+26.624→24.742 ms; p95 was 30.897→24.822 and 30.333→26.811 ms.
+Veins are not the entire cost. No removal of that layer is recommended:
+the effect is part of the visual identity and these are hosted runs.
+
+While inspecting the shader, we found a correctness issue independent
+of frame timing: the river width used `pow(cos(...), 2)`, whose negative
+base is [undefined in GLSL](https://registry.khronos.org/OpenGL/specs/gl/GLSLangSpec.1.10.pdf#page=58).
+The current draft gives both comparison arms a defined signed square
+for the same width formula, and keeps veins on in both. It also
+compares a separate compile-time shader variant replacing four remaining
+fixed positive integer powers with multiplication chains for relief,
+ripples and river streaks. These have the same mathematical shapes
+over their nonnegative domain. Any actual improvement is driver-specific
+and must be demonstrated independently; equal performance is plausible.
+No full-detail change has been deployed and the screenshots are not
+pixel-matched (real elapsed motion in each session).
