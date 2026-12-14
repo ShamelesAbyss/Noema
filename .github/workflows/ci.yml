@@ -135,9 +135,14 @@ jobs:
           import json, math
           from pathlib import Path
           report = json.loads(Path("aeterna-live-study/live-frame-study.json").read_bytes())
+          assert report["schema"] == "noema.aetherium.live-frame-study.v2"
           assert report["population"] == 2 and len(report["frames"]) == 240
           frames = report["frames"]
-          assert [row["index"] for row in frames if row["checkpoint"]] == [72,120,168,216,264]
+          checkpoints = [row for row in frames if row["checkpoint"]]
+          assert [row["index"] for row in checkpoints] == [48,72,96,120,144,168,192,216,240,264]
+          assert [row["preferences_policy"] for row in checkpoints] == ["warmup","warmup","legacy","skip-identical","skip-identical","legacy","legacy","skip-identical","skip-identical","legacy"]
+          assert [row["preferences_written"] for row in checkpoints] == [True,False,True,False,False,True,True,False,False,True]
+          assert all(math.isfinite(row["preferences_ms"]) and row["preferences_ms"] > 0 for row in checkpoints)
           for row in frames:
               for key in ("before_save_ms", "save_ms", "after_save_to_submit_ms", "submit_ms", "wall_to_next_update_ms"):
                   assert math.isfinite(row[key]) and row[key] >= 0, (key, row)

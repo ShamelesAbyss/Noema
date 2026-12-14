@@ -5,7 +5,7 @@ use std::time::Instant;
 
 const WARMUP: u32 = 24;
 const SAMPLES: u32 = 240;
-const CHECKPOINT_STRIDE: u32 = 48;
+const CHECKPOINT_STRIDE: u32 = 24;
 
 pub(crate) struct Study {
     output: PathBuf,
@@ -27,6 +27,9 @@ struct Sample {
     submit_ms: f64,
     wall_to_next_update_ms: f64,
     checkpoint: bool,
+    preferences_policy: Option<&'static str>,
+    preferences_written: Option<bool>,
+    preferences_ms: Option<f64>,
 }
 
 pub(crate) struct Frame {
@@ -50,7 +53,14 @@ impl Frame {
         &mut self.row.sample_heads
     }
     pub(crate) fn checkpoint(&self) -> bool {
-        selected_checkpoint(self.index)
+        self.row.checkpoint
+    }
+    pub(crate) fn force_identical_settings(&self) -> bool {
+        self.row.preferences_policy == Some("legacy")
+    }
+    pub(crate) fn record_preferences(&mut self, written: bool, time_ms: f64) {
+        self.row.preferences_written = Some(written);
+        self.row.preferences_ms = Some(time_ms);
     }
 }
 
@@ -58,6 +68,18 @@ fn selected_checkpoint(frame: u32) -> bool {
     frame > WARMUP
         && frame <= WARMUP + SAMPLES
         && (frame - WARMUP).is_multiple_of(CHECKPOINT_STRIDE)
+}
+
+fn preferences_policy(frame: u32) -> Option<&'static str> {
+    if !selected_checkpoint(frame) {
+        return None;
+    }
+    let checkpoint = (frame - WARMUP) / CHECKPOINT_STRIDE;
+    Some(match checkpoint {
+        1 | 2 => "warmup",
+        3 | 6 | 7 | 10 => "legacy",
+        _ => "skip-identical",
+    })
 }
 
 impl Study {
@@ -97,6 +119,9 @@ impl Study {
                 after_save_to_submit_ms: 0.,
                 wall_to_next_update_ms: 0.,
                 checkpoint: selected_checkpoint(self.frame),
+                preferences_policy: preferences_policy(self.frame),
+                preferences_written: None,
+                preferences_ms: None,
             },
         })
     }
@@ -111,13 +136,13 @@ impl Study {
     }
     pub(crate) fn finish(&self, width: f32, height: f32, population: usize) -> std::io::Result<()> {
         let proof = serde_json::json!({
-            "schema": "noema.aetherium.live-frame-study.v1",
+            "schema": "noema.aetherium.live-frame-study.v2",
             "version": env!("CARGO_PKG_VERSION"),
             "viewport": [width, height],
             "population": population,
             "warmup_frames": WARMUP,
             "checkpoint_stride_frames": CHECKPOINT_STRIDE,
-            "notes": "Actual live update and draw path on a synthetic fixture. Run without user input. Checkpoints deliberately scheduled at fixed frame indices for matched phase timing. CPU submission does not measure GPU completion.",
+            "notes": "Actual live update and draw path on a synthetic fixture. Run without user input. Checkpoints deliberately scheduled at fixed frame indices for matched phase timing. Preferences write control rotates AB/BA within one run; first two checkpoints are excluded from the paired comparison. CPU submission does not measure GPU completion.",
             "frames": self.rows,
         });
         std::fs::write(self.output.join("live-frame-study.json"), proof.to_string())
@@ -128,10 +153,29 @@ impl Study {
 mod tests {
     use super::*;
     #[test]
-    fn bounded_fixture_keeps_five_checkpoint_frames_outside_warmup() {
+    fn bounded_fixture_balances_paired_policy_order_after_seed_checkpoints() {
         let marks: Vec<_> = (0..=WARMUP + SAMPLES + 1)
             .filter(|n| selected_checkpoint(*n))
             .collect();
-        assert_eq!(marks, [72, 120, 168, 216, 264]);
+        assert_eq!(marks, [48, 72, 96, 120, 144, 168, 192, 216, 240, 264]);
+        assert_eq!(
+            marks
+                .into_iter()
+                .map(preferences_policy)
+                .collect::<Vec<_>>(),
+            [
+                "warmup",
+                "warmup",
+                "legacy",
+                "skip-identical",
+                "skip-identical",
+                "legacy",
+                "legacy",
+                "skip-identical",
+                "skip-identical",
+                "legacy"
+            ]
+            .map(Some)
+        );
     }
 }

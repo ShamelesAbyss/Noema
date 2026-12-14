@@ -1869,13 +1869,25 @@ async fn main() {
                     world_warning = Some(error);
                 }
             }
-            persist_now(
-                &store,
-                &crawlers,
-                &collection,
-                &settings,
-                &mut storage_warning,
-            );
+            if let Some(frame) = &mut profile_frame {
+                let updated = collection_with_active(&collection, &crawlers);
+                let result = store.save_collection(&updated).and_then(|()| {
+                    let start = std::time::Instant::now();
+                    let written = store
+                        .save_settings_measured(&settings, frame.force_identical_settings())?;
+                    frame.record_preferences(written, start.elapsed().as_secs_f64() * 1000.);
+                    Ok(())
+                });
+                record_persist_result(result, &mut storage_warning);
+            } else {
+                persist_now(
+                    &store,
+                    &crawlers,
+                    &collection,
+                    &settings,
+                    &mut storage_warning,
+                );
+            }
         }
 
         // =====================================================================
@@ -2516,10 +2528,14 @@ fn persist_now(
     warning: &mut Option<String>,
 ) {
     let updated = collection_with_active(collection, crawlers);
-    if let Err(error) = store
+    let result = store
         .save_collection(&updated)
-        .and_then(|()| store.save_settings(settings))
-    {
+        .and_then(|()| store.save_settings(settings));
+    record_persist_result(result, warning);
+}
+
+fn record_persist_result(result: Result<(), String>, warning: &mut Option<String>) {
+    if let Err(error) = result {
         if warning.as_ref() != Some(&error) {
             eprintln!("NOEMA storage: {error}");
         }

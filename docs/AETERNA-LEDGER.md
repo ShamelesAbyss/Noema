@@ -73,3 +73,29 @@ The four-sample fresh target p95 reached 274.21 ms on Linux and 245.94 ms on Win
 ### Direct geometry follow-up
 
 Instead of raster caching, the next isolated benchmark caches only the public nebula's CPU vertices, not any pixels. It submits all original triangles in the same order to the same framebuffer, leaving text, animation, weather, trails and audio live. One reusable three-plume mesh (5,184 vertices total) invalidates only when width, horizon or intensity changes. Compare full-frame RGBA, steady and rebuild-frame timings for still rain, animated wind and a new scene viewport/intensity. Current interactive drawing remains the reference until that experiment qualifies.
+
+## First Light: time a live world before changing its renderer
+
+[Native two-companion baseline](https://github.com/ShamelesAbyss/Noema/actions/runs/49248072825),
+first-light content and a bounded opt-in trace: 24 warmup frames, 240 observed
+frames and five synthetic real saves. Both runner artifact digests verified
+independently. Time is in milliseconds. Whole-frame values measure host
+presentation, not GPU completion or physical-device FPS.
+
+| Hosted software renderer | Ordinary wall p50/p95 | Ordinary CPU submit p50/p95 | First save CPU | Four subsequent saves CPU | Simulation time clipped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux 1480 × 940 | 32.68 / 38.48 | 5.28 / 5.52 | 2.88 | 4.23–6.06 | 84 of 240 frames |
+| Windows 1028 × 749 | 28.89 / 29.30 | 5.17 / 5.93 | 1.91 | 2.78–3.18 | 0 of 240 frames |
+
+On this Windows fixture, later save frames took 31.85–32.26 ms wall and
+ordinary frames reached 31.41 ms at worst. These synchronous writes add
+cost, but do not explain all motion trouble. Linux also had slower ordinary
+frames. Do not infer behavior on the owner's hardware or weaken save
+durability for a benchmark.
+
+The next bounded probe holds the scene and durable world/collection saves fixed.
+It compares writing byte-identical preferences against leaving the exact same
+durable checkpoint in place. Two initialization checkpoints are excluded;
+four samples per policy rotate AB/BA within the same running process. The
+trace reports actual settings replacements as well as elapsed settings/save
+time. Changes still use the existing atomic staging, sync and rename path.

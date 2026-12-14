@@ -381,16 +381,33 @@ impl PersistenceStore {
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
-        fs::create_dir_all(&self.root_dir)
-            .map_err(|e| format!("Could not create settings directory: {e}"))?;
-        let json = serde_json::to_string_pretty(settings)
+        self.save_settings_measured(settings, false).map(|_| ())
+    }
+
+    /// Returns whether a replacement was committed. Only the isolated live
+    /// study forces unchanged bytes to be written as its historical control.
+    pub(crate) fn save_settings_measured(
+        &self,
+        settings: &AppSettings,
+        force_identical: bool,
+    ) -> Result<bool, String> {
+        let json = serde_json::to_vec_pretty(settings)
             .map_err(|e| format!("Could not serialize settings: {e}"))?;
+        // A corrupt or non-round-trippable candidate must not become a checkpoint.
+        serde_json::from_slice::<AppSettings>(&json)
+            .map_err(|e| format!("Invalid settings not saved: {e}"))?;
         let path = self.root_dir.join("settings.json");
         if let Some(old) = read_optional(&path)? {
+            if !force_identical && old == json {
+                return Ok(false);
+            }
             serde_json::from_slice::<AppSettings>(&old)
                 .map_err(|e| format!("Existing settings are unreadable; not overwritten: {e}"))?;
         }
-        write_staged(&path, json.as_bytes(), false)
+        fs::create_dir_all(&self.root_dir)
+            .map_err(|e| format!("Could not create settings directory: {e}"))?;
+        write_staged(&path, &json, false)?;
+        Ok(true)
     }
 
     fn collection_path(&self) -> PathBuf {
@@ -868,6 +885,32 @@ mod tests {
             std::env::temp_dir().join(format!("noema-test-{label}-{}-{seq}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         (PersistenceStore::with_root(dir.clone()), dir)
+    }
+
+    #[test]
+    fn identical_settings_do_not_replace_the_durable_checkpoint() {
+        let (store, dir) = isolated_store("settings-no-duplicate-write");
+        let mut settings = AppSettings::default();
+        assert!(store.save_settings_measured(&settings, false).unwrap());
+        let path = dir.join("settings.json");
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let past = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        file.set_times(fs::FileTimes::new().set_modified(past))
+            .unwrap();
+        drop(file);
+        let old_stamp = fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(!store.save_settings_measured(&settings, false).unwrap());
+        assert_eq!(old_stamp, fs::metadata(&path).unwrap().modified().unwrap());
+        assert!(store.save_settings_measured(&settings, true).unwrap());
+        assert_ne!(old_stamp, fs::metadata(&path).unwrap().modified().unwrap());
+
+        settings.muted = !settings.muted;
+        assert!(store.save_settings_measured(&settings, false).unwrap());
+        assert_eq!(store.load_settings(), settings);
+        fs::write(&path, b"{broken").unwrap();
+        assert!(store.save_settings(&settings).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{broken");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
