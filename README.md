@@ -2,7 +2,7 @@
 
 <img src="assets/branding/noema-aetherium.svg" alt="NOEMA AETHERIUM — Synthetic Natural History" width="100%">
 
-[![Stable release](https://img.shields.io/badge/STABLE-v0.13.0%20%7C%20AETERNA-a88be8?style=flat-square)](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.13.0)
+[![Stable release](https://img.shields.io/badge/STABLE-v0.14.0%20%7C%20AETERNA-a88be8?style=flat-square)](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.14.0)
 [![CI](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/ENGINE-Rust-8bc9cf?style=flat-square&logo=rust&logoColor=white)](Cargo.toml)
 [![Platforms](https://img.shields.io/badge/PLATFORMS-Windows%20%7C%20Linux%20%7C%20Chromium-687dba?style=flat-square)](#enter-the-world)
@@ -30,15 +30,15 @@ The original Wikipedia Sanctuary is still here. AETHERIUM opens an additional co
 
 ## Enter the world
 
-**Latest stable: [v0.13.0 · AETERNA: Moonweather](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.13.0)**
+**Latest stable: [v0.14.0 · AETERNA: Listening Room](https://github.com/ShamelesAbyss/Noema/releases/tag/v0.14.0)**
 
 | Platform | Package |
 | :--- | :--- |
-| Windows x64 | [Standalone EXE](https://github.com/ShamelesAbyss/Noema/releases/download/v0.13.0/NOEMA-0.13.0-windows-x64.exe) · [Portable ZIP](https://github.com/ShamelesAbyss/Noema/releases/download/v0.13.0/NOEMA-0.13.0-windows-x64.zip) |
-| Linux x64 | [TAR.GZ](https://github.com/ShamelesAbyss/Noema/releases/download/v0.13.0/NOEMA-0.13.0-linux-x64.tar.gz) |
-| Chromium | [Extension ZIP](https://github.com/ShamelesAbyss/Noema/releases/download/v0.13.0/NOEMA-0.13.0-chromium-extension.zip) |
-| Research & visuals | [AETERNA field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.13.0/NOEMA-0.13.0-aeterna-field-kit.zip) |
-| Verification | [SHA-256 checksums](https://github.com/ShamelesAbyss/Noema/releases/download/v0.13.0/SHA256SUMS.txt) · [Release manifest](https://github.com/ShamelesAbyss/Noema/releases/download/v0.13.0/release-manifest.json) |
+| Windows x64 | [Standalone EXE](https://github.com/ShamelesAbyss/Noema/releases/download/v0.14.0/NOEMA-0.14.0-windows-x64.exe) · [Portable ZIP](https://github.com/ShamelesAbyss/Noema/releases/download/v0.14.0/NOEMA-0.14.0-windows-x64.zip) |
+| Linux x64 | [TAR.GZ](https://github.com/ShamelesAbyss/Noema/releases/download/v0.14.0/NOEMA-0.14.0-linux-x64.tar.gz) |
+| Chromium | [Extension ZIP](https://github.com/ShamelesAbyss/Noema/releases/download/v0.14.0/NOEMA-0.14.0-chromium-extension.zip) |
+| Research & visuals | [AETERNA field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.14.0/NOEMA-0.14.0-aeterna-field-kit.zip) |
+| Verification | [SHA-256 checksums](https://github.com/ShamelesAbyss/Noema/releases/download/v0.14.0/SHA256SUMS.txt) · [Release manifest](https://github.com/ShamelesAbyss/Noema/releases/download/v0.14.0/release-manifest.json) |
 
 On Windows, launch the EXE or extract the portable ZIP and run `noema.exe`. On Linux, extract the archive and run `./noema` in a graphical session with working OpenGL and ALSA runtime support. The browser package is loaded unpacked in Developer Mode; see the [extension guide](extension/README.md).
 
@@ -64,7 +64,7 @@ In the garden, <kbd>I</kbd> opens a separate local space for your own writings a
 
 *Illustrated region identities, not screenshots. Authentic v0.9.0 native renderer captures are included in the [field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-aetherium-field-kit.zip).*
 
-<kbd>Alt</kbd>+<kbd>N</kbd> opts in to Aeterna Intervals. The focused companion's location leads a quiet synthetic score; looking around with the camera does not change it. [Listen to matched examples in the field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.13.0/NOEMA-0.13.0-aeterna-field-kit.zip).
+<kbd>Alt</kbd>+<kbd>N</kbd> opts in to Aeterna Intervals. The focused companion's location leads a quiet synthetic score; looking around with the camera does not change it. [Listen to matched examples in the field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.14.0/NOEMA-0.14.0-aeterna-field-kit.zip).
 
 Open the **Listening Atlas** with <kbd>End</kbd> to see which region is shaping the music and where your companion is settling. Use <kbd>,</kbd> and <kbd>.</kbd> to set its level independently and <kbd>/</kbd> for nature textures. Native atlas captures are in the field kit.
 

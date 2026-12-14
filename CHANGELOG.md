@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.14.0] — AETERNA · Listening Room
+
+- Open a high-contrast keyboard listening panel with F2. See the current sound, weather, motion, and volume, and change them without leaving the Garden.
+- Shift+Space plays the selected weather without music. The original quiet modes, controls, local memory room and existing defaults stay intact.
+- The field kit adds paired Rain-only and music-plus-Rain audio, a native panel capture, and a reduced-motion frame comparison on each desktop OS.
+
 ## [0.13.0] — AETERNA · Moonweather
 
 - Select procedural rain, wind or night over the Moonlit Garden music, with gentle crossfades and the original Garden texture still available.
