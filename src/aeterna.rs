@@ -213,9 +213,29 @@ pub fn listening_panel(viewport: Vec2, settings: GardenSettings) {
     let (origin, size, line) = listening_layout(viewport);
     let left = origin.x + size.x * 0.06;
     let right = origin.x + size.x * 0.94;
+    const FONT_SIZE: u16 = 24;
     let fit = |text: &str, width: f32, nominal: f32| {
-        let metrics = measure_text(text, None, nominal.max(1.) as u16, 1.);
-        nominal * (width / metrics.width.max(1.)).min(1.)
+        let base = measure_text(text, None, FONT_SIZE, 1.).width;
+        let scale = (nominal / f32::from(FONT_SIZE)).min(width / base.max(1.));
+        (scale, base * scale)
+    };
+    let draw = |text: &str, y: f32, width: f32, nominal: f32, color: Color, align_right: bool| {
+        let (font_scale, text_width) = fit(text, width, nominal);
+        draw_text_ex(
+            text,
+            if align_right {
+                right - text_width
+            } else {
+                left
+            },
+            y,
+            TextParams {
+                font_size: FONT_SIZE,
+                font_scale,
+                color,
+                ..Default::default()
+            },
+        );
     };
     draw_rectangle(
         0.,
@@ -232,40 +252,86 @@ pub fn listening_panel(viewport: Vec2, settings: GardenSettings) {
         Color::from_rgba(24, 16, 42, 255),
     );
     draw_rectangle_lines(origin.x, origin.y, size.x, size.y, 1., LAVENDER);
-    let title = "The Listening Room";
-    draw_text(
-        title,
-        left,
+    for index in (0..ListeningAction::ALL.len()).step_by(2) {
+        let y = origin.y + listening_row(line, index);
+        draw_rectangle(
+            left - 4.,
+            y - line,
+            right - left + 8.,
+            line * 1.4,
+            Color::from_rgba(39, 26, 62, 255),
+        );
+    }
+    // Submit the opaque geometry first. Keep all glyphs on one size in the
+    // font atlas and scale them instead of creating new glyphs on resize.
+    set_default_camera();
+    draw(
+        "The Listening Room",
         origin.y + line * 2.,
-        fit(title, right - left, line * 1.45),
+        right - left,
+        line * 1.45,
         SILVER,
+        false,
     );
-    let hint = "Use keys 1–8  /  F2 or Esc closes";
-    draw_text(
-        hint,
-        left,
+    draw(
+        "Use keys 1-8  /  F2 or Esc closes",
         origin.y + line * 3.4,
-        fit(hint, right - left, line),
+        right - left,
+        line,
         LAVENDER,
+        false,
     );
-    let row_y = |index: usize| origin.y + line * (5.2 + index as f32 * 1.55);
     for (index, action) in ListeningAction::ALL.iter().enumerate() {
-        let y = row_y(index);
+        let y = origin.y + listening_row(line, index);
         let label = format!("{}   {}", index + 1, action.label());
-        let value = action.value(settings);
-        if index % 2 == 0 {
-            draw_rectangle(
-                left - 4.,
-                y - line,
-                right - left + 8.,
-                line * 1.4,
-                Color::from_rgba(39, 26, 62, 255),
-            );
-        }
-        draw_text(&label, left, y, fit(&label, size.x * 0.48, line), SILVER);
-        let font = fit(&value, size.x * 0.34, line);
-        let width = measure_text(&value, None, font.max(1.) as u16, 1.).width;
-        draw_text(&value, right - width, y, font, SILVER);
+        draw(&label, y, size.x * 0.48, line, SILVER, false);
+        draw(
+            &action.value(settings),
+            y,
+            size.x * 0.34,
+            line,
+            SILVER,
+            true,
+        );
+    }
+}
+
+fn listening_row(line: f32, index: usize) -> f32 {
+    line * (5.2 + index as f32 * 1.55)
+}
+
+/// Native evidence must show real readable ink, not merely an opaque panel.
+pub fn assert_listening_capture(viewport: Vec2, capture: &Image) {
+    let (origin, size, line) = listening_layout(viewport);
+    let sx = f32::from(capture.width) / viewport.x.max(1.);
+    let sy = f32::from(capture.height) / viewport.y.max(1.);
+    let ink = |left: f32, right: f32, baseline: f32| {
+        let x0 = ((origin.x + size.x * left) * sx) as u32;
+        let x1 = ((origin.x + size.x * right) * sx) as u32;
+        let y0 = ((origin.y + baseline - line) * sy) as u32;
+        let y1 = ((origin.y + baseline + line * 0.2) * sy) as u32;
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let c = capture.get_pixel(x, y);
+                c.r > 0.55 && c.g > 0.48 && c.b > 0.62
+            })
+            .count()
+    };
+    assert!(
+        ink(0.07, 0.65, line * 2.) > 20,
+        "Listening Room title is missing"
+    );
+    for index in 0..ListeningAction::ALL.len() {
+        let baseline = listening_row(line, index);
+        assert!(
+            ink(0.055, 0.53, baseline) > 8,
+            "Listening Room row {index} label is missing"
+        );
+        assert!(
+            ink(0.55, 0.945, baseline) > 8,
+            "Listening Room row {index} value is missing"
+        );
     }
 }
 
