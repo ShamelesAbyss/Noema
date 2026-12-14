@@ -129,7 +129,7 @@ jobs:
           mkdir aeterna-live-study
           run_case() {
             local mode="$1" count="$2" option=--study-live-frames
-            if [ "$mode" = worker ]; then option=--study-background-world; fi
+            if [ "$mode" = worker ]; then option=--study-background-checkpoint; fi
             if [ "$RUNNER_OS" = Windows ]; then
               native-smoke/noema.exe "$option" "aeterna-live-study/$mode-$count" "$count"
             else
@@ -146,16 +146,23 @@ jobs:
           for mode, pop in (("inline", 2), ("worker", 2), ("worker", 8), ("inline", 8)):
               root = Path("aeterna-live-study") / f"{mode}-{pop}"
               report = json.loads((root / "live-frame-study.json").read_bytes())
-              assert report["schema"] == "noema.aetherium.live-frame-study.v4"
-              assert report["world_checkpoint_mode"] == mode
+              assert report["schema"] == "noema.aetherium.live-frame-study.v5"
+              assert report["checkpoint_mode"] == mode
               assert report["population"] == pop and len(report["frames"]) == 432
               frames = report["frames"]
               checkpoints = [row for row in frames if row["checkpoint"]]
               assert [row["index"] for row in checkpoints] == list(range(48, 457, 24))
               policies = ["warmup"] * 2 + ["legacy", "skip-identical", "skip-identical", "legacy"] * 4
               assert [row["preferences_policy"] for row in checkpoints] == policies
-              assert [row["preferences_written"] for row in checkpoints] == [True, False] + [p == "legacy" for p in policies[2:]]
-              phase_keys = ("world_checkpoint_ms", "companion_snapshot_ms", "collection_checkpoint_ms", "preferences_ms")
+              completed = report["completed_checkpoints"]
+              assert [row["frame"] for row in completed] == [row["index"] for row in checkpoints]
+              assert [row["preferences_written"] for row in completed] == [True, False] + [p == "legacy" for p in policies[2:]]
+              phases = ("world_ms", "collection_ms", "preferences_ms")
+              for done in completed:
+                  assert math.isfinite(done["world_clock"])
+                  assert all(math.isfinite(done[k]) and done[k] > 0 for k in (*phases, "total_ms"))
+                  assert abs(sum(done[k] for k in phases) - done["total_ms"]) < 0.01
+              phase_keys = ("snapshot_ms", "dispatch_ms")
               for row in frames:
                   for key in ("before_save_ms", "save_ms", "after_save_to_submit_ms", "submit_ms", "wall_to_next_update_ms",
                               "environment_submit_ms", "creatures_submit_ms"):
@@ -175,6 +182,8 @@ jobs:
               world = json.loads((state / "aetherium-v1.json").read_bytes())
               backup = json.loads((state / "aetherium-v1.previous.json").read_bytes())
               assert world["clock"] > backup["clock"]
+              assert abs(world["clock"] - completed[-1]["world_clock"]) < 0.00001
+              assert abs(backup["clock"] - completed[-2]["world_clock"]) < 0.00001
           PYRUN
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-live-frame-study'

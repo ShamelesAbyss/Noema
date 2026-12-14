@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QualityPreset {
@@ -182,60 +182,71 @@ pub struct PersistenceStore {
     root_dir: PathBuf,
 }
 
-/// One world-only checkpoint in flight. No queue can hold a stale snapshot
-/// behind a newer manual write, and no companion or settings files are touched.
+/// One serial synthetic checkpoint in flight; there is no stale-work queue.
 #[derive(Default)]
-pub(crate) struct WorldCheckpoint {
-    active: Option<std::thread::JoinHandle<Result<(), String>>>,
+pub(crate) struct CheckpointWorker {
+    active: Option<std::thread::JoinHandle<Result<CheckpointProof, String>>>,
 }
 
-impl WorldCheckpoint {
-    /// Returns false while a previous checkpoint is still outstanding. The
-    /// caller can retry with current state rather than retaining an old copy.
+#[derive(Serialize)]
+pub(crate) struct CheckpointProof {
+    pub(crate) frame: u32,
+    world_clock: f32,
+    world_ms: f64,
+    collection_ms: f64,
+    preferences_ms: f64,
+    preferences_written: bool,
+    total_ms: f64,
+}
+
+impl CheckpointWorker {
     pub(crate) fn schedule(
         &mut self,
         store: &PersistenceStore,
-        state: &crate::aetherium::Memory,
+        frame: u32,
+        world: crate::aetherium::Memory,
+        collection: SavedCollection,
+        settings: AppSettings,
+        force_identical: bool,
     ) -> Result<bool, String> {
-        if self.active.is_some() {
-            return Ok(false);
-        }
         let store = PersistenceStore::with_root(store.root_dir.clone());
-        let state = state.clone();
-        self.start(move || store.save_aetherium(&state))
+        self.start(move || {
+            store.measured_checkpoint(frame, &world, &collection, &settings, force_identical)
+        })
     }
 
     fn start(
         &mut self,
-        work: impl FnOnce() -> Result<(), String> + Send + 'static,
+        work: impl FnOnce() -> Result<CheckpointProof, String> + Send + 'static,
     ) -> Result<bool, String> {
         if self.active.is_some() {
             return Ok(false);
         }
         self.active = Some(
             std::thread::Builder::new()
-                .name("noema-world-checkpoint".into())
+                .name("noema-serial-checkpoint".into())
                 .spawn(work)
-                .map_err(|error| format!("Could not start the world checkpoint: {error}"))?,
+                .map_err(|error| format!("Could not start checkpoint: {error}"))?,
         );
         Ok(true)
     }
 
-    pub(crate) fn poll(&mut self) -> Result<(), String> {
+    pub(crate) fn poll(&mut self) -> Result<Option<CheckpointProof>, String> {
         if self.active.as_ref().is_some_and(|job| job.is_finished()) {
-            self.flush()?;
+            self.flush()
+        } else {
+            Ok(None)
         }
-        Ok(())
     }
 
-    /// Explicit actions that read or write the same file call this first.
-    pub(crate) fn flush(&mut self) -> Result<(), String> {
-        match self.active.take() {
-            Some(job) => job
-                .join()
-                .map_err(|_| String::from("World checkpoint worker stopped unexpectedly"))?,
-            None => Ok(()),
-        }
+    pub(crate) fn flush(&mut self) -> Result<Option<CheckpointProof>, String> {
+        self.active
+            .take()
+            .map(|job| {
+                job.join()
+                    .map_err(|_| String::from("Checkpoint worker stopped unexpectedly"))?
+            })
+            .transpose()
     }
 }
 
@@ -248,6 +259,35 @@ impl PersistenceStore {
 
     pub fn with_root(root_dir: PathBuf) -> Self {
         Self { root_dir }
+    }
+
+    /// Identical ordered durable operations in the inline and worker fixtures.
+    /// Synthetic evidence aborts on the first failure; this is not the normal
+    /// user's independent world and collection error-handling policy.
+    pub(crate) fn measured_checkpoint(
+        &self,
+        frame: u32,
+        world: &crate::aetherium::Memory,
+        collection: &SavedCollection,
+        settings: &AppSettings,
+        force_identical: bool,
+    ) -> Result<CheckpointProof, String> {
+        let start = Instant::now();
+        self.save_aetherium(world)?;
+        let world_done = Instant::now();
+        self.save_collection(collection)?;
+        let collection_done = Instant::now();
+        let preferences_written = self.save_settings_measured(settings, force_identical)?;
+        let end = Instant::now();
+        Ok(CheckpointProof {
+            frame,
+            world_clock: world.clock,
+            world_ms: (world_done - start).as_secs_f64() * 1000.,
+            collection_ms: (collection_done - world_done).as_secs_f64() * 1000.,
+            preferences_ms: (end - collection_done).as_secs_f64() * 1000.,
+            preferences_written,
+            total_ms: (end - start).as_secs_f64() * 1000.,
+        })
     }
 
     fn aetherium_backup(&self) -> PathBuf {
@@ -1028,11 +1068,11 @@ mod tests {
     }
 
     #[test]
-    fn world_checkpoint_poll_does_not_wait_or_queue_when_busy() {
+    fn checkpoint_poll_does_not_wait_or_queue_when_busy() {
         use std::sync::mpsc::channel;
         let (started, ready) = channel();
         let (unblock, blocked) = channel();
-        let mut worker = WorldCheckpoint::default();
+        let mut worker = CheckpointWorker::default();
         assert!(worker
             .start(move || {
                 started.send(()).unwrap();
@@ -1041,32 +1081,53 @@ mod tests {
             })
             .unwrap());
         ready.recv().unwrap();
-        assert!(worker.poll().is_ok());
+        assert!(worker.poll().unwrap().is_none());
         assert!(!worker
             .start(|| panic!("busy job must not be queued"))
             .unwrap());
         unblock.send(()).unwrap();
-        assert_eq!(worker.flush().unwrap_err(), "test write failure");
-        assert!(worker.flush().is_ok());
+        assert_eq!(worker.flush().err().unwrap(), "test write failure");
+        assert!(worker.flush().unwrap().is_none());
     }
 
     #[test]
-    fn world_checkpoint_preserves_manual_order_and_refuses_to_replace_corruption() {
+    fn serial_checkpoint_preserves_manual_order_and_refuses_to_replace_corruption() {
         let (store, dir) = isolated_store("ordered-checkpoints");
         let mut world = store.load_aetherium().unwrap();
         world.advance(0.03);
         let first = world.clock;
-        let mut worker = WorldCheckpoint::default();
-        assert!(worker.schedule(&store, &world).unwrap());
+        let mut worker = CheckpointWorker::default();
+        let collection = SavedCollection::default();
+        let settings = AppSettings::default();
+        assert!(worker
+            .schedule(
+                &store,
+                48,
+                world.clone(),
+                collection.clone(),
+                settings.clone(),
+                false
+            )
+            .unwrap());
         world.advance(0.03);
-        worker.flush().unwrap();
+        let proof = worker.flush().unwrap().unwrap();
+        assert_eq!(proof.frame, 48);
+        assert_eq!(proof.world_clock, first);
+        assert!(proof.preferences_written);
+        assert_eq!(store.load_settings(), settings);
         store.save_aetherium(&world).unwrap();
         assert_eq!(store.load_aetherium().unwrap().clock, world.clock);
         assert_eq!(store.load_aetherium_backup().unwrap().unwrap().clock, first);
         let path = dir.join("aetherium-v1.json");
         fs::write(&path, b"{broken").unwrap();
-        assert!(worker.schedule(&store, &world).unwrap());
+        let before = fs::read(store.collection_path()).unwrap();
+        let mut changed = collection;
+        changed.specimens.push(specimen(7));
+        assert!(worker
+            .schedule(&store, 72, world, changed, settings, false)
+            .unwrap());
         assert!(worker.flush().is_err());
+        assert_eq!(fs::read(store.collection_path()).unwrap(), before);
         assert_eq!(fs::read(path).unwrap(), b"{broken");
         assert_eq!(store.load_aetherium_backup().unwrap().unwrap().clock, first);
         fs::remove_dir_all(dir).unwrap();

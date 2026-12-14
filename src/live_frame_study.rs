@@ -1,4 +1,5 @@
 //! Opt-in live-loop timing for an isolated, synthetic Aetherium fixture.
+use crate::persistence::CheckpointProof;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -11,8 +12,9 @@ const CHECKPOINT_STRIDE: u32 = 24;
 pub(crate) struct Study {
     output: PathBuf,
     frame: u32,
-    background_world: bool,
+    background_batch: bool,
     rows: Vec<Sample>,
+    completed: Vec<CheckpointProof>,
     prior: Option<(Instant, Sample)>,
 }
 
@@ -30,11 +32,8 @@ struct Sample {
     wall_to_next_update_ms: f64,
     checkpoint: bool,
     preferences_policy: Option<&'static str>,
-    preferences_written: Option<bool>,
-    preferences_ms: Option<f64>,
-    world_checkpoint_ms: Option<f64>,
-    companion_snapshot_ms: Option<f64>,
-    collection_checkpoint_ms: Option<f64>,
+    snapshot_ms: Option<f64>,
+    dispatch_ms: Option<f64>,
     environment_submit_ms: f64,
     creatures_submit_ms: f64,
 }
@@ -72,12 +71,12 @@ impl Frame {
             self.row.creatures_submit_ms = start.elapsed().as_secs_f64() * 1000.;
         }
     }
-    pub(crate) fn record_world_checkpoint(&mut self, elapsed: f64) {
-        self.row.world_checkpoint_ms = Some(elapsed);
+    pub(crate) fn record_dispatch(&mut self, snapshot_ms: f64, dispatch_ms: f64) {
+        self.row.snapshot_ms = Some(snapshot_ms);
+        self.row.dispatch_ms = Some(dispatch_ms);
     }
-    pub(crate) fn record_collection_checkpoint(&mut self, snapshot: f64, durable_write: f64) {
-        self.row.companion_snapshot_ms = Some(snapshot);
-        self.row.collection_checkpoint_ms = Some(durable_write);
+    pub(crate) fn index(&self) -> u32 {
+        self.index
     }
     pub(crate) fn heads(&mut self) -> &mut [[f32; 2]; MAX_FIXTURE_POPULATION] {
         &mut self.row.sample_heads
@@ -87,10 +86,6 @@ impl Frame {
     }
     pub(crate) fn force_identical_settings(&self) -> bool {
         self.row.preferences_policy == Some("legacy")
-    }
-    pub(crate) fn record_preferences(&mut self, written: bool, time_ms: f64) {
-        self.row.preferences_written = Some(written);
-        self.row.preferences_ms = Some(time_ms);
     }
 }
 
@@ -113,12 +108,13 @@ fn preferences_policy(frame: u32) -> Option<&'static str> {
 }
 
 impl Study {
-    pub(crate) fn new(output: PathBuf, background_world: bool) -> Self {
+    pub(crate) fn new(output: PathBuf, background_batch: bool) -> Self {
         Self {
             output,
-            background_world,
+            background_batch,
             frame: 0,
             rows: Vec::with_capacity(SAMPLES as usize),
+            completed: Vec::with_capacity((SAMPLES / CHECKPOINT_STRIDE) as usize),
             prior: None,
         }
     }
@@ -153,11 +149,8 @@ impl Study {
                 wall_to_next_update_ms: 0.,
                 checkpoint: selected_checkpoint(self.frame),
                 preferences_policy: preferences_policy(self.frame),
-                preferences_written: None,
-                preferences_ms: None,
-                world_checkpoint_ms: None,
-                companion_snapshot_ms: None,
-                collection_checkpoint_ms: None,
+                snapshot_ms: None,
+                dispatch_ms: None,
                 environment_submit_ms: 0.,
                 creatures_submit_ms: 0.,
             },
@@ -172,16 +165,26 @@ impl Study {
             frame.row.submit_ms - frame.row.before_save_ms - frame.row.save_ms;
         self.prior = Some((frame.started, frame.row));
     }
+    pub(crate) fn complete(&mut self, completion: CheckpointProof) {
+        assert_eq!(
+            completion.frame,
+            WARMUP + (self.completed.len() as u32 + 1) * CHECKPOINT_STRIDE,
+            "The fixture must finish checkpoints in dispatch order"
+        );
+        self.completed.push(completion);
+    }
     pub(crate) fn finish(&self, width: f32, height: f32, population: usize) -> std::io::Result<()> {
+        assert_eq!(self.completed.len(), (SAMPLES / CHECKPOINT_STRIDE) as usize);
         let proof = serde_json::json!({
-            "schema": "noema.aetherium.live-frame-study.v4",
-            "world_checkpoint_mode": if self.background_world { "worker" } else { "inline" },
+            "schema": "noema.aetherium.live-frame-study.v5",
+            "checkpoint_mode": if self.background_batch { "worker" } else { "inline" },
             "version": env!("CARGO_PKG_VERSION"),
             "viewport": [width, height],
             "population": population,
             "warmup_frames": WARMUP,
             "checkpoint_stride_frames": CHECKPOINT_STRIDE,
-            "notes": "Actual live update and draw path on a synthetic fixture. Run without user input. Checkpoints deliberately scheduled at fixed frame indices for matched phase timing. Preferences write control rotates AB/BA within one run; first two checkpoints are excluded from the paired comparison. World checkpoint time measures the main-thread call: durable I/O inline or dispatch on the worker. Collection time always includes validation, backups and durable writes. CPU submission does not measure GPU completion.",
+            "notes": "Actual live update and draw path with a synthetic fixture and no input. The same serial world, collection and preferences writes run inline or on a worker, with an AB/BA preferences policy after two seed checkpoints. Frames report main-thread snapshot/dispatch or inline work; completions independently report actual I/O. CPU submission does not measure GPU completion.",
+            "completed_checkpoints": self.completed,
             "frames": self.rows,
         });
         std::fs::write(self.output.join("live-frame-study.json"), proof.to_string())
