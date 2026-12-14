@@ -191,3 +191,41 @@ and contact proxies, not subjective motion quality, actual display
 pacing, cognition, or shader behavior. The example exercises all eight
 modern faunal grammars and three preserved catalog genomes. No runtime
 clock, save, asset, or rendering policy changes.
+
+### Gait clock: better simulated-time agreement is not smoother displayed motion
+
+The single-rig replay study at draft
+`9b81f2f11a51869eafa6fac18a1afa5087cd6de2` passed all five jobs in
+[run 49306555001](https://github.com/ShamelesAbyss/Noema/actions/runs/49306555001).
+On the verified Windows trial `1-4-8` tape the elapsed time was 19.6655 s;
+the legacy rig advanced 14.256 s and the bounded candidate 19.6655 s.
+Across eleven specimens, the median mean body-relative node error against
+the 120 Hz reference fell from 27.006 to 0.375 px, but the median peak
+hip-relative foot distance between displayed samples **increased** from
+48.302 to 61.149 px (reference 60.531 px). The equivalent Linux tape did
+not hit the clamp. These findings do not justify a production clock switch.
+
+The optimized, renderer-free timing mode runs the same eleven rigs in
+frame order, excludes setup and position diagnostics from timing, warms
+both modes, and records eight alternating pairs with actual update and
+contact counts. On the Linux x64 cloud host (not the user's Windows PC),
+the Windows tape cost 4,752 versus 14,267 rig updates. The median paired
+wall-time ratio was 2.77× (individual-mode median totals 6.83 and
+22.50 ms over 432 frames). The synthetic irregular control was 3.14×;
+the steady, Linux and isolated pause controls were approximately 1×.
+These measure only the rig work for a replay, not absolute CPU time,
+audio, draw calls, or full app frame times. Raw per-pair values are
+printed for direct inspection:
+
+```sh
+cargo run --release --locked -p noema-core --example gait_clock_lab -- --timing
+cargo run --release --locked -p noema-core --example gait_clock_lab -- --timing /path/to/presentation-study.json
+```
+
+In that specific hosted Windows eight-creature trace, median frame wall
+time was 45.46 ms, of which the app spent 11.56 ms before submitting.
+Median creature and environment submission timings were 0.80 and
+0.68 ms. The remaining 33.92 ms median after submission can include
+driver, scheduling and display work; it is not a measured GPU time.
+Isolate this boundary before removing detail or spending three times as
+much work advancing the rigs.

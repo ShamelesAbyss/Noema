@@ -4,7 +4,7 @@
 use noema_core::{microfauna::Form, BodyRig, Genome, Vec2};
 use serde::Serialize;
 use serde_json::Value;
-use std::path::Path;
+use std::{hint::black_box, io::Read, path::Path, time::Instant};
 
 const LEGACY_LIMIT: f64 = 0.033;
 const MAX_REPLAY_DT: f64 = 0.25;
@@ -68,17 +68,17 @@ impl Replay {
     }
 
     fn advance(&mut self, genome: &Genome, elapsed: f64) {
-        let (accepted, steps) = self.clock.budget(elapsed);
+        let steps = advance_rig(
+            self.clock,
+            &mut self.rig,
+            genome,
+            elapsed,
+            &mut self.metrics.simulated_s,
+            &mut self.landed,
+            &mut self.metrics.contacts,
+        );
         self.metrics.max_steps_per_frame = self.metrics.max_steps_per_frame.max(steps);
-        let dt = accepted / f64::from(steps);
-        for _ in 0..steps {
-            let t = (self.metrics.simulated_s + dt * 0.5) as f32;
-            let vel = Vec2::new(48.0 + (t * 0.6).sin() * 16.0, (t * 0.85).cos() * 28.0);
-            self.rig
-                .update_kinematics_into(genome, dt as f32, t * 3.3, vel, 1.0, &mut self.landed);
-            self.metrics.contacts += self.landed.len();
-            self.metrics.simulated_s += dt;
-        }
+
         for (limb, previous) in self.rig.limbs.iter().zip(&mut self.previous_feet) {
             let current = limb.foot_pos - limb.hip_pos;
             self.metrics.peak_hip_relative_foot_delta_px = self
@@ -114,12 +114,108 @@ impl Replay {
     }
 }
 
+fn advance_rig(
+    clock: Clock,
+    rig: &mut BodyRig,
+    genome: &Genome,
+    elapsed: f64,
+    simulated_s: &mut f64,
+    landed: &mut Vec<usize>,
+    contacts: &mut usize,
+) -> u32 {
+    let (accepted, steps) = clock.budget(elapsed);
+    let dt = accepted / f64::from(steps);
+    for _ in 0..steps {
+        let t = (*simulated_s + dt * 0.5) as f32;
+        let vel = Vec2::new(48.0 + (t * 0.6).sin() * 16.0, (t * 0.85).cos() * 28.0);
+        rig.update_kinematics_into(genome, dt as f32, t * 3.3, vel, 1.0, landed);
+        *contacts += landed.len();
+        *simulated_s += dt;
+    }
+    steps
+}
+
+fn specimens() -> Vec<(String, Genome)> {
+    let mut genomes: Vec<_> = Form::PRISM
+        .into_iter()
+        .enumerate()
+        .map(|(i, f)| (f.label().to_owned(), f.generate(0xA37E_4A00 + i as u64)))
+        .collect();
+    genomes.extend([7, 71, 1111].map(|i| (format!("Catalog-{i}"), Genome::from_founding_id(i))));
+    genomes
+}
+
+fn time_tape(frames: &[f64], tape: &str) {
+    const PAIRS: usize = 8;
+    let genomes = specimens();
+    let initial: Vec<_> = genomes
+        .iter()
+        .map(|(_, g)| BodyRig::from_genome(g, Vec2::new(0., 0.), 1.0))
+        .collect();
+    let run = |clock| {
+        let mut rigs = initial.clone();
+        let mut states: Vec<_> = rigs
+            .iter()
+            .map(|r| (0., Vec::with_capacity(r.limbs.len()), 0))
+            .collect();
+        let start = Instant::now();
+        let mut steps = 0_u64;
+        for &dt in black_box(frames) {
+            for ((rig, (_, genome)), (simulated_s, landed, contacts)) in
+                rigs.iter_mut().zip(&genomes).zip(&mut states)
+            {
+                steps += u64::from(advance_rig(
+                    clock,
+                    rig,
+                    genome,
+                    dt,
+                    simulated_s,
+                    landed,
+                    contacts,
+                ));
+            }
+        }
+        black_box((&rigs, &states));
+        let wall = start.elapsed();
+        let contacts: usize = states.iter().map(|(_, _, contacts)| contacts).sum();
+        serde_json::json!({"wall_us":wall.as_secs_f64()*1e6,
+            "rig_steps":steps,"contacts":contacts})
+    };
+    // Warm both modes on this exact workload. Alternate order to reduce drift bias.
+    drop(run(Clock::Legacy));
+    drop(run(Clock::Bounded));
+    let pairs: Vec<_> = (0..PAIRS)
+        .map(|i| {
+            let legacy_first = i % 2 == 0;
+            let (legacy, bounded) = if legacy_first {
+                (run(Clock::Legacy), run(Clock::Bounded))
+            } else {
+                let bounded = run(Clock::Bounded);
+                (run(Clock::Legacy), bounded)
+            };
+            serde_json::json!({"legacy_first":legacy_first,"legacy":legacy,"bounded":bounded})
+        })
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({
+            "schema":"noema.gait-clock-cost.v1","tape":tape,"frames":frames.len(),
+            "specimens":genomes.len(),"architecture":std::env::consts::ARCH,
+            "os":std::env::consts::OS,"debug_assertions":cfg!(debug_assertions),"pairs":pairs,
+        })
+    );
+}
+
 fn read_tape(path: &Path) -> Result<Vec<f64>, String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_TAPE_BYTES {
         return Err("Expected a bounded presentation-study JSON file".into());
     }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_TAPE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_TAPE_BYTES {
         return Err("Tape grew beyond size limit".into());
     }
@@ -151,12 +247,7 @@ fn decode_tape(d: &Value) -> Result<Vec<f64>, String> {
 }
 
 fn run_tape(frames: &[f64], tape: &str) {
-    let mut genomes: Vec<_> = Form::PRISM
-        .into_iter()
-        .enumerate()
-        .map(|(i, f)| (f.label().to_owned(), f.generate(0xA37E_4A00 + i as u64)))
-        .collect();
-    genomes.extend([7, 71, 1111].map(|i| (format!("Catalog-{i}"), Genome::from_founding_id(i))));
+    let genomes = specimens();
     let mut results = Vec::with_capacity(genomes.len());
     for (name, genome) in &genomes {
         let initial = BodyRig::from_genome(genome, Vec2::new(0., 0.), 1.0);
@@ -182,18 +273,27 @@ fn run_tape(frames: &[f64], tape: &str) {
 }
 
 fn main() -> Result<(), String> {
-    if let Some(path) = std::env::args_os().nth(1) {
-        run_tape(&read_tape(Path::new(&path))?, "measured");
+    let mut args = std::env::args_os().skip(1).peekable();
+    let time = args.next_if(|a| a == "--timing").is_some();
+    if time && cfg!(debug_assertions) {
+        return Err("Run the gait timing study with --release".into());
+    }
+    let run = if time { time_tape } else { run_tape };
+    if let Some(path) = args.next() {
+        if args.next().is_some() {
+            return Err("Usage: gait_clock_lab [--timing] [presentation-study.json]".into());
+        }
+        run(&read_tape(Path::new(&path))?, "measured");
     } else {
-        run_tape(&[1. / 60.; 432], "steady-60-hz");
-        run_tape(
+        run(&[1. / 60.; 432], "steady-60-hz");
+        run(
             &[0.045, 0.048, 0.051, 0.037, 0.045, 0.046].repeat(72),
             "irregular-host-like",
         );
         let mut interrupted = vec![1. / 60.; 432];
         interrupted[108] = 0.20;
         interrupted[216] = 0.10;
-        run_tape(&interrupted, "pause-control");
+        run(&interrupted, "pause-control");
     }
     Ok(())
 }
