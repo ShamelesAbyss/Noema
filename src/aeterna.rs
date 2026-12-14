@@ -1025,11 +1025,7 @@ pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()>
     assert_eq!((direct.width, direct.height), (cached.width, cached.height));
     let mut pixels = [0_u64; 3];
     let mut sum = 0_u64;
-    for (a, b) in direct
-        .bytes
-        .chunks_exact(4)
-        .zip(cached.bytes.chunks_exact(4))
-    {
+    for (a, b) in direct.get_image_data().iter().zip(cached.get_image_data()) {
         let diffs = [
             a[0].abs_diff(b[0]),
             a[1].abs_diff(b[1]),
@@ -1041,6 +1037,7 @@ pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()>
         pixels[1] += u64::from(delta > 8);
         pixels[2] += u64::from(delta > 32);
     }
+    let capture_dimensions = [direct.width, direct.height];
     let area = u64::from(direct.width) * u64::from(direct.height);
     for (name, frame) in [("reference.png", direct), ("cached.png", cached)] {
         let file = out.join(name);
@@ -1053,7 +1050,8 @@ pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()>
     let report = serde_json::json!({
         "schema": "noema.aeterna.still-cache.v1",
         "fixture": "still rain, same viewport, AB/BA interleaving, reference vs cached",
-        "physical_capture": [area, cache.target.as_ref().map(|(k, _)| [k.width, k.height])],
+        "capture_px": capture_dimensions,
+        "cache_texture_px": cache.target.as_ref().map(|(k, _)| [k.width, k.height]),
         "first_cached_frame_ms": first_frame_ms,
         "cached_scene_renders": cache.renders,
         "pairs": SAMPLES,
