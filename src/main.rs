@@ -597,8 +597,27 @@ async fn main() {
     let mut pending_sound_test = None;
     let mut toast_timer: f32 = 4.5;
     let mut autosave_timer: f32 = 0.0;
+    macroquad::input::prevent_quit();
 
     loop {
+        let closing = macroquad::input::is_quit_requested();
+        if closing {
+            store.drain_autosave();
+        }
+        if let Some(receipt) = store.poll_autosave() {
+            if let Some(error) = receipt.world_error {
+                if world_warning.is_none() {
+                    eprintln!("NOEMA world storage: {error}");
+                    toast_message = error.clone();
+                    toast_timer = 4.;
+                }
+                world_warning = Some(error);
+            }
+            record_persist_result(receipt.storage_result, &mut storage_warning);
+        }
+        if closing {
+            return;
+        }
         let frame_time = get_frame_time();
         if let Some(study) = &mut live_study {
             assert!(
@@ -1901,11 +1920,14 @@ async fn main() {
         if let Some(frame) = &mut profile_frame {
             frame.mark_before_save();
         }
+        // Exercise the real autosave dispatch path without a 12-second CI wait.
+        if first_launch_probe.is_some() && first_launch_frames == 12 {
+            autosave_timer = 12.;
+        }
         let checkpoint = profile_frame
             .as_ref()
             .map_or(autosave_timer >= 12.0, live_frame_study::Frame::checkpoint);
         if checkpoint {
-            autosave_timer = 0.0;
             if let Some(frame) = &mut profile_frame {
                 assert!(world_mode, "Synthetic study left Aetherium");
                 let started = std::time::Instant::now();
@@ -1939,22 +1961,18 @@ async fn main() {
                     ready.elapsed().as_secs_f64() * 1000.,
                 );
             } else {
-                if world_mode {
-                    if let Err(error) = store.save_aetherium(&world_memory) {
-                        if world_warning.is_none() {
-                            toast_message = error.clone();
-                            toast_timer = 4.;
-                        }
-                        world_warning = Some(error);
+                match store.try_autosave(
+                    world_mode.then_some(&world_memory),
+                    || collection_with_active(&collection, &crawlers),
+                    &settings,
+                ) {
+                    Ok(true) => autosave_timer = 0.,
+                    Ok(false) => {} // Retry with a fresh snapshot after completion.
+                    Err(error) => {
+                        autosave_timer = 0.; // Avoid repeatedly reporting a spawn failure.
+                        record_persist_result(Err(error), &mut storage_warning);
                     }
                 }
-                persist_now(
-                    &store,
-                    &crawlers,
-                    &collection,
-                    &settings,
-                    &mut storage_warning,
-                );
             }
         }
 
@@ -2343,6 +2361,20 @@ async fn main() {
                     .filter_map(|c| Form::identify(&c.genome).map(Form::label))
                     .collect();
                 assert_eq!(forms, ["Ant", "Moth"]);
+                store.drain_autosave();
+                if let Some(receipt) = store.poll_autosave() {
+                    assert!(receipt.world_error.is_none() && receipt.storage_result.is_ok());
+                }
+                assert!(world_warning.is_none() && storage_warning.is_none());
+                let checkpoint = store
+                    .load_aetherium()
+                    .expect("Read durable world checkpoint");
+                assert!(checkpoint.clock > 0. && checkpoint.clock <= world_memory.clock);
+                let saved_collection = store
+                    .load_collection()
+                    .expect("Read durable companion checkpoint");
+                assert_eq!(saved_collection.active_sanctuary.len(), 2);
+                assert_eq!(store.load_settings(), settings);
                 let screen = get_screen_data();
                 let png = out_dir.join("first-launch.png");
                 screen.export_png(png.to_str().expect("PNG path must be UTF-8"));
@@ -2355,6 +2387,7 @@ async fn main() {
                     "population": crawlers.len(),
                     "forms": forms,
                     "regional_music_enabled": settings.garden.region_music,
+                    "background_autosave_verified": true,
                     "native_callbacks": audio.output_probe().0,
                     "callback_peak": audio.output_probe().1,
                 });

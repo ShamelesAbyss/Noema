@@ -57,6 +57,7 @@ if __name__ == "__main__":
     assert boot["schema"] == "noema.first-launch.v1" and boot["scene"] == "aetherium"
     assert not boot["wikipedia_article"] and boot["frames"] == 30 and boot["population"] == 2
     assert boot["forms"] == ["Ant", "Moth"] and boot["regional_music_enabled"]
+    assert boot["background_autosave_verified"] is True
     boot_image = (first_launch / "first-launch.png").read_bytes()
     assert boot_image[:8] == b"\x89PNG\r\n\x1a\n" and len(boot_image) > 25_000
     report["first_launch"] = {**boot, "sha256": hashlib.sha256(boot_image).hexdigest()}
