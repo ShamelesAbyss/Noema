@@ -2391,6 +2391,8 @@ async fn main() {
 
         if let (Some(study), Some(mut frame)) = (&mut live_study, profile_frame) {
             if let Some(path) = study.warmup_capture(frame.index()) {
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                study.read_framebuffer_sampling();
                 get_screen_data().export_png(path.to_str().expect("UTF-8 presentation path"));
             }
             // Bounded synthetic fixture positions, not personal save data.

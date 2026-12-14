@@ -14,9 +14,17 @@ pub(crate) struct Study {
     frame: u32,
     background_batch: bool,
     requested_samples: Option<u8>,
+    framebuffer: Option<FramebufferSampling>,
     rows: Vec<Sample>,
     completed: Vec<CheckpointProof>,
     prior: Option<(Instant, Sample)>,
+}
+
+#[derive(Serialize)]
+struct FramebufferSampling {
+    draw_binding: i32,
+    sample_buffers: i32,
+    samples: i32,
 }
 
 #[derive(Serialize)]
@@ -118,6 +126,7 @@ impl Study {
             output,
             background_batch,
             requested_samples,
+            framebuffer: None,
             frame: 0,
             rows: Vec::with_capacity(SAMPLES as usize),
             completed: Vec::with_capacity((SAMPLES / CHECKPOINT_STRIDE) as usize),
@@ -190,19 +199,47 @@ impl Study {
             None
         }
     }
+    /// Measure the actual framebuffer once, before timed frames. A window
+    /// backend can ignore the requested sample count on a particular driver.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub(crate) fn read_framebuffer_sampling(&mut self) {
+        use macroquad::miniquad::gl::{glGetIntegerv, GL_DRAW_FRAMEBUFFER_BINDING};
+        // OpenGL 4.6 Core Specification §23, framebuffer-dependent state.
+        const GL_SAMPLE_BUFFERS: u32 = 0x80A8;
+        const GL_SAMPLES: u32 = 0x80A9;
+        let mut draw_binding = -1;
+        let mut sample_buffers = -1;
+        let mut samples = -1;
+        // SAFETY: This is called by the native render loop on its active
+        // OpenGL thread. Each enum writes one integer to local writable memory.
+        unsafe {
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &mut draw_binding);
+            glGetIntegerv(GL_SAMPLE_BUFFERS, &mut sample_buffers);
+            glGetIntegerv(GL_SAMPLES, &mut samples);
+        }
+        if draw_binding >= 0 && sample_buffers >= 0 && samples >= 0 {
+            self.framebuffer = Some(FramebufferSampling {
+                draw_binding,
+                sample_buffers,
+                samples,
+            });
+        }
+    }
+
     pub(crate) fn finish(&self, width: f32, height: f32, population: usize) -> std::io::Result<()> {
         if let Some(samples) = self.requested_samples {
             assert!(self.completed.is_empty());
             assert!(!self.output.join("isolated-noema-data").exists());
             let proof = serde_json::json!({
-                "schema": "noema.aetherium.presentation-study.v1",
+                "schema": "noema.aetherium.presentation-study.v2",
                 "version": env!("CARGO_PKG_VERSION"),
                 "requested_samples": samples,
+                "framebuffer": self.framebuffer,
                 "viewport": [width, height],
                 "population": population,
                 "warmup_frames": WARMUP,
                 "preview_frame": WARMUP / 2,
-                "notes": "Identical app-level draw and update path with requested framebuffer sampling changed. Actual framebuffer sample count is not queried. No checkpoint writes. Screenshot during warmup only, for qualitative review. Post-submit wall is not a pure GPU measurement.",
+                "notes": "Identical app-level draw and update path with requested framebuffer sampling changed. Actual bound framebuffer samples are queried once during warmup on Windows and Linux when supported. No checkpoint writes. Screenshot during warmup only, for qualitative review. Post-submit wall is not a pure GPU measurement.",
                 "frames": self.rows,
             });
             return std::fs::write(

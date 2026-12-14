@@ -151,3 +151,23 @@ advanced a 31st frame before the callback and rejected its own valid close.
 After sealing frame 30, it now waits without advancing the world or
 scheduling another save. The test still requires the native callback and
 exact newest/prior save readback on both platforms.
+
+### Presentation study: baseline without saves
+
+Exact draft `aaab1064840ebe731a20bad6a93b90c833dd8aa8`, CI
+`49295097318`. Both ZIP digests and four live traces per OS were checked
+independently, at fixed per-platform viewports with unchanged world rendering
+and no checkpoint I/O. With eight companions, requested 4×→1× changed the
+Windows frame p95/p99 from 52.027/72.638 to 46.983/48.604 ms, but the median
+only from 46.203 to 45.765 ms and all 432 updates still reached the 33 ms
+creature timestep cap. Linux eight-companion p95 instead went from 22.145
+to 23.445 ms. These were separate hosted sessions; the first study did not
+query how many samples each backend actually used. The Windows 8-companion
+warmup screenshots both showed complete neon structures; different poses
+make them qualitative rather than pixel-matched. No default change is
+justified.
+
+The next study queries the [bound draw framebuffer state](https://registry.khronos.org/OpenGL/specs/gl/glspec46.core.pdf#page=677)
+once during warmup and reverses case order in a second replication. Equal
+or unknown actual sample counts do not support an antialiasing inference.
+Post-submit wall time includes both platform and driver work, not just GPU time.
