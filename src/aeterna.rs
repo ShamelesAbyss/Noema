@@ -187,17 +187,89 @@ impl ListeningAction {
     }
 }
 
+// A small atlas-free lettering pass for the listening controls. All UI text
+// here is controlled ASCII; the rest of NOEMA keeps its existing font.
+fn listening_glyph(ch: u8) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        b'0' => [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e],
+        b'1' => [0x04, 0x0c, 0x14, 0x04, 0x04, 0x04, 0x0e],
+        b'2' => [0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f],
+        b'3' => [0x1e, 0x01, 0x01, 0x06, 0x01, 0x01, 0x1e],
+        b'4' => [0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02],
+        b'5' => [0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e],
+        b'6' => [0x06, 0x08, 0x10, 0x1e, 0x11, 0x11, 0x0e],
+        b'7' => [0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        b'8' => [0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e],
+        b'9' => [0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c],
+        b'A' => [0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
+        b'B' => [0x1e, 0x11, 0x11, 0x1e, 0x11, 0x11, 0x1e],
+        b'C' => [0x0f, 0x10, 0x10, 0x10, 0x10, 0x10, 0x0f],
+        b'D' => [0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e],
+        b'E' => [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f],
+        b'F' => [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10],
+        b'G' => [0x0f, 0x10, 0x10, 0x17, 0x11, 0x11, 0x0f],
+        b'H' => [0x11, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
+        b'I' => [0x0e, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e],
+        b'J' => [0x01, 0x01, 0x01, 0x01, 0x11, 0x11, 0x0e],
+        b'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        b'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f],
+        b'M' => [0x11, 0x1b, 0x15, 0x15, 0x11, 0x11, 0x11],
+        b'N' => [0x11, 0x19, 0x19, 0x15, 0x13, 0x13, 0x11],
+        b'O' => [0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
+        b'P' => [0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10],
+        b'Q' => [0x0e, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0d],
+        b'R' => [0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11],
+        b'S' => [0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e],
+        b'T' => [0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        b'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
+        b'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0a, 0x04],
+        b'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1b, 0x11],
+        b'X' => [0x11, 0x11, 0x0a, 0x04, 0x0a, 0x11, 0x11],
+        b'Y' => [0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04],
+        b'Z' => [0x1f, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1f],
+        b'/' => [0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10],
+        b'-' => [0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00],
+        b'(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        b')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        b'%' => [0x19, 0x1a, 0x02, 0x04, 0x08, 0x0b, 0x13],
+        b'?' => [0x0e, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
+        b' ' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+        _ => listening_glyph(b'?'),
+    }
+}
+
+fn listening_letters(label: &str, x: f32, baseline: f32, unit: f32, color: Color) {
+    for (index, ch) in label.bytes().enumerate() {
+        let left = x + index as f32 * unit * 6.;
+        for (row, bits) in listening_glyph(ch).into_iter().enumerate() {
+            let y = baseline + (row as f32 - 7.) * unit;
+            let mut col = 0;
+            while col < 5 {
+                if bits & (16 >> col) == 0 {
+                    col += 1;
+                    continue;
+                }
+                let start = col;
+                while col < 5 && bits & (16 >> col) != 0 {
+                    col += 1;
+                }
+                draw_rectangle(
+                    left + start as f32 * unit,
+                    y,
+                    (col - start) as f32 * unit,
+                    unit,
+                    color,
+                );
+            }
+        }
+    }
+}
+
 pub fn listening_hint(viewport: Vec2) {
-    let label = "F2  Listening controls";
-    let size = (viewport.y * 0.026).clamp(15., 23.);
-    let width = measure_text(label, None, size as u16, 1.).width;
-    draw_text(
-        label,
-        (viewport.x - width - 16.).max(5.),
-        size + 10.,
-        size,
-        SILVER,
-    );
+    let label = "F2 Listening controls";
+    let unit = (viewport.x * 0.32 / (6. * label.len() as f32)).clamp(0.7, 1.65);
+    let width = label.len() as f32 * 6. * unit;
+    listening_letters(label, (viewport.x - width - 16.).max(5.), 26., unit, SILVER);
 }
 
 fn listening_layout(viewport: Vec2) -> (Vec2, Vec2, f32) {
@@ -213,29 +285,15 @@ pub fn listening_panel(viewport: Vec2, settings: GardenSettings) {
     let (origin, size, line) = listening_layout(viewport);
     let left = origin.x + size.x * 0.06;
     let right = origin.x + size.x * 0.94;
-    const FONT_SIZE: u16 = 24;
-    let fit = |text: &str, width: f32, nominal: f32| {
-        let base = measure_text(text, None, FONT_SIZE, 1.).width;
-        let scale = (nominal / f32::from(FONT_SIZE)).min(width / base.max(1.));
-        (scale, base * scale)
-    };
     let draw = |text: &str, y: f32, width: f32, nominal: f32, color: Color, align_right: bool| {
-        let (font_scale, text_width) = fit(text, width, nominal);
-        draw_text_ex(
-            text,
-            if align_right {
-                right - text_width
-            } else {
-                left
-            },
-            y,
-            TextParams {
-                font_size: FONT_SIZE,
-                font_scale,
-                color,
-                ..Default::default()
-            },
-        );
+        let span = (6. * text.len() as f32 - 1.).max(1.);
+        let unit = (nominal / 9.).min(width / span);
+        let x = if align_right {
+            right - span * unit
+        } else {
+            left
+        };
+        listening_letters(text, x, y, unit, color);
     };
     draw_rectangle(
         0.,
@@ -262,9 +320,6 @@ pub fn listening_panel(viewport: Vec2, settings: GardenSettings) {
             Color::from_rgba(39, 26, 62, 255),
         );
     }
-    // Submit the opaque geometry first. Keep all glyphs on one size in the
-    // font atlas and scale them instead of creating new glyphs on resize.
-    set_default_camera();
     draw(
         "The Listening Room",
         origin.y + line * 2.,
@@ -946,6 +1001,21 @@ mod tests {
             ListeningAction::Louder.apply(&mut config);
         }
         assert_eq!(config.volume(), 1.);
+    }
+
+    #[test]
+    fn listening_copy_is_covered_by_the_atlas_free_lettering() {
+        let fallback = listening_glyph(b'?');
+        let mut config = GardenSettings::default();
+        for _ in 0..12 {
+            for action in ListeningAction::ALL {
+                let value = action.value(config);
+                for byte in action.label().bytes().chain(value.bytes()) {
+                    assert_ne!(listening_glyph(byte), fallback, "unsupported byte: {byte}");
+                }
+                action.apply(&mut config);
+            }
+        }
     }
 
     #[test]
