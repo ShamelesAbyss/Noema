@@ -589,6 +589,16 @@ async fn main() {
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = world_mode.then(aetherium::Terrain::new);
+    if matches!(
+        present_probe,
+        Some(live_frame_study::PresentProbe::NoVeins | live_frame_study::PresentProbe::Natural)
+    ) {
+        assert!(terrain
+            .as_ref()
+            .is_some_and(aetherium::Terrain::shader_ready));
+        assert_ne!(settings.quality, persistence::QualityPreset::Low);
+    }
+
     let atlas = aetherium::Atlas::new(aetherium);
     let mut atlas_recorder = aetherium::history::Recorder::default();
     let mut cathedral_trace: Option<(noema_core::aetherium::echo::Strike, f32)> = None;
@@ -2053,13 +2063,19 @@ async fn main() {
         let view = visual::View::camera(&camera, sw, sh);
         if world_mode {
             if let Some(t) = &terrain {
-                t.draw(
-                    aetherium,
-                    &shelters,
-                    view,
-                    world_memory.clock,
-                    settings.quality != persistence::QualityPreset::Low,
-                );
+                let detailed = settings.quality != persistence::QualityPreset::Low;
+                if present_probe == Some(live_frame_study::PresentProbe::NoVeins) {
+                    t.draw_with_veins(
+                        aetherium,
+                        &shelters,
+                        view,
+                        world_memory.clock,
+                        detailed,
+                        false,
+                    );
+                } else {
+                    t.draw(aetherium, &shelters, view, world_memory.clock, detailed);
+                }
             }
         } else {
             draw_current(habitat, habitat_time, Some(view));

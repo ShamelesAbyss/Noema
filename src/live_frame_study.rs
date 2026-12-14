@@ -12,6 +12,7 @@ const CHECKPOINT_STRIDE: u32 = 24;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PresentProbe {
     Natural,
+    NoVeins,
     Flush,
     Finish,
 }
@@ -20,6 +21,7 @@ impl PresentProbe {
     pub(crate) fn parse(arg: Option<&str>) -> Option<Self> {
         match arg {
             Some("--study-present-natural") => Some(Self::Natural),
+            Some("--study-present-no-veins") => Some(Self::NoVeins),
             Some("--study-present-flush") => Some(Self::Flush),
             Some("--study-present-finish") => Some(Self::Finish),
             _ => None,
@@ -29,6 +31,7 @@ impl PresentProbe {
     fn label(self) -> &'static str {
         match self {
             Self::Natural => "natural",
+            Self::NoVeins => "no-veins",
             Self::Flush => "flush",
             Self::Finish => "finish",
         }
@@ -299,6 +302,7 @@ impl Study {
                     "noema.aetherium.presentation-study.v2"
                 },
                 "present_probe": self.present_probe.map(PresentProbe::label),
+                "terrain_veins": self.present_probe.map(|p| p != PresentProbe::NoVeins),
                 "version": env!("CARGO_PKG_VERSION"),
                 "requested_samples": samples,
                 "framebuffer": self.framebuffer,
@@ -351,6 +355,7 @@ mod tests {
         assert_eq!(PresentProbe::parse(Some("--study-presentation-4x")), None);
         for (arg, mode) in [
             ("--study-present-natural", PresentProbe::Natural),
+            ("--study-present-no-veins", PresentProbe::NoVeins),
             ("--study-present-flush", PresentProbe::Flush),
             ("--study-present-finish", PresentProbe::Finish),
         ] {

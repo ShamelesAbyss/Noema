@@ -130,7 +130,23 @@ impl Terrain {
         .ok();
         Self(mat)
     }
+    pub(crate) fn shader_ready(&self) -> bool {
+        self.0.is_some()
+    }
     pub fn draw(&self, world: World, shelters: &Shelters, view: View, time: f32, detailed: bool) {
+        self.draw_with_veins(world, shelters, view, time, detailed, detailed);
+    }
+    /// Explicit comparison for the isolated native timing fixture. No other
+    /// environment layer, camera, physics or audio policy is affected.
+    pub(crate) fn draw_with_veins(
+        &self,
+        world: World,
+        shelters: &Shelters,
+        view: View,
+        time: f32,
+        detailed: bool,
+        veins: bool,
+    ) {
         if let Some(mat) = &self.0 {
             mat.set_uniform(
                 "Geography",
@@ -138,7 +154,7 @@ impl Terrain {
                     world.offset.x,
                     world.offset.y,
                     world.phase,
-                    if detailed { 1. } else { 0. },
+                    if veins { 1. } else { 0. },
                 ),
             );
             mat.set_uniform("Lighting", vec4(time, world.illumination(time), 0., 0.));

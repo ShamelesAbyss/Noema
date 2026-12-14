@@ -192,13 +192,13 @@ jobs:
           path: aeterna-live-study/*/live-frame-study.json
           if-no-files-found: error
 
-      - name: Separate native batch submission and completion waits
+      - name: Measure the isolated terrain vein shader cost
         if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-presentation-study'
         shell: bash
         run: |
-          mkdir aeterna-present-boundary
+          mkdir aeterna-terrain-veins
           run_case() {
-            local mode="$2" out="aeterna-present-boundary/$1-$2"
+            local mode="$2" out="aeterna-terrain-veins/$1-$2"
             if [ "$RUNNER_OS" = Windows ]; then
               native-smoke/noema.exe "--study-present-${mode}" "$out" 8
             else
@@ -206,22 +206,21 @@ jobs:
             fi
           }
           run_case 1 natural
-          run_case 1 flush
-          run_case 1 finish
-          run_case 2 finish
-          run_case 2 flush
+          run_case 1 no-veins
+          run_case 2 no-veins
           run_case 2 natural
           python - <<'PYRUN'
           import json, math, struct
           from pathlib import Path
-          roots = Path("aeterna-present-boundary")
+          roots = Path("aeterna-terrain-veins")
           viewports = set()
-          for trial, mode in ((r, m) for r in (1, 2) for m in ("natural", "flush", "finish")):
+          for trial, mode in ((r, m) for r in (1, 2) for m in ("natural", "no-veins")):
               case = roots / f"{trial}-{mode}"
               assert {p.name for p in case.iterdir()} == {"presentation-study.json", "warmup-preview.png"}
               d = json.loads((case / "presentation-study.json").read_bytes())
               assert d["schema"] == "noema.aetherium.present-boundary.v1"
               assert d["requested_samples"] == 4 and d["population"] == 8 and d["present_probe"] == mode
+              assert d["terrain_veins"] is (mode == "natural")
               fb = d["framebuffer"]
               if fb is not None:
                   assert set(fb) == {"draw_binding", "sample_buffers", "samples"}
@@ -237,19 +236,16 @@ jobs:
                   assert f["preferences_policy"] is None and f["dispatch_ms"] is None and f["snapshot_ms"] is None
                   for key in ("submit_ms", "wall_to_next_update_ms", "before_save_ms", "environment_submit_ms", "creatures_submit_ms", "creature_dt_discarded_ms"):
                       assert math.isfinite(f[key]) and f[key] >= 0
-                  for key, enabled in (("explicit_flush_wall_ms", mode != "natural"), ("finish_wall_ms", mode == "finish")):
-                      v = f[key]
-                      assert (math.isfinite(v) and 0 <= v <= f["submit_ms"]) if enabled else v is None
-                  probes = (f["explicit_flush_wall_ms"] or 0) + (f["finish_wall_ms"] or 0)
-                  assert f["wall_to_next_update_ms"] >= f["submit_ms"] >= probes
+                  assert f["explicit_flush_wall_ms"] is None and f["finish_wall_ms"] is None
+                  assert f["wall_to_next_update_ms"] >= f["submit_ms"]
                   assert len(f["sample_heads"]) == 8
           assert len(viewports) == 1, viewports
           PYRUN
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-presentation-study'
         with:
-          name: present-boundary-${{ runner.os }}
-          path: aeterna-present-boundary/
+          name: terrain-veins-${{ runner.os }}
+          path: aeterna-terrain-veins/
           if-no-files-found: error
 
       - name: Package the exact checked release executable

@@ -243,3 +243,25 @@ the completion mode keeps moving the command submission itself from being
 mistaken for a completion effect. No default draw, motion, or save path is
 changed. This study is not a performance improvement until native results
 support an independently tested production change.
+
+The exact native present-boundary experiment (`31f79f3`,
+[run 49319068367](https://github.com/ShamelesAbyss/Noema/actions/runs/49319068367))
+passed all five jobs; both original artifact SHA-256 digests and all
+5,184 timed frames plus the twelve warmup PNGs were verified. Each OS
+had a single viewport and sample configuration across all six sessions.
+On hosted Windows, blocking completion took a median 17.96–18.10 ms
+and moved the ordinary ~22 ms tail down to ~3.9 ms, with total frame
+medians still near 30 ms. On hosted Linux, the equivalent wait was
+31.04 ms, the ~32 ms tail dropped to ~1 ms, and total medians stayed
+near 38.6 ms. Flush-only added no measurable median wait. This supports
+testing rendering work instead of shipping the completion call or
+changing motion timing. It does not prove a physical GPU bottleneck or
+establish that the tail of every natural frame has the same cause.
+Absolute host frame rates varied substantially from earlier runs.
+
+Next, a replicated isolated native fixture changes only the costly
+nine-neighbor procedural vein layer inside the full-screen terrain
+shader. It requires the shader to load and keeps flora, silhouettes,
+camera, samples, simulation, and sound configuration the same.
+Disabling an effect here is a controlled measurement, not a release
+default or a judgment that the visual detail should be removed.
