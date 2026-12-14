@@ -875,6 +875,16 @@ fn flower(base: Vec2, s: f32, sway: f32, daffodil: bool, atmosphere: f32) {
 
 const SCENE_PIXEL_LIMIT: u32 = 4_194_304;
 const SCENE_EDGE_LIMIT: u32 = 4096;
+// Four RGBA8 samples plus the resolved RGBA8 texture. This bounds the
+// estimated color storage of one target, not driver allocations.
+const SCENE_COLOR_BYTE_LIMIT: u32 = 32 * 1024 * 1024;
+
+fn allowed_color_bytes(width: u32, height: u32, msaa: bool) -> bool {
+    width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(if msaa { 20 } else { 4 }))
+        .is_some_and(|bytes| bytes <= SCENE_COLOR_BYTE_LIMIT)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StillSceneKey {
@@ -916,6 +926,7 @@ impl StillSceneKey {
 struct StillScene {
     target: Option<(StillSceneKey, RenderTarget)>,
     renders: u32,
+    msaa: bool,
 }
 
 impl StillScene {
@@ -926,6 +937,10 @@ impl StillScene {
             self.target = None;
             return false;
         };
+        if !allowed_color_bytes(key.width, key.height, self.msaa) {
+            self.target = None;
+            return false;
+        }
         if self
             .target
             .as_ref()
@@ -934,7 +949,13 @@ impl StillScene {
             let preferred = self.target.take().and_then(|(old, surface)| {
                 (old.width == key.width && old.height == key.height).then_some(surface)
             });
-            let surface = preferred.unwrap_or_else(|| render_target(key.width, key.height));
+            let surface = preferred.unwrap_or_else(|| {
+                if self.msaa {
+                    render_target_msaa(key.width, key.height)
+                } else {
+                    render_target(key.width, key.height)
+                }
+            });
             surface.texture.set_filter(FilterMode::Nearest);
             set_camera(&Camera2D {
                 render_target: Some(surface.clone()),
@@ -964,68 +985,18 @@ impl StillScene {
     }
 }
 
-/// Standalone qualification command; the interactive app is left on the reference path.
-pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()> {
-    use std::time::Instant;
-
-    std::fs::create_dir(out)?;
-    let viewport = vec2(screen_width(), screen_height());
-    let settings = GardenSettings {
-        reduced_motion: true,
-        nature: true,
-        weather: crate::aeterna_audio::Weather::Rain,
-        ..GardenSettings::default()
-    };
-    let garden = Garden::default();
-    let mut cache = StillScene::default();
-    let begin = Instant::now();
-    if !cache.draw(&garden, viewport, settings) {
-        return Err(std::io::Error::other(
-            "viewport exceeds cache texture budget",
-        ));
-    }
-    next_frame().await;
-    let first_frame_ms = begin.elapsed().as_secs_f64() * 1000.;
-
-    const WARMUP_PAIRS: usize = 8;
-    const SAMPLES: usize = 48;
-    let mut submit = [Vec::with_capacity(SAMPLES), Vec::with_capacity(SAMPLES)];
-    let mut wall = [Vec::with_capacity(SAMPLES), Vec::with_capacity(SAMPLES)];
-    for pair in 0..WARMUP_PAIRS + SAMPLES {
-        let order = if pair.is_multiple_of(2) {
-            [0, 1]
-        } else {
-            [1, 0]
-        };
-        for lane in order {
-            let begin = Instant::now();
-            if lane == 0 {
-                garden.draw(viewport, settings, 0.08);
-            } else {
-                assert!(cache.draw(&garden, viewport, settings));
-            }
-            let submit_ms = begin.elapsed().as_secs_f64() * 1000.;
-            next_frame().await;
-            if pair >= WARMUP_PAIRS {
-                submit[lane].push(submit_ms);
-                wall[lane].push(begin.elapsed().as_secs_f64() * 1000.);
-            }
-        }
-    }
+fn cache_pixel_delta(reference: &Image, trial: &Image) -> serde_json::Value {
     assert_eq!(
-        cache.renders, 1,
-        "still terrain should reuse just one render"
+        (reference.width, reference.height),
+        (trial.width, trial.height)
     );
-
-    garden.draw(viewport, settings, 0.08);
-    let direct = get_screen_data();
-    next_frame().await;
-    assert!(cache.draw(&garden, viewport, settings));
-    let cached = get_screen_data();
-    assert_eq!((direct.width, direct.height), (cached.width, cached.height));
     let mut pixels = [0_u64; 3];
     let mut sum = 0_u64;
-    for (a, b) in direct.get_image_data().iter().zip(cached.get_image_data()) {
+    for (a, b) in reference
+        .get_image_data()
+        .iter()
+        .zip(trial.get_image_data())
+    {
         let diffs = [
             a[0].abs_diff(b[0]),
             a[1].abs_diff(b[1]),
@@ -1037,28 +1008,227 @@ pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()>
         pixels[1] += u64::from(delta > 8);
         pixels[2] += u64::from(delta > 32);
     }
-    let capture_dimensions = [direct.width, direct.height];
-    let area = u64::from(direct.width) * u64::from(direct.height);
-    for (name, frame) in [("reference.png", direct), ("cached.png", cached)] {
-        let file = out.join(name);
-        frame.export_png(
+    let area = u64::from(reference.width) * u64::from(reference.height);
+    serde_json::json!({
+        "total": area, "exact_rgb": pixels[0], "over_8": pixels[1],
+        "over_32": pixels[2], "mean_abs_channel": sum as f64 / (area as f64 * 3.),
+    })
+}
+
+#[derive(Default)]
+struct CacheSamples {
+    submit: Vec<f64>,
+    wall: Vec<f64>,
+}
+
+impl CacheSamples {
+    fn push(&mut self, submit_ms: f64, wall_ms: f64) {
+        self.submit.push(submit_ms);
+        self.wall.push(wall_ms);
+    }
+
+    fn report(&mut self) -> serde_json::Value {
+        serde_json::json!({
+            "submit_ms": percentiles(&mut self.submit), "wall_ms": percentiles(&mut self.wall),
+        })
+    }
+}
+
+struct CacheLane {
+    label: &'static str,
+    cache: Option<StillScene>,
+    steady: CacheSamples,
+    fresh: CacheSamples,
+    reflow: CacheSamples,
+    weather: CacheSamples,
+}
+
+impl CacheLane {
+    fn draw(&mut self, garden: &Garden, viewport: Vec2, settings: GardenSettings) {
+        if !self
+            .cache
+            .as_mut()
+            .is_some_and(|c| c.draw(garden, viewport, settings))
+        {
+            garden.draw(viewport, settings, 0.08);
+        }
+    }
+
+    fn rebuilds(&self) -> u32 {
+        self.cache.as_ref().map_or(0, |c| c.renders)
+    }
+}
+
+/// Standalone qualification command; the interactive app is left on the reference path.
+pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()> {
+    use std::time::Instant;
+    std::fs::create_dir(out)?;
+    let viewport = vec2(screen_width(), screen_height());
+    let dpi = macroquad::miniquad::window::dpi_scale();
+    let rain = GardenSettings {
+        reduced_motion: true,
+        nature: true,
+        weather: crate::aeterna_audio::Weather::Rain,
+        ..GardenSettings::default()
+    };
+    let wind = GardenSettings {
+        weather: crate::aeterna_audio::Weather::Wind,
+        ..rain
+    };
+    let garden = Garden::default();
+    let key = StillSceneKey::new(viewport, dpi, rain)
+        .ok_or_else(|| std::io::Error::other("viewport exceeds cache texture budget"))?;
+    // SAFETY: we are on Macroquad's graphics thread, and only copy a feature bit.
+    let resolve = unsafe {
+        get_internal_gl()
+            .quad_context
+            .info()
+            .features
+            .resolve_attachments
+    };
+    let msaa = resolve && allowed_color_bytes(key.width, key.height, true);
+    let mut lanes = [
+        ("reference", None),
+        ("cached", Some(false)),
+        ("msaa4", Some(true)),
+    ]
+    .into_iter()
+    .take(if msaa { 3 } else { 2 })
+    .map(|(label, mode)| CacheLane {
+        label,
+        cache: mode.map(|msaa| StillScene {
+            msaa,
+            ..Default::default()
+        }),
+        steady: CacheSamples::default(),
+        fresh: CacheSamples::default(),
+        reflow: CacheSamples::default(),
+        weather: CacheSamples::default(),
+    })
+    .collect::<Vec<_>>();
+
+    // Warm the graphics driver using the normal path before measuring fresh
+    // cache allocations. These are not process- or driver-cold startup times.
+    for _ in 0..8 {
+        garden.draw(viewport, rain, 0.08);
+        next_frame().await;
+    }
+
+    const TRIALS: usize = 9;
+    const SAMPLES: usize = 48;
+    let n = lanes.len();
+    for trial in 0..TRIALS {
+        for offset in 0..n {
+            let idx = if trial.is_multiple_of(2) {
+                trial + offset
+            } else {
+                trial + n - 1 - offset
+            } % n;
+            let lane = &mut lanes[idx];
+            if let Some(cache) = &mut lane.cache {
+                cache.target = None;
+            }
+            let before = lane.rebuilds();
+            for (phase, scene, size) in [
+                (0, rain, viewport),
+                (1, wind, viewport),
+                (2, wind, viewport * 0.9),
+            ] {
+                let begin = Instant::now();
+                lane.draw(&garden, size, scene);
+                let submit = begin.elapsed().as_secs_f64() * 1000.;
+                next_frame().await;
+                let wall = begin.elapsed().as_secs_f64() * 1000.;
+                match phase {
+                    0 => &mut lane.fresh,
+                    1 => &mut lane.weather,
+                    _ => &mut lane.reflow,
+                }
+                .push(submit, wall);
+                if lane.cache.is_some() {
+                    assert_eq!(
+                        lane.rebuilds(),
+                        before + phase + 1,
+                        "{} invalidation",
+                        lane.label
+                    );
+                }
+            }
+        }
+    }
+
+    for round in 0..8 + SAMPLES {
+        for offset in 0..n {
+            let idx = if round.is_multiple_of(2) {
+                round + offset
+            } else {
+                round + n - 1 - offset
+            } % n;
+            let lane = &mut lanes[idx];
+            let begin = Instant::now();
+            lane.draw(&garden, viewport, rain);
+            let submit = begin.elapsed().as_secs_f64() * 1000.;
+            next_frame().await;
+            if round >= 8 {
+                lane.steady
+                    .push(submit, begin.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+    }
+    let mut direct = None;
+    let mut results = serde_json::Map::new();
+    for mut lane in lanes {
+        lane.draw(&garden, viewport, rain);
+        let capture = get_screen_data();
+        let file = out.join(format!("{}.png", lane.label));
+        capture.export_png(
             file.to_str()
                 .ok_or_else(|| std::io::Error::other("non-UTF-8 output path"))?,
         );
+        next_frame().await;
+        let delta = direct
+            .as_ref()
+            .map(|reference| cache_pixel_delta(reference, &capture));
+        direct.get_or_insert(capture);
+        let rebuilds = lane.rebuilds();
+        if let Some(cache) = &mut lane.cache {
+            // Switching out of reduced motion must use the live renderer and release
+            // the cached target. Returning to still mode must rebuild it once.
+            assert_eq!(
+                rebuilds,
+                (TRIALS * 3 + 1) as u32,
+                "{} steady reuse",
+                lane.label
+            );
+            assert!(!cache.draw(
+                &garden,
+                viewport,
+                GardenSettings {
+                    reduced_motion: false,
+                    ..rain
+                }
+            ));
+            assert!(cache.target.is_none());
+            lane.draw(&garden, viewport, rain);
+            next_frame().await;
+            assert_eq!(lane.rebuilds(), rebuilds + 1);
+        }
+        results.insert(
+            lane.label.to_owned(),
+            serde_json::json!({
+                "steady": lane.steady.report(), "fresh_target": lane.fresh.report(),
+                "weather_change": lane.weather.report(), "viewport_reflow": lane.reflow.report(),
+                "pixels": delta,
+            }),
+        );
     }
-    let options = |lane: usize, submit: &mut [Vec<f64>; 2], wall: &mut [Vec<f64>; 2]| serde_json::json!({"submit_ms": percentiles(&mut submit[lane]), "wall_ms": percentiles(&mut wall[lane])});
     let report = serde_json::json!({
-        "schema": "noema.aeterna.still-cache.v1",
-        "fixture": "still rain, same viewport, AB/BA interleaving, reference vs cached",
-        "capture_px": capture_dimensions,
-        "cache_texture_px": cache.target.as_ref().map(|(k, _)| [k.width, k.height]),
-        "first_cached_frame_ms": first_frame_ms,
-        "cached_scene_renders": cache.renders,
-        "pairs": SAMPLES,
-        "reference": options(0, &mut submit, &mut wall),
-        "cached": options(1, &mut submit, &mut wall),
-        "pixels": { "total": area, "exact_rgb": pixels[0], "over_8": pixels[1], "over_32": pixels[2],
-            "mean_abs_channel": sum as f64 / (area as f64 * 3.) },
+        "schema": "noema.aeterna.still-cache.v2",
+        "fixture": "still rain, matched viewport/settings, rotated order after shared warmup",
+        "cache_texture_px": [key.width, key.height],
+        "msaa_resolve_supported": resolve, "tested_msaa4": msaa,
+        "change_trials_per_lane": TRIALS, "steady_samples_per_lane": SAMPLES,
+        "lanes": results,
     });
     std::fs::write(out.join("timing.json"), serde_json::to_vec_pretty(&report)?)
 }
@@ -1213,6 +1383,10 @@ mod tests {
             reduced_motion: true,
             ..Default::default()
         };
+        assert!(allowed_color_bytes(1480, 940, true));
+        assert!(!allowed_color_bytes(1920, 1080, true));
+        assert!(allowed_color_bytes(1920, 1080, false));
+        assert!(!allowed_color_bytes(u32::MAX, 2, true));
         let original = StillSceneKey::new(size, 1., config).unwrap();
         config.playing = true;
         config.cue = 2;
