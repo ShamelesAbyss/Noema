@@ -27,3 +27,49 @@ Baseline source: 37f43fef (AETHERIUM branding over v0.9.0). Record measurements 
 2. Can region-driven *optional* sound cues augment AETHERIUM while preserving existing creature conversation headroom? Compare matched fixed movement and tone tracks rather than making sound pressure a behavior input by accident.
 3. Where does the native view spend work at different geometry levels? Use the existing assay and a dedicated deterministic garden workload before restructuring the renderer.
 4. Can the private room support comfortable, explicit review of originals without enlarging its trust boundary? Keep opaque storage and safe export as the baseline; require type, size, decoder and no-autoplay checks for any preview.
+
+## Still garden rendering experiment (not shipped)
+
+The Listening Room renderer remains the interactive reference. On the first
+isolated single-sample cache experiment, the same reduced-motion rain workload
+gave these steady host-wall medians after warmup:
+
+| Hosted software renderer | Reference | Cache |
+| --- | ---: | ---: |
+| Linux, 1480 × 940 | 23.85 ms | 6.30 ms |
+| Windows, 1028 × 749 | 44.20 ms | 13.58 ms |
+
+Fine ripples and rain edges visibly changed; maximizing throughput alone is
+not a passing result. The first cached frames took 156.94 ms and 435.92 ms,
+respectively, without a matched reference. Do not interpret these as added
+latency, physical-device frame rates, or evidence of energy savings.
+Independent byte comparison of the first experiment's reference evidence
+against v0.14.0 matched all 20 PNG/WAV files per platform.
+
+The next probe adds four-sample offscreen rendering only when the driver
+exposes color resolve and one target fits its estimated 32 MiB color budget.
+It rotates reference and cache measurements on the same native build after
+warming the driver. It measures steady frames, a fresh target, a change in
+weather on the same target, and reflow at a smaller **scene viewport** (not an
+OS window resize). The harness also checks that resuming motion drops the
+target and that returning to reduced motion rebuilds it. Render timings and
+pixel differences are evidence for review, not performance guarantees.
+
+### Why the texture experiment stays out of the interactive Garden
+
+[Exact patched native run](https://github.com/ShamelesAbyss/Noema/actions/runs/49229478573), hosted software GL, shared warmup and matched rotating trial order. Numbers are host-wall medians in milliseconds. The independent archive SHA-256 checks passed on both platforms. Visual comparison was made against native framebuffer captures, not a fixed concept image.
+
+| Host / path | Steady p50 | Fresh target p50 | Weather change p50 | Scene reflow p50 | Pixels with max RGB error >32 |
+|---|---:|---:|---:|---:|---:|
+| Linux reference | 18.42 | 18.04 | 18.09 | 15.20 | 0 / 1,391,200 |
+| Linux single sample | 6.35 | 23.08 | 22.58 | 19.48 | 1,762 / 1,391,200 |
+| Linux four samples | 6.19 | 142.95 | 143.35 | 111.72 | 5,967 / 1,391,200 |
+| Windows reference | 40.95 | 41.08 | 40.60 | 37.25 | 0 / 769,972 |
+| Windows single sample | 11.61 | 31.56 | 31.30 | 28.82 | 3,278 / 769,972 |
+| Windows four samples | 11.71 | 100.11 | 91.89 | 80.14 | 1,773 / 769,972 |
+
+The four-sample fresh target p95 reached 274.21 ms on Linux and 245.94 ms on Windows, versus reference p95 of 18.68 and 41.91 ms. Four samples restored some Windows ripple continuity, but pixels still differed on both hosts. Keep both texture variants experimental. These timings include hosted presentation; they are not cold-process timing, physical-device frame rate or energy measurements.
+
+### Direct geometry follow-up
+
+Instead of raster caching, the next isolated benchmark caches only the public nebula's CPU vertices, not any pixels. It submits all original triangles in the same order to the same framebuffer, leaving text, animation, weather, trails and audio live. One reusable three-plume mesh (5,184 vertices total) invalidates only when width, horizon or intensity changes. Compare full-frame RGBA, steady and rebuild-frame timings for still rain, animated wind and a new scene viewport/intensity. Current interactive drawing remains the reference until that experiment qualifies.

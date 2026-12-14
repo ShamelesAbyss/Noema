@@ -459,6 +459,21 @@ impl Garden {
 
     pub fn draw(&self, viewport: Vec2, settings: GardenSettings, sound_level: f32) {
         set_default_camera();
+        self.draw_scene(viewport, settings, sound_level);
+        Self::draw_hud(viewport, settings);
+    }
+
+    fn draw_scene(&self, viewport: Vec2, settings: GardenSettings, sound_level: f32) {
+        self.draw_scene_geometry(viewport, settings, sound_level, None);
+    }
+
+    fn draw_scene_geometry(
+        &self,
+        viewport: Vec2,
+        settings: GardenSettings,
+        sound_level: f32,
+        nebula_mesh: Option<&mut NebulaMesh>,
+    ) {
         clear_background(Color::from_rgba(9, 7, 18, 255));
         let (w, h) = (viewport.x.max(1.0), viewport.y.max(1.0));
         let unit = (w / 1120.).min(h / 740.).max(0.25);
@@ -493,7 +508,11 @@ impl Garden {
             );
         }
         if a > 0.002 {
-            nebula(w, horizon, a);
+            if let Some(mesh) = nebula_mesh {
+                mesh.draw(w, horizon, a);
+            } else {
+                nebula(w, horizon, a);
+            }
         }
         for i in 0..STAR_SAMPLES {
             let x = sample(i, 1) * w;
@@ -602,6 +621,12 @@ impl Garden {
         if settings.nature && a > 0.01 {
             weather_layer(vec2(w, h), unit, a, time, settings.weather);
         }
+    }
+
+    fn draw_hud(viewport: Vec2, settings: GardenSettings) {
+        let (w, h) = (viewport.x.max(1.0), viewport.y.max(1.0));
+        let unit = (w / 1120.).min(h / 740.).max(0.25);
+        let a = settings.intensity();
         let left = w * 0.075;
         draw_text(
             "N O E M A   /   A E T E R N A",
@@ -749,35 +774,99 @@ fn weather_layer(
 
 /// Soft ribbons use overlapping transverse bands, not a texture or a
 /// fullscreen shader. Alpha vanishes at each end and across the ribbon.
+const NEBULA_PLUMES: usize = 3;
+const NEBULA_VERTICES_PER_PLUME: usize = 9 * 32 * 6;
+
 fn nebula(w: f32, horizon: f32, intensity: f32) {
-    for plume in 0..3 {
-        let arc = |t: f32| {
-            let x = 0.26 + 0.78 * t;
-            let y = 0.88 - (0.43 + 0.075 * plume as f32) * t
-                + 0.085 * (t * TAU + plume as f32 * 0.8).sin();
-            vec2(x * w, y * horizon)
+    for plume in 0..NEBULA_PLUMES {
+        nebula_triangles(plume, w, horizon, intensity, |[p, q, r], c| {
+            draw_triangle(p, q, r, c);
+        });
+    }
+}
+
+fn nebula_triangles(
+    plume: usize,
+    w: f32,
+    horizon: f32,
+    intensity: f32,
+    mut emit: impl FnMut([Vec2; 3], Color),
+) {
+    let arc = |t: f32| {
+        let x = 0.26 + 0.78 * t;
+        let y =
+            0.88 - (0.43 + 0.075 * plume as f32) * t + 0.085 * (t * TAU + plume as f32 * 0.8).sin();
+        vec2(x * w, y * horizon)
+    };
+    for band in -4_i32..=4 {
+        let offset = band as f32;
+        let alpha = (1.0 - offset.abs() / 5.) * intensity * 0.041;
+        let color = if plume == 1 {
+            Color::new(0.29, 0.34, 0.69, alpha)
+        } else {
+            Color::new(0.50, 0.26, 0.75, alpha)
         };
-        for band in -4_i32..=4 {
-            let offset = band as f32;
-            let alpha = (1.0 - offset.abs() / 5.) * intensity * 0.041;
-            let color = if plume == 1 {
-                Color::new(0.29, 0.34, 0.69, alpha)
-            } else {
-                Color::new(0.50, 0.26, 0.75, alpha)
-            };
-            for i in 0..32 {
-                let t = i as f32 / 32.;
-                let u = (i + 1) as f32 / 32.;
-                let envelope = (PI * (t + u) * 0.5).sin().powi(2);
-                let width = horizon * 0.018 * envelope;
-                let shift = vec2(0., offset * width);
-                let thickness = vec2(0., width * 1.18);
-                let p = arc(t) + shift;
-                let q = arc(u) + shift;
-                let c = fade(color, envelope);
-                draw_triangle(p, q, q + thickness, c);
-                draw_triangle(p, q + thickness, p + thickness, c);
-            }
+        for i in 0..32 {
+            let t = i as f32 / 32.;
+            let u = (i + 1) as f32 / 32.;
+            let envelope = (PI * (t + u) * 0.5).sin().powi(2);
+            let width = horizon * 0.018 * envelope;
+            let shift = vec2(0., offset * width);
+            let thickness = vec2(0., width * 1.18);
+            let p = arc(t) + shift;
+            let q = arc(u) + shift;
+            let c = fade(color, envelope);
+            emit([p, q, q + thickness], c);
+            emit([p, q + thickness, p + thickness], c);
+        }
+    }
+}
+
+// CPU-side vertices only. Each plume fits well inside Macroquad 0.4.16's
+// 5,000-index submission cap. All triangles share the reference renderer's
+// primitive order, blend state, framebuffer and AA; no target texture exists.
+struct NebulaMesh {
+    key: Option<[u32; 3]>,
+    plumes: [Mesh; NEBULA_PLUMES],
+    rebuilds: u32,
+}
+
+impl Default for NebulaMesh {
+    fn default() -> Self {
+        Self {
+            key: None,
+            plumes: std::array::from_fn(|_| Mesh {
+                vertices: Vec::with_capacity(NEBULA_VERTICES_PER_PLUME),
+                indices: (0..NEBULA_VERTICES_PER_PLUME as u16).collect(),
+                texture: None,
+            }),
+            rebuilds: 0,
+        }
+    }
+}
+
+impl NebulaMesh {
+    fn prepare(&mut self, w: f32, horizon: f32, intensity: f32) {
+        let key = [w.to_bits(), horizon.to_bits(), intensity.to_bits()];
+        if self.key == Some(key) {
+            return;
+        }
+        for (plume, mesh) in self.plumes.iter_mut().enumerate() {
+            mesh.vertices.clear();
+            nebula_triangles(plume, w, horizon, intensity, |points, color| {
+                mesh.vertices
+                    .extend(points.map(|p| Vertex::new(p.x, p.y, 0., 0., 0., color)));
+            });
+            debug_assert_eq!(mesh.vertices.len(), NEBULA_VERTICES_PER_PLUME);
+        }
+        self.key = Some(key);
+        self.rebuilds += 1;
+    }
+
+    fn draw(&mut self, w: f32, horizon: f32, intensity: f32) {
+        self.prepare(w, horizon, intensity);
+        for mesh in &self.plumes {
+            draw_mesh(mesh);
         }
     }
 }
@@ -862,6 +951,483 @@ fn flower(base: Vec2, s: f32, sway: f32, daffodil: bool, atmosphere: f32) {
     }
 }
 
+const SCENE_PIXEL_LIMIT: u32 = 4_194_304;
+const SCENE_EDGE_LIMIT: u32 = 4096;
+// Four RGBA8 samples plus the resolved RGBA8 texture. This bounds the
+// estimated color storage of one target, not driver allocations.
+const SCENE_COLOR_BYTE_LIMIT: u32 = 32 * 1024 * 1024;
+
+fn allowed_color_bytes(width: u32, height: u32, msaa: bool) -> bool {
+    width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(if msaa { 20 } else { 4 }))
+        .is_some_and(|bytes| bytes <= SCENE_COLOR_BYTE_LIMIT)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StillSceneKey {
+    width: u32,
+    height: u32,
+    viewport: [u32; 2],
+    intensity: u32,
+    weather: Option<crate::aeterna_audio::Weather>,
+}
+
+impl StillSceneKey {
+    fn new(viewport: Vec2, dpi: f32, settings: GardenSettings) -> Option<Self> {
+        if !settings.reduced_motion || !viewport.is_finite() || !dpi.is_finite() || dpi <= 0. {
+            return None;
+        }
+        let width = (viewport.x * dpi).round() as u32;
+        let height = (viewport.y * dpi).round() as u32;
+        if width == 0
+            || height == 0
+            || width > SCENE_EDGE_LIMIT
+            || height > SCENE_EDGE_LIMIT
+            || width.checked_mul(height)? > SCENE_PIXEL_LIMIT
+        {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            viewport: [viewport.x.to_bits(), viewport.y.to_bits()],
+            intensity: settings.intensity().to_bits(),
+            weather: settings.nature.then_some(settings.weather),
+        })
+    }
+}
+
+/// A single bounded texture containing procedural scenery only. The live
+/// dedication, controls, dialog, private room and fades never enter this target.
+#[derive(Default)]
+struct StillScene {
+    target: Option<(StillSceneKey, RenderTarget)>,
+    renders: u32,
+    msaa: bool,
+}
+
+impl StillScene {
+    fn draw(&mut self, garden: &Garden, viewport: Vec2, settings: GardenSettings) -> bool {
+        let Some(key) =
+            StillSceneKey::new(viewport, macroquad::miniquad::window::dpi_scale(), settings)
+        else {
+            self.target = None;
+            return false;
+        };
+        if !allowed_color_bytes(key.width, key.height, self.msaa) {
+            self.target = None;
+            return false;
+        }
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|(previous, _)| *previous != key)
+        {
+            let preferred = self.target.take().and_then(|(old, surface)| {
+                (old.width == key.width && old.height == key.height).then_some(surface)
+            });
+            let surface = preferred.unwrap_or_else(|| {
+                if self.msaa {
+                    render_target_msaa(key.width, key.height)
+                } else {
+                    render_target(key.width, key.height)
+                }
+            });
+            surface.texture.set_filter(FilterMode::Nearest);
+            set_camera(&Camera2D {
+                render_target: Some(surface.clone()),
+                ..Camera2D::from_display_rect(Rect::new(0., 0., viewport.x, viewport.y))
+            });
+            garden.draw_scene(viewport, settings, 0.);
+            set_default_camera();
+            self.renders += 1;
+            self.target = Some((key, surface));
+        } else {
+            set_default_camera();
+        }
+        let (_, surface) = self.target.as_ref().expect("existing still scene");
+        draw_texture_ex(
+            &surface.texture,
+            0.,
+            0.,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(viewport),
+                flip_y: true,
+                ..Default::default()
+            },
+        );
+        Garden::draw_hud(viewport, settings);
+        true
+    }
+}
+
+fn cache_pixel_delta(reference: &Image, trial: &Image) -> serde_json::Value {
+    assert_eq!(
+        (reference.width, reference.height),
+        (trial.width, trial.height)
+    );
+    let mut pixels = [0_u64; 3];
+    let mut sum = 0_u64;
+    for (a, b) in reference
+        .get_image_data()
+        .iter()
+        .zip(trial.get_image_data())
+    {
+        let diffs = [
+            a[0].abs_diff(b[0]),
+            a[1].abs_diff(b[1]),
+            a[2].abs_diff(b[2]),
+        ];
+        sum += diffs.into_iter().map(u64::from).sum::<u64>();
+        let delta = *diffs.iter().max().unwrap();
+        pixels[0] += u64::from(delta == 0);
+        pixels[1] += u64::from(delta > 8);
+        pixels[2] += u64::from(delta > 32);
+    }
+    let area = u64::from(reference.width) * u64::from(reference.height);
+    serde_json::json!({
+        "total": area, "exact_rgb": pixels[0], "over_8": pixels[1],
+        "over_32": pixels[2], "mean_abs_channel": sum as f64 / (area as f64 * 3.),
+    })
+}
+
+#[derive(Default)]
+struct CacheSamples {
+    submit: Vec<f64>,
+    wall: Vec<f64>,
+}
+
+impl CacheSamples {
+    fn push(&mut self, submit_ms: f64, wall_ms: f64) {
+        self.submit.push(submit_ms);
+        self.wall.push(wall_ms);
+    }
+
+    fn report(&mut self) -> serde_json::Value {
+        serde_json::json!({
+            "submit_ms": percentiles(&mut self.submit), "wall_ms": percentiles(&mut self.wall),
+        })
+    }
+}
+
+struct CacheLane {
+    label: &'static str,
+    cache: Option<StillScene>,
+    steady: CacheSamples,
+    fresh: CacheSamples,
+    reflow: CacheSamples,
+    weather: CacheSamples,
+}
+
+impl CacheLane {
+    fn draw(&mut self, garden: &Garden, viewport: Vec2, settings: GardenSettings) {
+        if !self
+            .cache
+            .as_mut()
+            .is_some_and(|c| c.draw(garden, viewport, settings))
+        {
+            garden.draw(viewport, settings, 0.08);
+        }
+    }
+
+    fn rebuilds(&self) -> u32 {
+        self.cache.as_ref().map_or(0, |c| c.renders)
+    }
+}
+
+/// Standalone qualification command; the interactive app is left on the reference path.
+pub async fn benchmark_still_cache(out: &std::path::Path) -> std::io::Result<()> {
+    use std::time::Instant;
+    std::fs::create_dir(out)?;
+    let viewport = vec2(screen_width(), screen_height());
+    let dpi = macroquad::miniquad::window::dpi_scale();
+    let rain = GardenSettings {
+        reduced_motion: true,
+        nature: true,
+        weather: crate::aeterna_audio::Weather::Rain,
+        ..GardenSettings::default()
+    };
+    let wind = GardenSettings {
+        weather: crate::aeterna_audio::Weather::Wind,
+        ..rain
+    };
+    let garden = Garden::default();
+    let key = StillSceneKey::new(viewport, dpi, rain)
+        .ok_or_else(|| std::io::Error::other("viewport exceeds cache texture budget"))?;
+    // SAFETY: we are on Macroquad's graphics thread, and only copy a feature bit.
+    let resolve = unsafe {
+        get_internal_gl()
+            .quad_context
+            .info()
+            .features
+            .resolve_attachments
+    };
+    let msaa = resolve && allowed_color_bytes(key.width, key.height, true);
+    let mut lanes = [
+        ("reference", None),
+        ("cached", Some(false)),
+        ("msaa4", Some(true)),
+    ]
+    .into_iter()
+    .take(if msaa { 3 } else { 2 })
+    .map(|(label, mode)| CacheLane {
+        label,
+        cache: mode.map(|msaa| StillScene {
+            msaa,
+            ..Default::default()
+        }),
+        steady: CacheSamples::default(),
+        fresh: CacheSamples::default(),
+        reflow: CacheSamples::default(),
+        weather: CacheSamples::default(),
+    })
+    .collect::<Vec<_>>();
+
+    // Warm the graphics driver using the normal path before measuring fresh
+    // cache allocations. These are not process- or driver-cold startup times.
+    for _ in 0..8 {
+        garden.draw(viewport, rain, 0.08);
+        next_frame().await;
+    }
+
+    const TRIALS: usize = 9;
+    const SAMPLES: usize = 48;
+    let n = lanes.len();
+    for trial in 0..TRIALS {
+        for offset in 0..n {
+            let idx = if trial.is_multiple_of(2) {
+                trial + offset
+            } else {
+                trial + n - 1 - offset
+            } % n;
+            let lane = &mut lanes[idx];
+            if let Some(cache) = &mut lane.cache {
+                cache.target = None;
+            }
+            let before = lane.rebuilds();
+            for (phase, scene, size) in [
+                (0, rain, viewport),
+                (1, wind, viewport),
+                (2, wind, viewport * 0.9),
+            ] {
+                let begin = Instant::now();
+                lane.draw(&garden, size, scene);
+                let submit = begin.elapsed().as_secs_f64() * 1000.;
+                next_frame().await;
+                let wall = begin.elapsed().as_secs_f64() * 1000.;
+                match phase {
+                    0 => &mut lane.fresh,
+                    1 => &mut lane.weather,
+                    _ => &mut lane.reflow,
+                }
+                .push(submit, wall);
+                if lane.cache.is_some() {
+                    assert_eq!(
+                        lane.rebuilds(),
+                        before + phase + 1,
+                        "{} invalidation",
+                        lane.label
+                    );
+                }
+            }
+        }
+    }
+
+    for round in 0..8 + SAMPLES {
+        for offset in 0..n {
+            let idx = if round.is_multiple_of(2) {
+                round + offset
+            } else {
+                round + n - 1 - offset
+            } % n;
+            let lane = &mut lanes[idx];
+            let begin = Instant::now();
+            lane.draw(&garden, viewport, rain);
+            let submit = begin.elapsed().as_secs_f64() * 1000.;
+            next_frame().await;
+            if round >= 8 {
+                lane.steady
+                    .push(submit, begin.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+    }
+    let mut direct = None;
+    let mut results = serde_json::Map::new();
+    for mut lane in lanes {
+        lane.draw(&garden, viewport, rain);
+        let capture = get_screen_data();
+        let file = out.join(format!("{}.png", lane.label));
+        capture.export_png(
+            file.to_str()
+                .ok_or_else(|| std::io::Error::other("non-UTF-8 output path"))?,
+        );
+        next_frame().await;
+        let delta = direct
+            .as_ref()
+            .map(|reference| cache_pixel_delta(reference, &capture));
+        direct.get_or_insert(capture);
+        let rebuilds = lane.rebuilds();
+        if let Some(cache) = &mut lane.cache {
+            // Switching out of reduced motion must use the live renderer and release
+            // the cached target. Returning to still mode must rebuild it once.
+            assert_eq!(
+                rebuilds,
+                (TRIALS * 3 + 1) as u32,
+                "{} steady reuse",
+                lane.label
+            );
+            assert!(!cache.draw(
+                &garden,
+                viewport,
+                GardenSettings {
+                    reduced_motion: false,
+                    ..rain
+                }
+            ));
+            assert!(cache.target.is_none());
+            lane.draw(&garden, viewport, rain);
+            next_frame().await;
+            assert_eq!(lane.rebuilds(), rebuilds + 1);
+        }
+        results.insert(
+            lane.label.to_owned(),
+            serde_json::json!({
+                "steady": lane.steady.report(), "fresh_target": lane.fresh.report(),
+                "weather_change": lane.weather.report(), "viewport_reflow": lane.reflow.report(),
+                "pixels": delta,
+            }),
+        );
+    }
+    let report = serde_json::json!({
+        "schema": "noema.aeterna.still-cache.v2",
+        "fixture": "still rain, matched viewport/settings, rotated order after shared warmup",
+        "cache_texture_px": [key.width, key.height],
+        "msaa_resolve_supported": resolve, "tested_msaa4": msaa,
+        "change_trials_per_lane": TRIALS, "steady_samples_per_lane": SAMPLES,
+        "lanes": results,
+    });
+    std::fs::write(out.join("timing.json"), serde_json::to_vec_pretty(&report)?)
+}
+
+/// Direct framebuffer bake-off. The reference is the interactive path.
+/// Compare both motion modes and a smaller viewport at a different intensity.
+pub async fn benchmark_nebula_mesh(out: &std::path::Path) -> std::io::Result<()> {
+    use crate::aeterna_audio::Weather;
+    use std::time::Instant;
+
+    std::fs::create_dir(out)?;
+    let viewport = vec2(screen_width(), screen_height());
+    let rain = GardenSettings {
+        reduced_motion: true,
+        nature: true,
+        weather: Weather::Rain,
+        ..Default::default()
+    };
+    let wind = GardenSettings {
+        reduced_motion: false,
+        weather: Weather::Wind,
+        ..rain
+    };
+    let reflow = GardenSettings {
+        intensity: 0.41,
+        ..rain
+    };
+    let garden = Garden { clock: 9.5 };
+    let mut mesh = NebulaMesh::default();
+    let mut comparison = serde_json::Map::new();
+    const WARMUP: usize = 8;
+    const SAMPLES: usize = 40;
+    for (label, size, settings) in [
+        ("still-rain", viewport, rain),
+        ("animated-wind", viewport, wind),
+        ("intensity-reflow", viewport * 0.9, reflow),
+    ] {
+        let mut reference = CacheSamples::default();
+        let mut batched = CacheSamples::default();
+        let mut rebuild = CacheSamples::default();
+        let mut direct_changed = CacheSamples::default();
+        // The workload is warm, but the mesh key is invalidated for every
+        // matched rebuild sample. Time both lanes in alternating order.
+        for pair in 0_usize..(WARMUP + 9 + SAMPLES) {
+            let invalidating = (WARMUP..WARMUP + 9).contains(&pair);
+            if invalidating {
+                mesh.key = None;
+            }
+            let order = if pair.is_multiple_of(2) {
+                [false, true]
+            } else {
+                [true, false]
+            };
+            for optimized in order {
+                let begin = Instant::now();
+                if optimized {
+                    set_default_camera();
+                    garden.draw_scene_geometry(size, settings, 0.08, Some(&mut mesh));
+                    Garden::draw_hud(size, settings);
+                } else {
+                    garden.draw(size, settings, 0.08);
+                }
+                let submit = begin.elapsed().as_secs_f64() * 1000.;
+                next_frame().await;
+                let elapsed = begin.elapsed().as_secs_f64() * 1000.;
+                if invalidating {
+                    (if optimized {
+                        &mut rebuild
+                    } else {
+                        &mut direct_changed
+                    })
+                    .push(submit, elapsed);
+                } else if pair >= WARMUP {
+                    (if optimized {
+                        &mut batched
+                    } else {
+                        &mut reference
+                    })
+                    .push(submit, elapsed);
+                }
+            }
+        }
+        garden.draw(size, settings, 0.08);
+        let direct = get_screen_data();
+        next_frame().await;
+        set_default_camera();
+        garden.draw_scene_geometry(size, settings, 0.08, Some(&mut mesh));
+        Garden::draw_hud(size, settings);
+        let trial = get_screen_data();
+        let pixels = cache_pixel_delta(&direct, &trial);
+        let rgba_exact = direct.bytes == trial.bytes;
+        for (name, image) in [("reference", direct), ("mesh", trial)] {
+            let file = out.join(format!("{label}-{name}.png"));
+            image.export_png(
+                file.to_str()
+                    .ok_or_else(|| std::io::Error::other("non-UTF-8 output path"))?,
+            );
+        }
+        comparison.insert(
+            label.to_owned(),
+            serde_json::json!({
+                "reference": reference.report(), "mesh": batched.report(),
+                "direct_matched_rebuild": direct_changed.report(), "mesh_rebuild": rebuild.report(),
+                "pixels": pixels, "exact_rgba": rgba_exact,
+            }),
+        );
+        next_frame().await;
+    }
+    // First fixture establishes the key. Weather and motion alone do not change
+    // it. Each fixture also runs nine induced rebuilds, then reflow changes it.
+    assert_eq!(mesh.rebuilds, 2 + 3 * 9);
+    let report = serde_json::json!({
+        "schema": "noema.aeterna.nebula-mesh.v1",
+        "capture_viewport": [viewport.x, viewport.y],
+        "mesh_vertices": NEBULA_PLUMES * NEBULA_VERTICES_PER_PLUME,
+        "steady_pairs_per_fixture": SAMPLES, "rebuild_pairs_per_fixture": 9,
+        "fixtures": comparison,
+    });
+    std::fs::write(out.join("timing.json"), serde_json::to_vec_pretty(&report)?)
+}
+
 /// Comparison of native frames on the same viewport and process. Raster/driver
 /// timing is intentionally not attributed to a physical GPU.
 pub async fn benchmark(path: &std::path::Path) -> std::io::Result<()> {
@@ -936,6 +1502,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nebula_mesh_reuses_allocation_and_preserves_ordered_vertices() {
+        let mut mesh = NebulaMesh::default();
+        mesh.prepare(1480., 940. * 0.63, 0.84);
+        let base = mesh.plumes[0].vertices.as_ptr();
+        mesh.prepare(1480., 940. * 0.63, 0.84);
+        assert_eq!(mesh.rebuilds, 1);
+        mesh.prepare(900., 630., 0.41);
+        assert_eq!(mesh.rebuilds, 2);
+        assert_eq!(mesh.plumes[0].vertices.as_ptr(), base);
+        for (plume, data) in mesh.plumes.iter().enumerate() {
+            let mut offset = 0;
+            nebula_triangles(plume, 900., 630., 0.41, |points, color| {
+                for p in points {
+                    let (v, index) = (&data.vertices[offset], data.indices[offset]);
+                    assert_eq!(v.position.x.to_bits(), p.x.to_bits());
+                    assert_eq!(v.position.y.to_bits(), p.y.to_bits());
+                    assert_eq!(v.color, <[u8; 4]>::from(color));
+                    assert_eq!(index as usize, offset);
+                    offset += 1;
+                }
+            });
+            assert_eq!(offset, NEBULA_VERTICES_PER_PLUME);
+        }
+    }
+
+    #[test]
     fn old_settings_load_and_invalid_intensity_is_bounded() {
         let old: GardenSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(old, GardenSettings::default());
@@ -1002,6 +1594,35 @@ mod tests {
             ListeningAction::Louder.apply(&mut config);
         }
         assert_eq!(config.volume(), 1.);
+    }
+
+    #[test]
+    fn still_scene_budget_and_dependencies_exclude_playback() {
+        use crate::aeterna_audio::Weather;
+        let size = vec2(1440., 900.);
+        let mut config = GardenSettings {
+            reduced_motion: true,
+            ..Default::default()
+        };
+        assert!(allowed_color_bytes(1480, 940, true));
+        assert!(!allowed_color_bytes(1920, 1080, true));
+        assert!(allowed_color_bytes(1920, 1080, false));
+        assert!(!allowed_color_bytes(u32::MAX, 2, true));
+        let original = StillSceneKey::new(size, 1., config).unwrap();
+        config.playing = true;
+        config.cue = 2;
+        config.weather = Weather::Rain;
+        assert_eq!(StillSceneKey::new(size, 1., config), Some(original));
+        config.nature = true;
+        assert_ne!(StillSceneKey::new(size, 1., config), Some(original));
+        assert_ne!(
+            StillSceneKey::new(size + vec2(1., 0.), 1., config),
+            Some(original)
+        );
+        assert!(StillSceneKey::new(size, 2., config).is_none());
+        assert!(StillSceneKey::new(vec2(4200., 300.), 1., config).is_none());
+        config.reduced_motion = false;
+        assert!(StillSceneKey::new(size, 1., config).is_none());
     }
 
     #[test]
