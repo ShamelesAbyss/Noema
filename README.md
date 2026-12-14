@@ -30,6 +30,8 @@ The original Wikipedia Sanctuary is still here. AETHERIUM opens an additional co
 
 ## Enter the world
 
+**Stillwater** moves routine desktop autosaves off the animation thread. Manual saves still wait for older work, and normal window close finishes any save already underway. [What changed and how it was tested](.github/releases/v0.14.2.md).
+
 **[Download the latest stable release](https://github.com/ShamelesAbyss/Noema/releases/latest)**
 
 | Platform | Package |

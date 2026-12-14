@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.14.2] — AETERNA · Stillwater
+
+- Move periodic desktop autosaves off the animation thread, one bounded save at a time. Preserve existing file formats, backup handling, and explicit save ordering.
+- Finish in-flight work on normal window close. Verify the real first-launch schedule and native close path with exact primary and previous checkpoint readback.
+- Retain the Aetherium startup, live audio controls, original visuals, and complete field kit inside both portable desktop packages. Chromium remains separate.
+
 ## [0.14.1] — AETERNA · First Light
 
 - Open directly in the offline Aetherium world. The original knowledge habitat and Moonlit Garden remain available.

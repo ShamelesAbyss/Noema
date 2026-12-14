@@ -594,6 +594,8 @@ async fn main() {
     let mut show_settings = false;
     let mut toast_message = String::from("Welcome to Aetherium");
     let mut first_launch_frames = 0;
+    let mut first_launch_previous_clock = None;
+    let mut first_launch_last_dispatch = false;
     let mut pending_sound_test = None;
     let mut toast_timer: f32 = 4.5;
     let mut autosave_timer: f32 = 0.0;
@@ -616,6 +618,15 @@ async fn main() {
             record_persist_result(receipt.storage_result, &mut storage_warning);
         }
         if closing {
+            if let Some(out_dir) = &first_launch_probe {
+                assert_eq!(first_launch_frames, 30);
+                assert!(world_warning.is_none() && storage_warning.is_none());
+                std::fs::write(
+                    out_dir.join("normal-close.json"),
+                    b"{\"normal_close\":true}\n",
+                )
+                .expect("Record native close handler");
+            }
             return;
         }
         let frame_time = get_frame_time();
@@ -1921,8 +1932,21 @@ async fn main() {
             frame.mark_before_save();
         }
         // Exercise the real autosave dispatch path without a 12-second CI wait.
-        if first_launch_probe.is_some() && first_launch_frames == 12 {
-            autosave_timer = 12.;
+        if first_launch_probe.is_some() {
+            if first_launch_frames == 12 {
+                autosave_timer = 12.;
+            } else if first_launch_frames == 29 {
+                store.drain_autosave();
+                if let Some(receipt) = store.poll_autosave() {
+                    assert!(receipt.world_error.is_none() && receipt.storage_result.is_ok());
+                }
+                let previous = store
+                    .load_aetherium()
+                    .expect("Read first durable checkpoint");
+                assert!(previous.clock > 0. && previous.clock < world_memory.clock);
+                first_launch_previous_clock = Some(previous.clock);
+                autosave_timer = 12.;
+            }
         }
         let checkpoint = profile_frame
             .as_ref()
@@ -1966,7 +1990,11 @@ async fn main() {
                     || collection_with_active(&collection, &crawlers),
                     &settings,
                 ) {
-                    Ok(true) => autosave_timer = 0.,
+                    Ok(true) => {
+                        autosave_timer = 0.;
+                        first_launch_last_dispatch =
+                            first_launch_probe.is_some() && first_launch_frames == 29;
+                    }
                     Ok(false) => {} // Retry with a fresh snapshot after completion.
                     Err(error) => {
                         autosave_timer = 0.; // Avoid repeatedly reporting a spawn failure.
@@ -2361,20 +2389,11 @@ async fn main() {
                     .filter_map(|c| Form::identify(&c.genome).map(Form::label))
                     .collect();
                 assert_eq!(forms, ["Ant", "Moth"]);
-                store.drain_autosave();
-                if let Some(receipt) = store.poll_autosave() {
-                    assert!(receipt.world_error.is_none() && receipt.storage_result.is_ok());
-                }
-                assert!(world_warning.is_none() && storage_warning.is_none());
-                let checkpoint = store
-                    .load_aetherium()
-                    .expect("Read durable world checkpoint");
-                assert!(checkpoint.clock > 0. && checkpoint.clock <= world_memory.clock);
-                let saved_collection = store
-                    .load_collection()
-                    .expect("Read durable companion checkpoint");
-                assert_eq!(saved_collection.active_sanctuary.len(), 2);
-                assert_eq!(store.load_settings(), settings);
+                assert!(
+                    first_launch_last_dispatch,
+                    "Close smoke must schedule a new checkpoint"
+                );
+                let previous_clock = first_launch_previous_clock.expect("First checkpoint clock");
                 let screen = get_screen_data();
                 let png = out_dir.join("first-launch.png");
                 screen.export_png(png.to_str().expect("PNG path must be UTF-8"));
@@ -2387,13 +2406,17 @@ async fn main() {
                     "population": crawlers.len(),
                     "forms": forms,
                     "regional_music_enabled": settings.garden.region_music,
-                    "background_autosave_verified": true,
+                    "background_autosave_dispatched": true,
+                    "closing_world_clock": world_memory.clock,
+                    "previous_world_clock": previous_clock,
                     "native_callbacks": audio.output_probe().0,
                     "callback_peak": audio.output_probe().1,
                 });
                 std::fs::write(out_dir.join("first-launch.json"), proof.to_string())
                     .expect("Record actual first-launch scene");
-                return;
+                // The native backend dispatches the real quit event. Its callback
+                // cancels immediate exit so the normal close branch above can drain.
+                macroquad::miniquad::window::request_quit();
             }
         }
         if let Some(out_dir) = &capture_demo_dir {

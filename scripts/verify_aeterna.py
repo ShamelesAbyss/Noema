@@ -57,10 +57,23 @@ if __name__ == "__main__":
     assert boot["schema"] == "noema.first-launch.v1" and boot["scene"] == "aetherium"
     assert not boot["wikipedia_article"] and boot["frames"] == 30 and boot["population"] == 2
     assert boot["forms"] == ["Ant", "Moth"] and boot["regional_music_enabled"]
-    assert boot["background_autosave_verified"] is True
+    assert boot["background_autosave_dispatched"] is True
+    assert json.loads((first_launch / "normal-close.json").read_bytes()) == {"normal_close": True}
+    saves = first_launch / "isolated-noema-data"
+    world = json.loads((saves / "aetherium-v1.json").read_bytes())
+    previous = json.loads((saves / "aetherium-v1.previous.json").read_bytes())
+    assert abs(world["clock"] - boot["closing_world_clock"]) < 0.00001
+    assert abs(previous["clock"] - boot["previous_world_clock"]) < 0.00001
+    assert world["clock"] > previous["clock"] > 0
+    for name in ("collection.json", "collection.json.bak"):
+        companions = json.loads((saves / name).read_bytes())["active_sanctuary"]
+        assert len(companions) == len({item["seed_hex"] for item in companions}) == 2
+    settings = json.loads((saves / "settings.json").read_bytes())
+    assert settings["garden"]["region_music"] is True
     boot_image = (first_launch / "first-launch.png").read_bytes()
     assert boot_image[:8] == b"\x89PNG\r\n\x1a\n" and len(boot_image) > 25_000
     report["first_launch"] = {**boot, "sha256": hashlib.sha256(boot_image).hexdigest()}
+    report["first_launch_close_check"] = {"native_close": True, "durable_readback": True}
     bench = output / "aeterna-native-timing.json"
     subprocess.run([*command, str(executable), "--benchmark-aeterna", str(bench)], check=True, timeout=90, env=env)
     timing = json.loads(bench.read_bytes())
