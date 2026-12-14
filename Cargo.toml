@@ -5,7 +5,7 @@ resolver = "2"
 [package]
 name = "noema"
 default-run = "noema"
-version = "0.14.2"
+version = "0.14.3"
 edition = "2021"
 description = "An experimental generative desktop environment for procedural life, language, and knowledge exploration"
 license = "MIT"
