@@ -77,5 +77,11 @@ if __name__ == "__main__":
         a, b = second * 44100 * 4, (second + 1) * 44100 * 4
         assert dry[a:b] != wet[a:b], f"no audible regional bed at {second}s"
     report["regional_pcm_sha256"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (control, companion)}
+    atlas = output / "intervals-listening-atlas.png"
+    subprocess.run([*command, str(executable), "--capture-listening-atlas", str(atlas)], check=True, timeout=45, env=env)
+    pixels = atlas.read_bytes()
+    assert pixels[:8] == b"\x89PNG\r\n\x1a\n" and len(pixels) > 10_000
+    assert list(struct.unpack(">II", pixels[16:24])) == report["viewport"]
+    report["listening_atlas_sha256"] = hashlib.sha256(pixels).hexdigest()
     (output / "aeterna-validation.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("AETERNA_NATIVE_CAPTURE_OK", report)

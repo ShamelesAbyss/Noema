@@ -99,6 +99,11 @@ async fn main() {
             .expect("Render the same companion with regional accompaniment");
         return;
     }
+    if subcommand.as_deref() == Some("--capture-listening-atlas") {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new PNG path"));
+        aetherium::capture_listening_atlas(&path).await;
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-aeterna") {
         let out = std::path::PathBuf::from(args.next().expect("Supply a new directory"));
         std::fs::create_dir(&out).expect("Create a new isolated output directory");
@@ -1578,17 +1583,39 @@ async fn main() {
                     "Companion-led regional sound disabled".into()
                 };
                 toast_timer = 3.;
-                let _ = store.save_settings(&settings);
+                if let Err(error) = store.save_settings(&settings) {
+                    storage_warning = Some(error);
+                }
+            }
+            if show_world_map && modal == ModalInput::None && !show_settings {
+                let down = is_key_pressed(KeyCode::Comma);
+                let up = is_key_pressed(KeyCode::Period);
+                let nature = is_key_pressed(KeyCode::Slash);
+                if down != up {
+                    let delta = if up { 0.10 } else { -0.10 };
+                    settings.garden.region_volume =
+                        (settings.garden.region_volume() + delta).clamp(0., 1.);
+                }
+                if nature {
+                    settings.garden.region_music_nature = !settings.garden.region_music_nature;
+                }
+                if down != up || nature {
+                    if let Err(error) = store.save_settings(&settings) {
+                        storage_warning = Some(error);
+                    }
+                }
             }
             let body = &crawlers[focal_idx];
             let head = body.head_pos();
             let palette = if settings.garden.region_music {
-                region_sound.update(
-                    aetherium,
-                    noema_core::Vec2::new(head.x, head.y),
-                    body.voice_id(),
-                    dt,
-                )
+                region_sound
+                    .update(
+                        aetherium,
+                        noema_core::Vec2::new(head.x, head.y),
+                        body.voice_id(),
+                        dt,
+                    )
+                    .map(|palette| palette.with_preferences(settings.garden))
             } else {
                 region_sound = region_sound::RegionSound::default();
                 None
@@ -1734,6 +1761,13 @@ async fn main() {
                 crawlers.iter().map(Crawler::head_pos),
                 Vec2::new(sw * 0.5, sh * 0.5),
                 aetherium::chart_size(Vec2::new(sw, sh)),
+            );
+            aetherium::listening_panel(
+                Vec2::new(sw, sh),
+                &region_sound.listening(),
+                settings.garden,
+                audio.output_available(),
+                audio.muted || audio.master_volume <= 0.001,
             );
         }
         if !settings.minimal_hud && text_habitat {

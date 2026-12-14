@@ -937,6 +937,10 @@ impl SoundEngine {
             );
     }
 
+    pub(crate) fn output_available(&self) -> bool {
+        self.mood_tx.is_some()
+    }
+
     /// Most recent procedural bed peak (before limiting, after master gain).
     pub(crate) fn aeterna_level(&self) -> f32 {
         f32::from_bits(self.aeterna_meter.load(Ordering::Relaxed))
@@ -1205,6 +1209,14 @@ pub(crate) fn capture_aeterna(path: &Path, cue: u8, nature: bool) -> io::Result<
 /// Controlled route through the real dwell selector and mixer. Both takes
 /// receive the same synthetic tactile stream; only the regional bed differs.
 pub(crate) fn capture_region_score(path: &Path, enabled: bool) -> io::Result<()> {
+    capture_region_score_with(path, enabled, Default::default())
+}
+
+fn capture_region_score_with(
+    path: &Path,
+    enabled: bool,
+    settings: crate::aeterna::GardenSettings,
+) -> io::Result<()> {
     use noema_core::aetherium::{Region, World};
 
     let (tx, rx) = mpsc::sync_channel(1);
@@ -1225,7 +1237,9 @@ pub(crate) fn capture_region_score(path: &Path, enabled: bool) -> io::Result<()>
                 _ => None,
             };
             let bed = if enabled {
-                region.and_then(|r| selector.update(world, world.landmark(r), 1, 1. / 60.))
+                region
+                    .and_then(|r| selector.update(world, world.landmark(r), 1, 1. / 60.))
+                    .map(|palette| palette.with_preferences(settings))
             } else {
                 None
             };
@@ -1304,10 +1318,31 @@ mod tests {
         let root = std::env::temp_dir().join(format!("noema-region-audit-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let (control, scored) = (root.join("control.wav"), root.join("scored.wav"));
+        let (silent, no_nature) = (root.join("silent.wav"), root.join("no-nature.wav"));
         capture_region_score(&control, false).unwrap();
         capture_region_score(&scored, true).unwrap();
+        capture_region_score_with(
+            &silent,
+            true,
+            crate::aeterna::GardenSettings {
+                region_volume: 0.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        capture_region_score_with(
+            &no_nature,
+            true,
+            crate::aeterna::GardenSettings {
+                region_music_nature: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let dry = std::fs::read(control).unwrap();
         let wet = std::fs::read(scored).unwrap();
+        assert_eq!(dry, std::fs::read(silent).unwrap());
+        let no_nature = std::fs::read(no_nature).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         let stride = 44_100 * 4;
         assert_eq!(dry.len(), 44 + 15 * stride);
@@ -1317,6 +1352,11 @@ mod tests {
             assert_ne!(dry[offset..offset + stride], wet[offset..offset + stride]);
         }
         assert_eq!(dry[44 + stride * 14..], wet[44 + stride * 14..]);
+        assert_eq!(no_nature[..44 + stride * 3], wet[..44 + stride * 3]);
+        assert_ne!(
+            no_nature[44 + stride * 5..44 + stride * 6],
+            wet[44 + stride * 5..44 + stride * 6]
+        );
     }
 
     #[test]

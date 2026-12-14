@@ -495,7 +495,9 @@ pub fn map_target(pointer: Vec2, screen: Vec2) -> Option<Vec2> {
     (p.abs().max_element() <= 1.).then_some(p * RADIUS)
 }
 pub fn chart_size(screen: Vec2) -> f32 {
-    (screen.x.min(screen.y) * 0.63).max(140.)
+    (screen.x.min(screen.y) * 0.63)
+        .min(screen.y - 220.)
+        .max(140.)
 }
 
 const ATLAS_GRID: usize = 44;
@@ -621,6 +623,117 @@ pub fn map(
         footer,
         Color::new(0.72, 0.75, 0.9, 1.),
     );
+}
+
+pub(crate) fn listening_panel(
+    screen: Vec2,
+    listening: &crate::region_sound::Listening,
+    settings: crate::aeterna::GardenSettings,
+    output_available: bool,
+    muted: bool,
+) {
+    // Same chart geometry as input: the ribbon never becomes a map target.
+    let size = chart_size(screen);
+    let left = (screen.x - size) * 0.5;
+    let bottom = (screen.y + size) * 0.5;
+    let side = screen.x - (left + size + 38.) >= 286.;
+    let (x, y, w) = if side {
+        (left + size + 38., (screen.y - size) * 0.5 - 45., 268.)
+    } else {
+        (left - 18., bottom + 47., size + 36.)
+    };
+    let large = side || w >= 290.;
+    let ink = Color::new(0.94, 0.88, 1., 1.);
+    let subtle = Color::new(0.79, 0.76, 0.92, 1.);
+    draw_rectangle(x, y, w, 62., Color::new(0.045, 0.032, 0.077, 0.98));
+    draw_rectangle_lines(x, y, w, 62., 1., Color::new(0.61, 0.47, 0.80, 1.));
+    let font = if large { 14. } else { 11. };
+    let volume = settings.region_volume();
+    let name = if !settings.region_music {
+        "Off"
+    } else if !output_available {
+        "No audio device"
+    } else if muted {
+        "Master audio silent"
+    } else if volume <= 0.001 {
+        "Regional level zero"
+    } else if let Some(region) = listening.playing {
+        region.name()
+    } else {
+        "Waiting for companion"
+    };
+    draw_text(format!("INTERVALS / {name}"), x + 10., y + 17., font, ink);
+    let weather = if settings.region_music_nature {
+        "on"
+    } else {
+        "off"
+    };
+    draw_text(
+        format!("Level {:.0}%   |   Nature {weather}", volume * 100.),
+        x + 10.,
+        y + 34.,
+        font,
+        subtle,
+    );
+    draw_text(
+        "Alt+N toggle   |   , . level   |   / nature",
+        x + 10.,
+        y + 52.,
+        font,
+        subtle,
+    );
+    if let Some((region, fraction)) = listening.candidate.filter(|_| settings.region_music) {
+        draw_rectangle(
+            x + 1.,
+            y + 58.,
+            (w - 2.) * fraction.clamp(0., 1.),
+            3.,
+            pigment(region, 1.),
+        );
+    }
+}
+
+pub(crate) async fn capture_listening_atlas(path: &std::path::Path) {
+    assert!(!path.exists(), "Supply a new capture path");
+    let world = World::new(DEFAULT_SEED);
+    let atlas = Atlas::new(world);
+    let memory = history::fixture(world);
+    let river = world.landmark(Region::River);
+    let mut score = crate::region_sound::RegionSound::default();
+    for _ in 0..24 {
+        score.update(world, river, 1, 0.04);
+    }
+    for _ in 0..10 {
+        score.update(world, world.landmark(Region::Grove), 1, 0.04);
+    }
+    let state = score.listening();
+    assert_eq!(state.playing, Some(Region::River));
+    assert_eq!(state.candidate.map(|(r, _)| r), Some(Region::Grove));
+    let config = crate::aeterna::GardenSettings {
+        region_music: true,
+        region_volume: 0.6,
+        region_music_nature: false,
+        ..Default::default()
+    };
+    for frame in 0..5 {
+        let screen = vec2(screen_width(), screen_height());
+        clear_background(Color::new(0.015, 0.020, 0.040, 1.));
+        map(
+            &atlas,
+            &memory,
+            Vec2::ZERO,
+            std::iter::once(as_mq(river)),
+            screen * 0.5,
+            chart_size(screen),
+        );
+        listening_panel(screen, &state, config, true, false);
+        draw_text("NATIVE CAPTURE / CONTROLLED ROUTE", 24., 30., 16., WHITE);
+        if frame == 4 {
+            get_screen_data().export_png(path.to_str().expect("PNG path must be UTF-8"));
+        } else {
+            next_frame().await;
+        }
+    }
 }
 
 pub fn hud(world: World, location: Vec2, clock: f32, width: f32) {

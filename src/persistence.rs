@@ -1111,6 +1111,9 @@ mod tests {
             garden: crate::aeterna::GardenSettings {
                 reduced_motion: true,
                 cue: 2,
+                region_music: true,
+                region_volume: 0.4,
+                region_music_nature: false,
                 ..Default::default()
             },
         };

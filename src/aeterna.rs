@@ -18,6 +18,8 @@ pub struct GardenSettings {
     pub nature: bool,
     pub volume: f32,
     pub region_music: bool,
+    pub region_volume: f32,
+    pub region_music_nature: bool,
 }
 
 impl Default for GardenSettings {
@@ -30,6 +32,8 @@ impl Default for GardenSettings {
             nature: false,
             volume: 0.55,
             region_music: false,
+            region_volume: 1.,
+            region_music_nature: true,
         }
     }
 }
@@ -48,6 +52,14 @@ impl GardenSettings {
             self.volume.clamp(0., 1.)
         } else {
             Self::default().volume
+        }
+    }
+
+    pub fn region_volume(self) -> f32 {
+        if self.region_volume.is_finite() {
+            self.region_volume.clamp(0., 1.)
+        } else {
+            Self::default().region_volume
         }
     }
 
