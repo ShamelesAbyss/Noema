@@ -2527,6 +2527,144 @@ pub(crate) fn capture_aural_field(out: &std::path::Path) {
     .unwrap();
 }
 
+/// Matched replay of real desktop motion and encounter recording, without a device.
+pub(crate) fn waymark_trials(out: &std::path::Path) -> Result<serde_json::Value, String> {
+    use crate::aetherium::{forest::Forest, Memory};
+    use crate::persistence::{PersistenceStore, SavedCollection};
+    use noema_core::{
+        aetherium::{shelter::Shelters, World},
+        microfauna::Form,
+    };
+    const STEP: f32 = 0.02;
+    const FRAMES: u32 = 360;
+    let mut results = Vec::new();
+    let audio = SoundEngine::disconnected(0., true);
+    for form in [Form::Ant, Form::Moth, Form::Centipede, Form::Spider] {
+        for seed in [7, 19, 41, 71] {
+            let mut original = Memory::default();
+            let world = World::new(original.seed);
+            let shelters = Shelters::new(world);
+            let empty = crate::trail::Trail::default();
+            let mut forest = Forest::from_trail(world, &empty);
+            let stone = forest.next().ok_or("Missing natural stone")?;
+            let site = forest.chosen().ok_or("No selected stone")?.id;
+            let mut first = Crawler::from_microfauna(form, seed, stone);
+            first.profile.age_seconds = 7.;
+            first.profile.personality.contemplation = 1.;
+            first.profile.personality.boldness = 0.05;
+            first.profile.personality.playfulness = 0.05;
+            first.guide_to(stone);
+            let mut lexicon = LexiconEngine::new();
+            let mut web = KnowledgeWeb::new(&mut lexicon);
+            let tick = |c: &mut Crawler,
+                        m: &mut Memory,
+                        web: &mut KnowledgeWeb,
+                        lex: &mut LexiconEngine,
+                        remembered| {
+                let at = c.head_pos();
+                let sample = crate::aetherium::environment(world, &shelters, at, m.clock, true);
+                c.update(
+                    STEP,
+                    MqVec2::splat(9000.),
+                    MqVec2::ZERO,
+                    false,
+                    web,
+                    lex,
+                    &audio,
+                    stone,
+                    400.,
+                    sample,
+                    false,
+                    None,
+                    &[],
+                    remembered,
+                );
+                m.advance(STEP);
+            };
+            for _ in 0..42 {
+                tick(&mut first, &mut original, &mut web, &mut lexicon, None);
+                forest.visit(
+                    &[(first.individual_id, first.head_pos())],
+                    STEP,
+                    &mut original,
+                    |_, _, _| {},
+                );
+            }
+            if original.waymarks.visits(first.individual_id, site) != 1 {
+                return Err(format!(
+                    "{} {seed}: expected one physical visit",
+                    form.label()
+                ));
+            }
+            let store = PersistenceStore::with_root(out.join(format!("{}-{seed}", form.label())));
+            let mut collection = SavedCollection::default();
+            collection.active_sanctuary.push(first.to_active());
+            store.save_collection(&collection)?;
+            store.save_aetherium(&original)?;
+            let loaded = store
+                .load_collection()?
+                .active_sanctuary
+                .into_iter()
+                .next()
+                .ok_or("Missing companion")?;
+            let saved = store.load_aetherium()?;
+            let spawn = stone + MqVec2::new(155., -36.);
+            let mut cases = Vec::new();
+            for access in [false, true] {
+                let mut c = Crawler::from_active(loaded.clone(), spawn);
+                let mut forest = Forest::from_trail(world, &empty);
+                let mut memory = saved.clone();
+                if c.individual_id != first.individual_id
+                    || memory.waymarks.visits(c.individual_id, site) != 1
+                {
+                    return Err("Waymark or identity failed native persistence readback".into());
+                }
+                c.wander_timer = 0.;
+                let mut nearest = c.head_pos().distance(stone);
+                let mut chose = None;
+                let mut second = None;
+                let mut lexicon = LexiconEngine::new();
+                let mut web = KnowledgeWeb::new(&mut lexicon);
+                for frame in 1..=FRAMES {
+                    let remembered = (access && c.autonomy_due(STEP))
+                        .then(|| {
+                            memory
+                                .waymarks
+                                .nearby(c.individual_id, c.head_pos(), |id| forest.landmark(id))
+                                .map(|(_, p)| p)
+                        })
+                        .flatten();
+                    tick(&mut c, &mut memory, &mut web, &mut lexicon, remembered);
+                    if remembered.is_some() && c.intent == Intent::Revisit && c.target_pos == stone
+                    {
+                        chose.get_or_insert(frame);
+                    }
+                    nearest = nearest.min(c.head_pos().distance(stone));
+                    forest.visit(
+                        &[(c.individual_id, c.head_pos())],
+                        STEP,
+                        &mut memory,
+                        |_, s, visits| {
+                            if s.id == site && visits == 2 {
+                                second.get_or_insert(frame);
+                            }
+                        },
+                    );
+                }
+                cases.push(
+                    serde_json::json!({"recall_enabled":access,"first_choice_step":chose,
+                    "second_visit_step":second,"nearest_distance":nearest,
+                    "saved_first_visit":true,"persisted_identity":true, "step_ms":20}),
+                );
+            }
+            results.push(serde_json::json!({"form":form.label(),"seed":seed,"arms": cases}));
+        }
+    }
+    Ok(
+        serde_json::json!({"schema":"noema.waymark-trials.v1","steps_per_arm":FRAMES,"cases":results}),
+    )
+}
+
 pub(crate) fn capture_wayfinder(out: &std::path::Path) {
     use macroquad::prelude::*;
     let mut lexicon = LexiconEngine::new();
@@ -3267,6 +3405,29 @@ mod tests {
         assert!(listener.trust.estimate(caller.voice_id, Claim::Settle) == 0.5);
         assert_eq!(listener.last_heard.unwrap().0, Cue::Invite);
     }
+    #[test]
+    fn scoped_waymark_trials_use_persisted_native_state() {
+        let unique = IndividualId::fresh().short();
+        let root = std::env::temp_dir().join(format!("noema-waymarks-{unique}"));
+        std::fs::create_dir(&root).expect("Create isolated synthetic trial directory");
+        let report = waymark_trials(&root).expect("Run native waymark trials");
+        let cases = report["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 16);
+        let completed = |arm: usize| {
+            cases
+                .iter()
+                .filter(|case| {
+                    let rows = case["arms"].as_array().expect("Matched trial arms");
+                    rows.get(arm)
+                        .is_some_and(|row: &serde_json::Value| !row["second_visit_step"].is_null())
+                })
+                .count()
+        };
+        assert!(completed(1) >= 14 && completed(1) >= completed(0) + 8);
+        println!("{}", report);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn learned_geometry_changes_a_real_controller_choice_without_a_page() {
         use noema_core::microfauna::Form;

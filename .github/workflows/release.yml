@@ -18,7 +18,7 @@ jobs:
   intent:
     # Permit the reviewed Riverglass merge to create exactly its own tag.
     # Later main pushes never publish automatically. Explicit version tags remain supported.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == '602c12e425f8dc7e62ef51483a2a2e7bdf6a0055')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == '6fc82875ebf044c87fc8623b65cd50b47ee855f7')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -32,7 +32,7 @@ jobs:
             test "$GITHUB_REF_NAME" = "$tag"
           else
             test "$GITHUB_REF" = refs/heads/main
-            test "$tag" = v0.15.0
+            test "$tag" = v0.16.0
           fi
           test -s ".github/releases/$tag.md"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

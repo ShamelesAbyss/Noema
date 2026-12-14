@@ -381,6 +381,14 @@ async fn main() {
         motion_study::capture(&path, frames).await;
         return;
     }
+    if subcommand.as_deref() == Some("--verify-waymarks") {
+        let out = std::path::PathBuf::from(args.next().expect("Supply a fresh evidence directory"));
+        std::fs::create_dir(&out).expect("Create isolated Waymarks evidence directory");
+        let result = creature::waymark_trials(&out).expect("Run matched native waymark trials");
+        std::fs::write(out.join("waymark-trials.json"), result.to_string())
+            .expect("Write waymark evidence");
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-thresholds") {
         let path = args.next().expect("Supply a path for the Thresholds PNG");
         let directory = thresholds::Directory::default();
