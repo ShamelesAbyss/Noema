@@ -58,13 +58,23 @@ enum ModalInput {
     RenameOrganism,
 }
 
+fn presentation_samples(subcommand: Option<&str>) -> Option<u8> {
+    match subcommand {
+        Some("--study-presentation-1x") => Some(1),
+        Some("--study-presentation-4x") => Some(4),
+        _ => None,
+    }
+}
+
 fn window_conf() -> Conf {
     Conf {
         window_title: format!("NOEMA // Anima {}", env!("CARGO_PKG_VERSION")),
         window_width: 1480,
         window_height: 940,
         high_dpi: true,
-        sample_count: 4,
+        sample_count: i32::from(
+            presentation_samples(std::env::args().nth(1).as_deref()).unwrap_or(4),
+        ),
         platform: macroquad::miniquad::conf::Platform {
             swap_interval: std::env::args()
                 .any(|a| {
@@ -419,7 +429,9 @@ async fn main() {
         out
     });
     let background_batch_study = subcommand.as_deref() == Some("--study-background-checkpoint");
+    let study_samples = presentation_samples(subcommand.as_deref());
     let study_case = (background_batch_study
+        || study_samples.is_some()
         || subcommand.as_deref() == Some("--study-live-frames"))
     .then(|| {
         let out = std::path::PathBuf::from(
@@ -455,8 +467,8 @@ async fn main() {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
     let study_population = study_case.as_ref().map(|(_, population)| *population);
-    let mut live_study =
-        study_case.map(|(dir, _)| live_frame_study::Study::new(dir, background_batch_study));
+    let mut live_study = study_case
+        .map(|(dir, _)| live_frame_study::Study::new(dir, background_batch_study, study_samples));
     let mut checkpoint_worker = persistence::CheckpointWorker::default();
     let mut settings = store.load_settings();
     let (mut collection, mut storage_warning) = match store.load_collection() {
@@ -2378,6 +2390,9 @@ async fn main() {
         }
 
         if let (Some(study), Some(mut frame)) = (&mut live_study, profile_frame) {
+            if let Some(path) = study.warmup_capture(frame.index()) {
+                get_screen_data().export_png(path.to_str().expect("UTF-8 presentation path"));
+            }
             // Bounded synthetic fixture positions, not personal save data.
             for (slot, crawler) in frame.heads().iter_mut().zip(&crawlers) {
                 let head = crawler.head_pos();

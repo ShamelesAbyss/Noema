@@ -13,6 +13,7 @@ pub(crate) struct Study {
     output: PathBuf,
     frame: u32,
     background_batch: bool,
+    requested_samples: Option<u8>,
     rows: Vec<Sample>,
     completed: Vec<CheckpointProof>,
     prior: Option<(Instant, Sample)>,
@@ -108,10 +109,15 @@ fn preferences_policy(frame: u32) -> Option<&'static str> {
 }
 
 impl Study {
-    pub(crate) fn new(output: PathBuf, background_batch: bool) -> Self {
+    pub(crate) fn new(
+        output: PathBuf,
+        background_batch: bool,
+        requested_samples: Option<u8>,
+    ) -> Self {
         Self {
             output,
             background_batch,
+            requested_samples,
             frame: 0,
             rows: Vec::with_capacity(SAMPLES as usize),
             completed: Vec::with_capacity((SAMPLES / CHECKPOINT_STRIDE) as usize),
@@ -147,8 +153,12 @@ impl Study {
                 submit_ms: 0.,
                 after_save_to_submit_ms: 0.,
                 wall_to_next_update_ms: 0.,
-                checkpoint: selected_checkpoint(self.frame),
-                preferences_policy: preferences_policy(self.frame),
+                checkpoint: self.requested_samples.is_none() && selected_checkpoint(self.frame),
+                preferences_policy: if self.requested_samples.is_none() {
+                    preferences_policy(self.frame)
+                } else {
+                    None
+                },
                 snapshot_ms: None,
                 dispatch_ms: None,
                 environment_submit_ms: 0.,
@@ -173,7 +183,33 @@ impl Study {
         );
         self.completed.push(completion);
     }
+    pub(crate) fn warmup_capture(&self, frame: u32) -> Option<PathBuf> {
+        if self.requested_samples.is_some() && frame == WARMUP / 2 {
+            Some(self.output.join("warmup-preview.png"))
+        } else {
+            None
+        }
+    }
     pub(crate) fn finish(&self, width: f32, height: f32, population: usize) -> std::io::Result<()> {
+        if let Some(samples) = self.requested_samples {
+            assert!(self.completed.is_empty());
+            assert!(!self.output.join("isolated-noema-data").exists());
+            let proof = serde_json::json!({
+                "schema": "noema.aetherium.presentation-study.v1",
+                "version": env!("CARGO_PKG_VERSION"),
+                "requested_samples": samples,
+                "viewport": [width, height],
+                "population": population,
+                "warmup_frames": WARMUP,
+                "preview_frame": WARMUP / 2,
+                "notes": "Identical app-level draw and update path with requested framebuffer sampling changed. Actual framebuffer sample count is not queried. No checkpoint writes. Screenshot during warmup only, for qualitative review. Post-submit wall is not a pure GPU measurement.",
+                "frames": self.rows,
+            });
+            return std::fs::write(
+                self.output.join("presentation-study.json"),
+                proof.to_string(),
+            );
+        }
         assert_eq!(self.completed.len(), (SAMPLES / CHECKPOINT_STRIDE) as usize);
         let proof = serde_json::json!({
             "schema": "noema.aetherium.live-frame-study.v5",
@@ -194,6 +230,17 @@ impl Study {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn presentation_probe_captures_only_in_warmup_and_never_schedules_a_save() {
+        let mut study = Study::new(PathBuf::from("synthetic"), false, Some(1));
+        for index in 1..=WARMUP + SAMPLES {
+            let frame = study.begin(1. / 60.).unwrap();
+            assert_eq!(frame.index(), index);
+            assert!(!frame.checkpoint());
+            assert_eq!(study.warmup_capture(index).is_some(), index == WARMUP / 2);
+        }
+    }
+
     #[test]
     fn bounded_fixture_balances_paired_policy_order_after_seed_checkpoints() {
         let marks: Vec<_> = (0..=WARMUP + SAMPLES + 1)

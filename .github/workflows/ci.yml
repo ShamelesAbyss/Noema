@@ -192,6 +192,56 @@ jobs:
           path: aeterna-live-study/*/live-frame-study.json
           if-no-files-found: error
 
+      - name: Compare requested framebuffer samples without autosave
+        if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-presentation-study'
+        shell: bash
+        run: |
+          mkdir aeterna-presentation-study
+          run_case() {
+            local samples="$1" pop="$2"
+            if [ "$RUNNER_OS" = Windows ]; then
+              native-smoke/noema.exe "--study-presentation-${samples}x" "aeterna-presentation-study/$samples-$pop" "$pop"
+            else
+              LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" target/release/noema "--study-presentation-${samples}x" "aeterna-presentation-study/$samples-$pop" "$pop"
+            fi
+          }
+          run_case 4 2
+          run_case 1 2
+          run_case 1 8
+          run_case 4 8
+          python - <<'PYRUN'
+          import json, math, struct
+          from pathlib import Path
+          roots = Path("aeterna-presentation-study")
+          viewports = set()
+          for samples, n in ((4, 2), (1, 2), (1, 8), (4, 8)):
+              case = roots / f"{samples}-{n}"
+              assert {p.name for p in case.iterdir()} == {"presentation-study.json", "warmup-preview.png"}
+              d = json.loads((case / "presentation-study.json").read_bytes())
+              assert d["schema"] == "noema.aetherium.presentation-study.v1"
+              assert d["requested_samples"] == samples and d["population"] == n
+              assert d["warmup_frames"] == 24 and d["preview_frame"] == 12
+              viewports.add(tuple(d["viewport"]))
+              png = (case / "warmup-preview.png").read_bytes()
+              assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 25000
+              assert struct.unpack(">II", png[16:24]) == tuple(d["viewport"])
+              assert [f["index"] for f in d["frames"]] == list(range(25, 457))
+              for f in d["frames"]:
+                  assert not f["checkpoint"] and f["save_ms"] == 0
+                  assert f["preferences_policy"] is None and f["dispatch_ms"] is None and f["snapshot_ms"] is None
+                  for key in ("submit_ms", "wall_to_next_update_ms", "before_save_ms", "environment_submit_ms", "creatures_submit_ms", "creature_dt_discarded_ms"):
+                      assert math.isfinite(f[key]) and f[key] >= 0
+                  assert f["wall_to_next_update_ms"] >= f["submit_ms"]
+                  assert len(f["sample_heads"]) == 8
+          assert len(viewports) == 1, viewports
+          PYRUN
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-presentation-study'
+        with:
+          name: presentation-study-${{ runner.os }}
+          path: aeterna-presentation-study/
+          if-no-files-found: error
+
       - name: Package the exact checked release executable
         shell: bash
         run: |
