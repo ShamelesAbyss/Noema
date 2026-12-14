@@ -2222,6 +2222,8 @@ async fn main() {
                     "population": crawlers.len(),
                     "forms": forms,
                     "regional_music_enabled": settings.garden.region_music,
+                    "native_callbacks": audio.output_probe().0,
+                    "callback_peak": audio.output_probe().1,
                 });
                 std::fs::write(out_dir.join("first-launch.json"), proof.to_string())
                     .expect("Record actual first-launch scene");

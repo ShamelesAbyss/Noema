@@ -2,6 +2,13 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.14.1] — AETERNA · First Light
+
+- Open directly in the offline Aetherium world. The original knowledge habitat and Moonlit Garden remain available.
+- Diagnose and reconnect the live audio device from the application. New installs begin with a quiet regional score; existing sound preferences are preserved.
+- Use validated insectoid body plans for newly generated random creatures, smooth goal approach across gaits, and keep historic DNA and archives intact.
+- Include both platforms' verified Aeterna field evidence in the Windows portable ZIP and Linux archive. Chromium remains a separate package.
+
 ## [0.14.0] — AETERNA · Listening Room
 
 - Open a high-contrast keyboard listening panel with F2. See the current sound, weather, motion, and volume, and change them without leaving the Garden.
