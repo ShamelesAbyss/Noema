@@ -163,6 +163,9 @@ impl Garden {
                 ),
             );
         }
+        if a > 0.002 {
+            nebula(w, horizon, a);
+        }
         for i in 0..STAR_SAMPLES {
             let x = sample(i, 1) * w;
             let y = sample(i, 2) * horizon;
@@ -233,20 +236,17 @@ impl Garden {
                 fade(LAVENDER, (1. - t) * a * 0.18),
             );
         }
-        let ridge = [
-            vec2(0., h * 0.73),
-            vec2(w * 0.18, h * 0.65),
-            vec2(w * 0.43, h * 0.79),
-            vec2(w * 0.68, h * 0.92),
-            vec2(w * 0.86, h * 0.70),
-            vec2(w, h * 0.68),
-        ];
         let soil = Color::from_rgba(17, 12, 29, 255);
-        for edge in ridge.windows(2) {
-            let (p, q) = (edge[0], edge[1]);
+        for i in 0..60 {
+            let profile = |x: f32| {
+                let hills = 0.13 * (-(x - 0.15).powi(2) * 27.).exp()
+                    + 0.17 * (-(x - 0.94).powi(2) * 34.).exp();
+                vec2(x * w, h * (0.89 - hills - 0.008 * (x * 38.).sin()))
+            };
+            let (p, q) = (profile(i as f32 / 60.), profile((i + 1) as f32 / 60.));
             draw_triangle(p, q, vec2(q.x, h), soil);
             draw_triangle(p, vec2(q.x, h), vec2(p.x, h), soil);
-            draw_line(p.x, p.y, q.x, q.y, 0.65, fade(LAVENDER, a * 0.23));
+            draw_line(p.x, p.y, q.x, q.y, 0.65, fade(LAVENDER, a * 0.22));
         }
         for i in 0..FLOWER_SAMPLES {
             let lateral = sample(i, 12);
@@ -317,11 +317,46 @@ impl Garden {
             "on"
         };
         let motion = format!("ESC / Z  Return      R  Motion: {movement}      [ / ]  Atmosphere: {:.0}%      I  Private memories", a * 100.);
-        draw_text(&motion, left, h - 43. * unit, 15. * unit, SILVER);
+        draw_text(&motion, left, h - 43. * unit, 18. * unit, SILVER);
         let playing = if settings.playing { "on" } else { "off" };
         let nature = if settings.nature { "on" } else { "off" };
         let sound = format!("SPACE  Music: {playing}      C  {}      N  Nature: {nature}      - / +  Volume: {:.0}%", settings.cue_name(), settings.volume() * 100.);
-        draw_text(&sound, left, h - 20. * unit, 15. * unit, SILVER);
+        draw_text(&sound, left, h - 20. * unit, 18. * unit, SILVER);
+    }
+}
+
+/// Soft ribbons use overlapping transverse bands, not a texture or a
+/// fullscreen shader. Alpha vanishes at each end and across the ribbon.
+fn nebula(w: f32, horizon: f32, intensity: f32) {
+    for plume in 0..3 {
+        let arc = |t: f32| {
+            let x = 0.26 + 0.78 * t;
+            let y = 0.88 - (0.43 + 0.075 * plume as f32) * t
+                + 0.085 * (t * TAU + plume as f32 * 0.8).sin();
+            vec2(x * w, y * horizon)
+        };
+        for band in -4_i32..=4 {
+            let offset = band as f32;
+            let alpha = (1.0 - offset.abs() / 5.) * intensity * 0.041;
+            let color = if plume == 1 {
+                Color::new(0.29, 0.34, 0.69, alpha)
+            } else {
+                Color::new(0.50, 0.26, 0.75, alpha)
+            };
+            for i in 0..32 {
+                let t = i as f32 / 32.;
+                let u = (i + 1) as f32 / 32.;
+                let envelope = (PI * (t + u) * 0.5).sin().powi(2);
+                let width = horizon * 0.018 * envelope;
+                let shift = vec2(0., offset * width);
+                let thickness = vec2(0., width * 1.18);
+                let p = arc(t) + shift;
+                let q = arc(u) + shift;
+                let c = fade(color, envelope);
+                draw_triangle(p, q, q + thickness, c);
+                draw_triangle(p, q + thickness, p + thickness, c);
+            }
+        }
     }
 }
 
