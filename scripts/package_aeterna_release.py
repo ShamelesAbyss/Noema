@@ -23,6 +23,9 @@ assets = {
         "RELEASE-NOTES.md": f".github/releases/v{version}.md",
         "docs/AETERNA.md": "docs/AETERNA.md",
         "docs/AETHERIUM.md": "docs/AETHERIUM.md",
+        "docs/THRESHOLDS.md": "docs/THRESHOLDS.md",
+        "docs/WAYMARKS.md": "docs/WAYMARKS.md",
+        "docs/AFTERTONES.md": "docs/AFTERTONES.md",
         "docs/AETERNA-LEDGER.md": "docs/AETERNA-LEDGER.md",
         "assets/screenshots/v0.10.0-moonlit-garden.png": "assets/screenshots/v0.10.0-moonlit-garden.png",
     }.items()

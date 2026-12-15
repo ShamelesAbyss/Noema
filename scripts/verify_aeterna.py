@@ -105,6 +105,58 @@ if __name__ == "__main__":
     (output / "waymark-trials.json").write_bytes(measures)
     report["waymark_trials"] = {"sha256": hashlib.sha256(measures).hexdigest(),
                                  "return_without_recall": returns[0], "return_with_recall": returns[1]}
+    aftertone_dir = output.with_name(output.name + "-aftertones-replay")
+    subprocess.run([str(executable), "--verify-aftertones", str(aftertone_dir)],
+                   check=True, timeout=45, env=env)
+    routes = (aftertone_dir / "aftertone-routes.json").read_bytes()
+    route_test = json.loads(routes)
+    assert route_test["schema"] == "noema.aftertone-routes.v1"
+    assert route_test["step_ms"] == 20 and route_test["steps_per_arm"] == 180
+    assert {(case["form"], case["seed"]) for case in route_test["cases"]} == {
+        (form, seed) for form in ("Ant", "Moth", "Centipede", "Spider") for seed in (7, 19, 41, 71)
+    }
+    assert len(route_test["cases"]) == 16
+    paired = 0
+    for case in route_test["cases"]:
+        assert [arm["preferred"] for arm in case["arms"]] == [1, 2]
+        for arm in case["arms"]:
+            assert arm["restored_identity"] is True and arm["visit_counts_before"] == [1, 1]
+            assert arm["choice"] in (None, 1, 2) and arm["arrival"] in (None, 1, 2)
+            step = arm["arrival_step"]
+            assert (arm["arrival"] is None and step is None) or (type(step) is int and 1 <= step <= 180)
+        paired += all(a["choice"] == a["arrival"] == a["preferred"] for a in case["arms"])
+    assert paired >= 14, "Reversed memories must lead to real paired returns"
+    (output / "aftertone-routes.json").write_bytes(routes)
+    comparisons = {"aftertone-routes.json": hashlib.sha256(routes).hexdigest()}
+    wave_path = output / "aftertone-voices.wav"
+    subprocess.run([str(executable), "--capture-aftertones", str(wave_path)],
+                   check=True, timeout=45, env=env)
+    with wave.open(str(wave_path), "rb") as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (2, 2, 44100, 308700)
+        samples = array.array("h", wav.readframes(wav.getnframes()))
+    if sys.byteorder != "little":
+        samples.byteswap()
+    assert not any(samples[:44_100])
+    peaks, onsets = [], []
+    for moment in (0.5, 2.5, 4.5):
+        start = int(moment * 88200)
+        note = samples[start : start + 39690]
+        peak = max(map(abs, note))
+        onset = next((i // 2 for i, value in enumerate(note) if abs(value) >= 8), None)
+        assert 100 < peak < 16000 and onset is not None and onset < 441
+        peaks.append(peak)
+        onsets.append(onset)
+    assert len(set(peaks)) == 3
+    comparisons[wave_path.name] = hashlib.sha256(wave_path.read_bytes()).hexdigest()
+    panel_path = output / "aftertone-panel.png"
+    subprocess.run([*command, str(executable), "--capture-aftertones-panel", str(panel_path)],
+                   check=True, timeout=45, env=env)
+    pixels = panel_path.read_bytes()
+    assert pixels[:8] == b"\x89PNG\r\n\x1a\n" and len(pixels) > 8_000
+    assert list(struct.unpack(">II", pixels[16:24])) == report["viewport"]
+    comparisons[panel_path.name] = hashlib.sha256(pixels).hexdigest()
+    report["aftertones"] = {"sha256": comparisons, "paired_returns": paired,
+                           "pcm_peak": peaks, "onset_frames": onsets}
     bench = output / "aeterna-native-timing.json"
     subprocess.run([*command, str(executable), "--benchmark-aeterna", str(bench)], check=True, timeout=90, env=env)
     timing = json.loads(bench.read_bytes())

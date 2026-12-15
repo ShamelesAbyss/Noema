@@ -940,6 +940,23 @@ impl SoundEngine {
         true
     }
 
+    pub(crate) fn play_waymark(
+        &self,
+        experience: crate::aetherium::waymarks::Encounter,
+        sonic: &SonicGenome,
+        pitch: usize,
+        pan: f32,
+        is_return: bool,
+    ) {
+        use crate::aetherium::waymarks::Encounter;
+        let kind = match experience {
+            Encounter::Ease => NodeSoundKind::ResonantKey,
+            Encounter::Neutral => NodeSoundKind::SpineChamber,
+            Encounter::Strain => NodeSoundKind::TentacleBead,
+        };
+        self.play_genome_sound(kind, sonic, pitch, pan, if is_return { 0.27 } else { 0.34 });
+    }
+
     pub fn play_genome_sound(
         &self,
         kind: NodeSoundKind,
@@ -1316,6 +1333,49 @@ fn write_duets(wav: impl Write, genomes: [&Genome; 3]) -> io::Result<()> {
                 closeness,
             )))
             .map_err(io::Error::other)?;
+        }
+        Ok(())
+    })
+}
+
+/// Hold genome, pitch, pan and volume fixed to isolate the three encounter voices.
+pub(crate) fn capture_aftertones(path: &Path) -> io::Result<()> {
+    use crate::aetherium::waymarks::Encounter;
+    let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+    let (_mood, moods) = mpsc::sync_channel(1);
+    let engine = SoundEngine {
+        stream: None,
+        output_probe: Arc::default(),
+        output_detail: String::new(),
+        callback_deadline: None,
+        stalled: false,
+        last_callback: 0,
+        tx: Some(tx),
+        mood_tx: None,
+        aeterna_controls: Cell::default(),
+        aeterna_meter: Arc::default(),
+        muted: false,
+        master_volume: 0.75,
+    };
+    let genome = Genome::from_seed(19);
+    let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
+    // A stationary phase removes the background drone from this dry comparison.
+    source.drone_root = 0.;
+    let wave = io::BufWriter::new(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?,
+    );
+    write_stereo(wave, source, 7, |frame, rate| {
+        let experience = match frame {
+            f if f == rate / 2 => Some(Encounter::Neutral),
+            f if f == rate * 2 + rate / 2 => Some(Encounter::Ease),
+            f if f == rate * 4 + rate / 2 => Some(Encounter::Strain),
+            _ => None,
+        };
+        if let Some(experience) = experience {
+            engine.play_waymark(experience, &genome.sonic, 2, 0., true);
         }
         Ok(())
     })

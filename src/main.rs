@@ -1,6 +1,7 @@
 mod aeterna;
 mod aeterna_audio;
 mod aetherium;
+mod aftertones;
 mod audio;
 mod chart;
 mod circuit_scope;
@@ -88,8 +89,35 @@ fn window_conf() -> Conf {
     }
 }
 
-#[macroquad::main(window_conf)]
-async fn main() {
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("--capture-aftertones") => {
+            let path = std::path::PathBuf::from(args.next().expect("Supply a new WAV path"));
+            assert!(args.next().is_none(), "Supply exactly one WAV path");
+            audio::capture_aftertones(&path)
+                .expect("Render three matched terrain encounter sounds");
+            return;
+        }
+        Some("--verify-aftertones") => {
+            let dir =
+                std::path::PathBuf::from(args.next().expect("Supply a new evidence directory"));
+            assert!(
+                args.next().is_none(),
+                "Supply exactly one evidence directory"
+            );
+            std::fs::create_dir(&dir).expect("Create isolated Aftertones evidence");
+            let evidence = aftertones::route_trials(&dir).expect("Run matched Aftertones routes");
+            std::fs::write(dir.join("aftertone-routes.json"), evidence.to_string())
+                .expect("Write Aftertones routes");
+            return;
+        }
+        _ => {}
+    }
+    macroquad::Window::from_config(window_conf(), run_desktop());
+}
+
+async fn run_desktop() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
     if subcommand.as_deref() == Some("--benchmark-aeterna-geometry") {
@@ -387,6 +415,13 @@ async fn main() {
         let result = creature::waymark_trials(&out).expect("Run matched native waymark trials");
         std::fs::write(out.join("waymark-trials.json"), result.to_string())
             .expect("Write waymark evidence");
+        return;
+    }
+    if subcommand.as_deref() == Some("--capture-aftertones-panel") {
+        let path = args.next().expect("Supply an Aftertones PNG path");
+        aftertones::capture_panel(&path)
+            .await
+            .expect("Capture native encounter rings");
         return;
     }
     if subcommand.as_deref() == Some("--capture-thresholds") {
@@ -1978,33 +2013,59 @@ async fn main() {
                 *slot = (c.individual_id, c.head_pos());
             }
             let mut response = None;
-            forest.visit(
+            let world_clock = world_memory.clock;
+            let fields_enabled = !world_memory.field_disabled;
+            forest.visit_with_field(
                 &visitors[..count],
                 dt,
                 &mut world_memory,
-                |id, site, visits| {
+                |id, head| {
+                    let Some(c) = crawlers.iter().find(|c| c.individual_id == id) else {
+                        return 0.;
+                    };
+                    let field = aetherium::environment(
+                        aetherium,
+                        &shelters,
+                        head,
+                        world_clock,
+                        fields_enabled,
+                    );
+                    let personality = &c.profile.personality;
+                    aetherium::waymarks::Encounter::sensation(
+                        field.shade,
+                        field.flow.length(),
+                        personality.contemplation,
+                        personality.boldness,
+                    )
+                },
+                |id, site, visits, experience| {
                     if response.is_some() || (site.cached() && visits == 1) {
                         return;
                     }
                     if let Some(c) = crawlers.iter().find(|c| c.individual_id == id) {
                         let pan = ((site.position.x - cam_target.x) / camera_half_w.max(1.))
                             .clamp(-1., 1.);
-                        audio.play_genome_sound(
-                            audio::NodeSoundKind::SpineChamber,
+                        audio.play_waymark(
+                            experience,
                             &c.genome.sonic,
                             (site.id % 7) as usize,
                             pan,
-                            if visits > 1 { 0.27 } else { 0.34 },
+                            visits > 1,
                         );
                         response = Some(format!(
-                            "{} {} {}.",
+                            "{} {} {}{}.",
                             c.display_name(),
                             if visits == 1 {
                                 "discovered"
                             } else {
                                 "returned to"
                             },
-                            site.title
+                            site.title,
+                            match experience {
+                                aetherium::waymarks::Encounter::Ease => " · ease",
+                                aetherium::waymarks::Encounter::Neutral => "",
+                                aetherium::waymarks::Encounter::Strain => " · strain",
+                            }
                         ));
                     }
                 },

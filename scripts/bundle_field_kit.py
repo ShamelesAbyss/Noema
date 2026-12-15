@@ -11,7 +11,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 OS_NAMES = ("Linux", "Windows")
 FOLDER = "field-kit"
 SAMPLES = {
-    "": {"aeterna-garden.png", "thresholds.png", "waymark-trials.json", "aeterna-moonlit-piano.wav", "aeterna-quiet-garden.wav",
+    "": {"aeterna-garden.png", "thresholds.png", "waymark-trials.json", "aftertone-routes.json",
+         "aftertone-voices.wav", "aftertone-panel.png", "aeterna-moonlit-piano.wav", "aeterna-quiet-garden.wav",
          "intervals-listening-atlas.png", "aeterna-validation.json", "aeterna-native-timing.json"},
     "regional": {"regional-control.wav", "regional-companion.wav"},
     "weather": {"dry.wav", "garden.wav", "rain.wav", "wind.wav", "night.wav",
@@ -44,6 +45,7 @@ def collect(evidence, require_launch):
             "aeterna-garden.png": proof["png_sha256"],
             "thresholds.png": proof["thresholds_render"]["sha256"],
             "waymark-trials.json": proof["waymark_trials"]["sha256"],
+            **proof["aftertones"]["sha256"],
             "intervals-listening-atlas.png": proof["listening_atlas_sha256"],
             **{n: item["sha256"] for n, item in proof["procedural_pcm"].items()},
         }

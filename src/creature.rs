@@ -611,6 +611,14 @@ impl Crawler {
         self.guided_for <= 0.0 && self.wander_timer <= 0.0
     }
 
+    pub(crate) fn begin_study_route(&mut self) {
+        self.wander_timer = 0.;
+    }
+
+    pub(crate) fn committed_study_return(&self, at: MqVec2) -> bool {
+        self.intent == Intent::Revisit && self.target_pos == at
+    }
+
     pub(crate) fn autonomy_due(&self, next_dt: f32) -> bool {
         let step = next_dt.min(0.033);
         self.guided_for <= step && self.wander_timer <= step

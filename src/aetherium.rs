@@ -5,7 +5,7 @@ pub mod echo;
 pub mod forest;
 pub mod history;
 mod shelter;
-mod waymarks;
+pub(crate) mod waymarks;
 
 use crate::{creature::Crawler, persistence::AppSettings, visual::View, web::KnowledgeWeb};
 use macroquad::prelude::*;

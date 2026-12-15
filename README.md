@@ -45,7 +45,9 @@ AETHERIUM is home: a connected landscape where a creature can drift with a river
 
 Extract the Windows portable ZIP and run `noema.exe`, or run `./noema` from the extracted Linux archive in a graphical session with OpenGL and ALSA. The `field-kit/` folder sits alongside the application, with **both** platforms' native screenshots, synthetic WAVs, and verification records. The browser package is loaded unpacked in Developer Mode; see the [extension guide](extension/README.md).
 
-[Thresholds field notes and attribution](docs/THRESHOLDS.md) · [Waymarks experiment and controls](docs/WAYMARKS.md)
+[Thresholds field notes and attribution](docs/THRESHOLDS.md) · [Waymarks experiment and controls](docs/WAYMARKS.md) · [Aftertones field study](docs/AFTERTONES.md)
+
+**Aftertones** lets shelter and current shape how an individual remembers a stone. Those experiences can change which stone it revisits and can be seen in the ring and heard in the encounter note. The portable Field Kit includes native comparisons and their checksums.
 
 **Desktop opens offline in AETHERIUM.** **F10** opens Thresholds, a keyboard- and pointer-accessible directory for Aetherium, the Moonlit Garden, text-free Pelagic Waters, and the Knowledge Archive. **End** opens the atlas, **F** follows a companion, **Z** visits the Moonlit Garden, and **Alt+N** toggles the regional score (on for fresh installs; existing sound preferences are kept). **Shift+F10** returns directly to AETHERIUM and restores its camera for the current session. **Tab** opens Wikipedia search and **P** requests a featured topic. **F2** shows audio output status; **M** mutes/unmutes and **Ctrl+M** reconnects if necessary and plays a test tone without overriding mute or master volume.
 
