@@ -11,6 +11,7 @@ use crate::{
 };
 use macroquad::prelude::Vec2;
 use noema_core::{
+    ear_field,
     phoneme::{compose, decode, Cue, Phrase},
     turn_floor::TurnFloor,
 };
@@ -18,6 +19,27 @@ use noema_core::{
 pub(crate) const AUDIBLE_RADIUS: f32 = 176.;
 const SPAN: f32 = 5.;
 pub(crate) const SALIENCE: f32 = 10.;
+// Simulated detection, not microphone decoding or an acoustic solver.
+const DETECTION_FLOOR: f32 = 0.29;
+const MAX_SAMPLE_STEP: f32 = 0.04;
+type Positions<'a> = &'a [(IndividualId, Vec2)];
+
+#[derive(Clone, Copy)]
+struct Listener {
+    id: IndividualId,
+    heard: [f32; 3],
+}
+
+struct ListeningWindow {
+    call: Call,
+    elapsed: f32,
+    next: usize,
+    listeners: [Option<Listener>; 8],
+}
+
+pub(crate) fn anatomical_gain(c: &Crawler, origin: Vec2) -> f32 {
+    ear_field::sample(&c.rig, to_core(origin)).gain
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Call {
@@ -36,7 +58,7 @@ struct Hint {
 
 #[derive(Default)]
 pub(crate) struct Chorus {
-    call: Option<(Call, f32)>,
+    call: Option<ListeningWindow>,
     hints: [Option<Hint>; 8],
 }
 
@@ -45,13 +67,46 @@ impl Chorus {
         self.call.is_none()
     }
 
-    fn sound(&mut self, call: Call) {
+    fn sound(
+        &mut self,
+        call: Call,
+        active: Positions<'_>,
+        gain: impl Fn(IndividualId, Vec2) -> f32,
+    ) {
         debug_assert!(self.ready());
-        self.call = Some((call, f32::from(call.phrase.offset_ms(2)) * 0.001));
+        let mut listeners = [None; 8];
+        let mut count = 0;
+        for &(id, head) in active {
+            if id != call.sender
+                && !listeners[..count]
+                    .iter()
+                    .flatten()
+                    .any(|l: &Listener| l.id == id)
+                && Self::detects(head, call.origin, gain(id, call.origin))
+            {
+                listeners[count] = Some(Listener {
+                    id,
+                    heard: [call.phrase.notes[0], 0., 0.],
+                });
+                count += 1;
+                if count == listeners.len() {
+                    break;
+                }
+            }
+        }
+        self.call = Some(ListeningWindow {
+            call,
+            elapsed: 0.,
+            next: 1,
+            listeners,
+        });
     }
 
-    fn in_range(head: Vec2, origin: Vec2) -> bool {
-        head.distance_squared(origin) <= AUDIBLE_RADIUS * AUDIBLE_RADIUS
+    fn detects(head: Vec2, origin: Vec2, gain: f32) -> bool {
+        let distance = head.distance(origin);
+        (0.0..=AUDIBLE_RADIUS).contains(&distance)
+            && gain.is_finite()
+            && gain * (1. - 0.68 * (distance / AUDIBLE_RADIUS)) >= DETECTION_FLOOR
     }
 
     /// Only the native completed-dwell callback can originate a place call.
@@ -62,14 +117,16 @@ impl Chorus {
         nearby: &[(IndividualId, Vec2)],
         floor: &mut TurnFloor,
         output: (&SoundEngine, f32),
+        gain: impl Fn(IndividualId, Vec2) -> f32,
     ) -> Option<Call> {
         let (stone, visits, experience) = event;
         if visits <= 1
             || experience != Encounter::Ease
             || !self.ready()
-            || !nearby
-                .iter()
-                .any(|(who, p)| *who != caller.individual_id && Self::in_range(*p, stone.position))
+            || !nearby.iter().any(|(who, p)| {
+                *who != caller.individual_id
+                    && Self::detects(*p, stone.position, gain(*who, stone.position))
+            })
             || !floor.admit(to_core(stone.position))
         {
             return None;
@@ -81,14 +138,20 @@ impl Chorus {
             origin: stone.position,
             phrase,
         };
-        self.sound(call);
+        self.sound(call, nearby, gain);
         output
             .0
             .tone_exchange((&caller.genome.sonic, output.1, phrase), None);
         Some(call)
     }
 
-    pub fn advance(&mut self, dt: f32, book: &Waymarks, active: &[(IndividualId, Vec2)]) -> usize {
+    pub fn advance(
+        &mut self,
+        dt: f32,
+        book: &Waymarks,
+        active: Positions<'_>,
+        gain: impl Fn(IndividualId, Vec2) -> f32,
+    ) -> usize {
         if !dt.is_finite() || dt <= 0. {
             return 0;
         }
@@ -100,25 +163,48 @@ impl Chorus {
                 }
             }
         }
-        let Some((call, remaining)) = self.call.as_mut() else {
+        // The minimum onset gap is 48 ms. Never infer two poses from a single
+        // oversized update or allow a disappeared caller to finish a cue.
+        let Some(window) = &mut self.call else {
             return 0;
         };
-        *remaining -= dt;
-        if *remaining > 0. {
+        let call = window.call;
+        if dt > MAX_SAMPLE_STEP || !active.iter().any(|(who, _)| *who == call.sender) {
+            self.call = None;
             return 0;
         }
-        let call = *call;
+        window.elapsed += dt;
+        if window.elapsed < f32::from(call.phrase.offset_ms(window.next)) * 0.001 {
+            return 0;
+        }
+        for slot in &mut window.listeners {
+            if let Some(listener) = slot {
+                let hears = active.iter().any(|&(id, head)| {
+                    id == listener.id && Self::detects(head, call.origin, gain(id, call.origin))
+                });
+                if hears {
+                    listener.heard[window.next] = call.phrase.notes[window.next];
+                } else {
+                    *slot = None;
+                }
+            }
+        }
+        if window.next < 2 {
+            window.next += 1;
+            return 0;
+        }
+        let listeners = window.listeners;
         self.call = None;
-        if decode(call.phrase.notes) != Some(Cue::Invite)
-            || book.imprint(call.sender, call.site) <= 0
-            || !active.iter().any(|(who, _)| *who == call.sender)
-        {
+        if book.imprint(call.sender, call.site) <= 0 {
             return 0;
         }
         let mut received = 0;
-        for &(listener, head) in active {
-            if listener == call.sender
-                || !Self::in_range(head, call.origin)
+        for Listener {
+            id: listener,
+            heard,
+        } in listeners.into_iter().flatten()
+        {
+            if decode(heard) != Some(Cue::Invite)
                 || book.imprint(listener, call.site) <= 0
                 || self.hint(listener).is_some()
             {
@@ -173,21 +259,116 @@ mod tests {
         };
         let mut chorus = Chorus::default();
         for wrong in [Cue::Greet.encode(220.), [220., 220., f32::NAN]] {
-            chorus.sound(call(wrong));
-            assert_eq!(chorus.advance(0.5, &book, &active), 0);
+            chorus.sound(call(wrong), &active, |_, _| 1.);
+            for _ in 0..9 {
+                assert_eq!(chorus.advance(0.03, &book, &active, |_, _| 1.), 0);
+            }
         }
-        chorus.sound(call(Cue::Invite.encode(248.)));
-        assert_eq!(chorus.advance(0.20, &book, &active), 0);
-        assert_eq!(chorus.advance(0.07, &book, &active[..5]), 1);
+        chorus.sound(call(Cue::Invite.encode(248.)), &active, |_, _| 1.);
+        for _ in 0..8 {
+            assert_eq!(chorus.advance(0.03, &book, &active, |_, _| 1.), 0);
+        }
+        assert_eq!(chorus.advance(0.03, &book, &active[..5], |_, _| 1.), 1);
         assert_eq!(
             ids.map(|id| chorus.hint(id)),
             [None, Some(11), None, None, None, None]
         );
         assert_eq!((book.imprint(ids[1], 11), book.visits(ids[1], 11)), (1, 1));
-        chorus.sound(call(Cue::Invite.encode(248.)));
-        assert_eq!(chorus.advance(0.5, &book, &active[..5]), 0, "no refresh");
-        chorus.advance(SPAN, &book, &active);
+        chorus.sound(call(Cue::Invite.encode(248.)), &active[..5], |_, _| 1.);
+        for _ in 0..9 {
+            assert_eq!(
+                chorus.advance(0.03, &book, &active[..5], |_, _| 1.),
+                0,
+                "no refresh"
+            );
+        }
+        chorus.advance(SPAN, &book, &active, |_, _| 1.);
         assert_eq!(chorus.hint(ids[1]), None);
+    }
+
+    #[test]
+    fn sampled_antenna_controls_receipt_and_a_missed_note_cannot_be_recovered() {
+        use macroquad::prelude::vec2;
+        use noema_core::{microfauna::Form, Vec2 as CoreVec2};
+
+        let sender = IndividualId::fresh();
+        let mut moth = Crawler::from_microfauna(Form::Moth, 61, Vec2::ZERO);
+        let id = moth.individual_id;
+        let head = moth.head_pos();
+        let origin = head + vec2(175., 0.);
+        let mut book = Waymarks::default();
+        for who in [sender, id] {
+            book.record(who, 11, Encounter::Ease);
+        }
+        let call = Call {
+            sender,
+            site: 11,
+            origin,
+            phrase: Phrase {
+                notes: Cue::Invite.encode(248.),
+                spacing_ms: 100,
+                swing_ms: 0,
+                chamber: 0,
+            },
+        };
+        let face = |moth: &mut Crawler, x: f32| {
+            assert!(moth.rig.tendrils.iter().any(|c| c.is_antenna));
+            for c in moth.rig.tendrils.iter_mut().filter(|c| c.is_antenna) {
+                let root = c.nodes.first().unwrap().pos;
+                c.nodes.last_mut().unwrap().pos = root + CoreVec2::new(x, 0.);
+            }
+            assert_eq!(moth.head_pos(), head);
+        };
+        let present = [(sender, origin), (id, head)];
+        let out_of_range = [(sender, origin), (id, head - vec2(20., 0.))];
+
+        // Same body, history, and head distance. Only the antenna pose at
+        // an onset or the listener's presence differs between arms.
+        for (first, middle, last, start_outside, middle_outside, stalled, expected) in [
+            (70., 70., 70., false, false, false, 1),
+            (-70., 70., 70., false, false, false, 0),
+            (70., -70., 70., false, false, false, 0),
+            (70., 70., -70., false, false, false, 0),
+            (70., 70., 70., true, false, false, 0),
+            (70., 70., 70., false, true, false, 0),
+            (70., 70., 70., false, false, true, 0),
+        ] {
+            let mut chorus = Chorus::default();
+            face(&mut moth, first);
+            chorus.sound(
+                call,
+                if start_outside {
+                    &out_of_range
+                } else {
+                    &present
+                },
+                |_, source| anatomical_gain(&moth, source),
+            );
+            face(&mut moth, middle);
+            let mut accepted = 0;
+            for _ in 0..4 {
+                let dt = if stalled { 0.11 } else { 0.03 };
+                accepted += chorus.advance(
+                    dt,
+                    &book,
+                    if middle_outside {
+                        &out_of_range
+                    } else {
+                        &present
+                    },
+                    |_, source| anatomical_gain(&moth, source),
+                );
+            }
+            face(&mut moth, last);
+            for _ in 0..4 {
+                accepted += chorus.advance(0.03, &book, &present, |_, source| {
+                    anatomical_gain(&moth, source)
+                });
+            }
+            assert_eq!(accepted, expected);
+            assert_eq!(chorus.hint(id), (expected == 1).then_some(11));
+            assert_eq!((book.imprint(id, 11), book.visits(id, 11)), (1, 1));
+        }
     }
 
     #[test]
@@ -248,15 +429,24 @@ mod tests {
                     );
                     let mut chorus = Chorus::default();
                     if let Some(cue) = cue {
-                        chorus.sound(Call {
-                            sender,
-                            site: 2,
-                            origin: stones[1],
-                            phrase: compose(&witness.genome, cue, 0.1),
-                        });
+                        chorus.sound(
+                            Call {
+                                sender,
+                                site: 2,
+                                origin: stones[1],
+                                phrase: compose(&witness.genome, cue, 0.1),
+                            },
+                            &[(id, spawn), (sender, stones[1])],
+                            |_, _| 1.,
+                        );
                     }
                     for _ in 0..20 {
-                        chorus.advance(STEP, &memory.waymarks, &[(id, spawn), (sender, stones[1])]);
+                        chorus.advance(
+                            STEP,
+                            &memory.waymarks,
+                            &[(id, spawn), (sender, stones[1])],
+                            |_, _| 1.,
+                        );
                     }
                     c.begin_study_route();
                     let mut lex = LexiconEngine::new();
@@ -304,6 +494,7 @@ mod tests {
                             STEP,
                             &memory.waymarks,
                             &[(id, c.head_pos()), (sender, stones[1])],
+                            |_, _| 1.,
                         );
                         if arrival.is_some() {
                             break;

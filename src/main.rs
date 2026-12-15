@@ -1939,7 +1939,18 @@ async fn run_desktop() {
             for (slot, c) in listeners.iter_mut().zip(&crawlers) {
                 *slot = (c.individual_id, c.head_pos());
             }
-            let received = chorus.advance(dt, &world_memory.waymarks, &listeners[..count]);
+            let gain = |id, origin| {
+                crawlers
+                    .iter()
+                    .find(|c| c.individual_id == id)
+                    .map_or(0., |c| aetherium::chorus::anatomical_gain(c, origin))
+            };
+            let received = chorus.advance(
+                frame_time,
+                &world_memory.waymarks,
+                &listeners[..count],
+                gain,
+            );
             if received != 0 {
                 toast_message = format!(
                     "Waystone call corroborated by {received} nearby {}.",
@@ -2095,6 +2106,14 @@ async fn run_desktop() {
                             &visitors[..count],
                             &mut turn_floor,
                             (&audio, pan),
+                            |id, origin| {
+                                crawlers
+                                    .iter()
+                                    .find(|c| c.individual_id == id)
+                                    .map_or(0., |listener| {
+                                        aetherium::chorus::anatomical_gain(listener, origin)
+                                    })
+                            },
                         );
                         if invitation.is_none() {
                             audio.play_waymark(

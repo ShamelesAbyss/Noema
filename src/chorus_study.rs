@@ -1,7 +1,7 @@
 //! Native study of a placed return, shared admission, and independent receipt.
 use crate::{
     aetherium::{
-        chorus::{Call, Chorus},
+        chorus::{anatomical_gain, Call, Chorus},
         forest::Forest,
         Memory,
     },
@@ -71,6 +71,13 @@ impl Fixture {
     fn dwell_step(&mut self, audio: &SoundEngine) -> Option<Call> {
         let mut call = None;
         let heads = self.heads();
+        let bodies = [&self.sender, &self.listener, &self.newcomer];
+        let gain = |id, origin| {
+            bodies
+                .iter()
+                .find(|c| c.individual_id == id)
+                .map_or(0., |c| anatomical_gain(c, origin))
+        };
         self.forest.visit_with_field(
             &heads,
             STEP,
@@ -84,6 +91,7 @@ impl Fixture {
                         &heads,
                         &mut self.floor,
                         (audio, 0.),
+                        gain,
                     );
                 }
             },
@@ -96,10 +104,22 @@ impl Fixture {
 
     fn accept(&mut self) -> (usize, bool) {
         let heads = self.heads();
-        let early = self.chorus.advance(0.03, &self.memory.waymarks, &heads);
+        let bodies = [&self.sender, &self.listener, &self.newcomer];
+        let gain = |id, origin| {
+            bodies
+                .iter()
+                .find(|c| c.individual_id == id)
+                .map_or(0., |c| anatomical_gain(c, origin))
+        };
+        let early = self
+            .chorus
+            .advance(0.03, &self.memory.waymarks, &heads, gain);
         assert_eq!(early, 0);
         let accepted = (0..20)
-            .map(|_| self.chorus.advance(STEP, &self.memory.waymarks, &heads))
+            .map(|_| {
+                self.chorus
+                    .advance(STEP, &self.memory.waymarks, &heads, gain)
+            })
             .sum();
         (
             accepted,
