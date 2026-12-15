@@ -1,9 +1,19 @@
 //! Transient waystone calls. Relative pitches carry the invitation; the visible
 //! origin and real dwell supply place context. Neither suggests proof of value.
-use super::waymarks::Waymarks;
+use super::{
+    forest::Stone,
+    waymarks::{Encounter, Waymarks},
+};
 use crate::individual::IndividualId;
+use crate::{
+    audio::SoundEngine,
+    creature::{to_core, Crawler},
+};
 use macroquad::prelude::Vec2;
-use noema_core::phoneme::{decode, Cue, Phrase};
+use noema_core::{
+    phoneme::{compose, decode, Cue, Phrase},
+    turn_floor::TurnFloor,
+};
 
 pub(crate) const AUDIBLE_RADIUS: f32 = 176.;
 const SPAN: f32 = 5.;
@@ -31,17 +41,51 @@ pub(crate) struct Chorus {
 }
 
 impl Chorus {
-    pub fn ready(&self) -> bool {
+    fn ready(&self) -> bool {
         self.call.is_none()
     }
 
-    pub fn sound(&mut self, call: Call) {
+    fn sound(&mut self, call: Call) {
         debug_assert!(self.ready());
         self.call = Some((call, f32::from(call.phrase.offset_ms(2)) * 0.001));
     }
 
-    pub fn in_range(head: Vec2, origin: Vec2) -> bool {
+    fn in_range(head: Vec2, origin: Vec2) -> bool {
         head.distance_squared(origin) <= AUDIBLE_RADIUS * AUDIBLE_RADIUS
+    }
+
+    /// Only the native completed-dwell callback can originate a place call.
+    pub(crate) fn invite_on_return(
+        &mut self,
+        caller: &Crawler,
+        event: (&Stone, u16, Encounter),
+        nearby: &[(IndividualId, Vec2)],
+        floor: &mut TurnFloor,
+        output: (&SoundEngine, f32),
+    ) -> Option<Call> {
+        let (stone, visits, experience) = event;
+        if visits <= 1
+            || experience != Encounter::Ease
+            || !self.ready()
+            || !nearby
+                .iter()
+                .any(|(who, p)| *who != caller.individual_id && Self::in_range(*p, stone.position))
+            || !floor.admit(to_core(stone.position))
+        {
+            return None;
+        }
+        let phrase = compose(&caller.genome, Cue::Invite, 0.1).with_cadence(caller.voice_cadence());
+        let call = Call {
+            sender: caller.individual_id,
+            site: stone.id,
+            origin: stone.position,
+            phrase,
+        };
+        self.sound(call);
+        output
+            .0
+            .tone_exchange((&caller.genome.sonic, output.1, phrase), None);
+        Some(call)
     }
 
     pub fn advance(&mut self, dt: f32, book: &Waymarks, active: &[(IndividualId, Vec2)]) -> usize {
@@ -104,7 +148,6 @@ impl Chorus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aetherium::waymarks::Encounter;
 
     #[test]
     fn sound_must_complete_and_be_decoded_grounded_and_close() {

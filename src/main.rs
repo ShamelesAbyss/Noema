@@ -4,6 +4,7 @@ mod aetherium;
 mod aftertones;
 mod audio;
 mod chart;
+mod chorus_study;
 mod circuit_scope;
 mod creature;
 mod individual;
@@ -92,6 +93,17 @@ fn window_conf() -> Conf {
 fn main() {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("--verify-waystone-chorus") => {
+            let dir =
+                std::path::PathBuf::from(args.next().expect("Supply a new evidence directory"));
+            assert!(
+                args.next().is_none(),
+                "Supply exactly one evidence directory"
+            );
+            chorus_study::qualify(&dir)
+                .expect("Capture the live waystone admission and its synthetic audio");
+            return;
+        }
         Some("--capture-aftertones") => {
             let path = std::path::PathBuf::from(args.next().expect("Supply a new WAV path"));
             assert!(args.next().is_none(), "Supply exactly one WAV path");
@@ -415,6 +427,11 @@ async fn run_desktop() {
         let result = creature::waymark_trials(&out).expect("Run matched native waymark trials");
         std::fs::write(out.join("waymark-trials.json"), result.to_string())
             .expect("Write waymark evidence");
+        return;
+    }
+    if subcommand.as_deref() == Some("--capture-chorus-panel") {
+        let path = args.next().expect("Supply a new Waystone Chorus PNG path");
+        chorus_study::capture_panel(&path).await;
         return;
     }
     if subcommand.as_deref() == Some("--capture-aftertones-panel") {
@@ -2072,26 +2089,14 @@ async fn run_desktop() {
                     if let Some(c) = crawlers.iter().find(|c| c.individual_id == id) {
                         let pan = ((site.position.x - cam_target.x) / camera_half_w.max(1.))
                             .clamp(-1., 1.);
-                        let can_call = visits > 1
-                            && experience == aetherium::waymarks::Encounter::Ease
-                            && chorus.ready()
-                            && visitors[..count].iter().any(|(other, pos)| {
-                                *other != id
-                                    && aetherium::chorus::Chorus::in_range(*pos, site.position)
-                            })
-                            && turn_floor.admit(creature::to_core(site.position));
-                        if can_call {
-                            let cue = noema_core::phoneme::Cue::Invite;
-                            let phrase = noema_core::phoneme::compose(&c.genome, cue, 0.1)
-                                .with_cadence(c.voice_cadence());
-                            audio.tone_exchange((&c.genome.sonic, pan, phrase), None);
-                            invitation = Some(aetherium::chorus::Call {
-                                sender: id,
-                                site: site.id,
-                                origin: site.position,
-                                phrase,
-                            });
-                        } else {
+                        invitation = chorus.invite_on_return(
+                            c,
+                            (site, visits, experience),
+                            &visitors[..count],
+                            &mut turn_floor,
+                            (&audio, pan),
+                        );
+                        if invitation.is_none() {
                             audio.play_waymark(
                                 experience,
                                 &c.genome.sonic,
@@ -2119,7 +2124,6 @@ async fn run_desktop() {
                 },
             );
             if let Some(call) = invitation {
-                chorus.sound(call);
                 if let Some(c) = crawlers.iter_mut().find(|c| c.individual_id == call.sender) {
                     c.pulse_phrase(noema_core::phoneme::Cue::Invite, call.phrase, 0.);
                 }

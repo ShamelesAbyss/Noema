@@ -1441,6 +1441,29 @@ pub(crate) fn capture_voice_pressure(path: &Path) {
     std::fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
 }
 
+pub(crate) fn capture_dry_brush(
+    path: &Path,
+    muted: bool,
+    mut brush: impl FnMut(&SoundEngine, u32, u32),
+) -> io::Result<()> {
+    let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
+    let (_mood, moods) = mpsc::sync_channel(1);
+    let mut engine = SoundEngine::disconnected(0.77, muted);
+    engine.tx = Some(tx);
+    let mut source = TactileSynthSource::new(rx, moods, muted, 0.77);
+    source.drone_root = 0.;
+    let wave = io::BufWriter::new(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?,
+    );
+    write_stereo(wave, source, 2, |frame, rate| {
+        brush(&engine, frame, rate);
+        Ok(())
+    })
+}
+
 pub(crate) fn capture_brush(
     path: &Path,
     mut brush: impl FnMut(&SoundEngine, u32, u32),

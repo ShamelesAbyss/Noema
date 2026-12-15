@@ -157,6 +157,71 @@ if __name__ == "__main__":
     comparisons[panel_path.name] = hashlib.sha256(pixels).hexdigest()
     report["aftertones"] = {"sha256": comparisons, "paired_returns": paired,
                            "pcm_peak": peaks, "onset_frames": onsets}
+    # Read back both dry PCM arms. Only the unmuted excerpt is shipped.
+    chorus_dir = output.with_name(output.name + "-chorus-replay")
+    subprocess.run([str(executable), "--verify-waystone-chorus", str(chorus_dir)],
+                   check=True, timeout=45, env=env)
+    record = (chorus_dir / "chorus-receipt.json").read_bytes()
+    chorus = json.loads(record)
+    assert chorus["schema"] == "noema.chorus-receipt.v1"
+    played, muted = chorus["runs"]
+    assert played["muted"] is False and muted["muted"] is True
+    assert {k: v for k, v in played.items() if k != "muted"} == {
+        k: v for k, v in muted.items() if k != "muted"
+    }
+    assert played["acceptances"] == 1 and played["unfamiliar_accepted"] is False
+    assert played["favorable_return_count"] == 2
+    start = played["call_at_frame"]
+    assert 35000 <= start < 44000
+    offsets = played["offsets_ms"]
+    assert len(offsets) == 3 and offsets[0] == 0 and 48 <= offsets[1] < offsets[2] <= 368
+    notes = played["notes_hz"]
+    assert len(notes) == 3 and all(80. <= hz <= 900. for hz in notes)
+    assert [round(12 * math.log2(hz / notes[0])) for hz in notes] == [0, 7, 12]
+
+    def chorus_pcm(path):
+        with wave.open(str(path), "rb") as wav:
+            assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (2, 2, 44100, 88200)
+            data = array.array("h", wav.readframes(wav.getnframes()))
+        if sys.byteorder != "little":
+            data.byteswap()
+        return data
+
+    chorus_audio = chorus_dir / "chorus-call.wav"
+    data = chorus_pcm(chorus_audio)
+    assert not any(data[:2 * start]) and not any(chorus_pcm(chorus_dir / "muted.wav"))
+    peak = max(map(abs, data))
+    assert 250 < peak < 16000
+
+    # In each early note window, the scheduled fundamental must dominate the
+    # other two candidate fundamentals. This examines actual PCM, not headers.
+    ratios = []
+    for i, offset in enumerate(offsets):
+        at = start + offset * 44100 // 1000
+        segment = data[2 * (at + 150):2 * (at + 1900):2]
+        levels = []
+        for hz in notes:
+            real = sum(sample * math.cos(math.tau * hz * j / 44100) for j, sample in enumerate(segment))
+            imag = sum(sample * math.sin(math.tau * hz * j / 44100) for j, sample in enumerate(segment))
+            levels.append(math.hypot(real, imag))
+        other = max(level for j, level in enumerate(levels) if j != i)
+        assert levels[i] >= 1.5 * other > 0, levels
+        ratios.append(round(levels[i] / other, 3))
+
+    panel = output / "chorus-panel.png"
+    subprocess.run([*command, str(executable), "--capture-chorus-panel", str(panel)],
+                   check=True, timeout=45, env=env)
+    picture = panel.read_bytes()
+    assert picture[:8] == b"\x89PNG\r\n\x1a\n" and len(picture) > 8000
+    assert list(struct.unpack(">II", picture[16:24])) == report["viewport"]
+    clip = chorus_audio.read_bytes()
+    (output / "chorus-call.wav").write_bytes(clip)
+    (output / "chorus-receipt.json").write_bytes(record)
+    report["waystone_chorus"] = {
+        "sha256": {name: hashlib.sha256(payload).hexdigest() for name, payload in (
+            (panel.name, picture), ("chorus-call.wav", clip), ("chorus-receipt.json", record))},
+        "pcm_peak": peak, "fundamental_dominance": ratios, "mute_pcm_zero": True,
+    }
     bench = output / "aeterna-native-timing.json"
     subprocess.run([*command, str(executable), "--benchmark-aeterna", str(bench)], check=True, timeout=90, env=env)
     timing = json.loads(bench.read_bytes())

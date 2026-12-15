@@ -27,3 +27,13 @@ crawler movement and subsequent dwell establish arrival. Separate tests examine
 receipt completion, malformed pitches, negative/absent memories, distance, expiry
 and unchanged stored memory. This isolates the new mechanism; it does not
 estimate how often witnesses agree or call in ordinary play.
+
+The package verifier invokes the native build with `--verify-waystone-chorus`
+and `--capture-chorus-panel`. In the placed-dwell fixture, a nearby listener
+with a positive firsthand memory accepts the call, while a newcomer does not.
+The paired muted run must retain the same simulated receipt but render digital
+silence. The unmuted WAV must exhibit the three scheduled fundamentals in order;
+the native capture renders the ordinary stone, turn ring, and creature geometry.
+The Field Kit contains only synthetic evidence: the unmuted WAV, native PNG and
+receipt record. It does not contain device recordings, saved identities or the
+muted control file.
