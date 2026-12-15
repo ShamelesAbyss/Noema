@@ -16,9 +16,9 @@ concurrency:
 
 jobs:
   intent:
-    # Permit the reviewed Aftertones merge to create exactly its own tag.
+    # Permit the reviewed Waystone Chorus merge to create exactly its own tag.
     # Later main pushes never publish automatically. Explicit version tags remain supported.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == '7c8313927bf2ce0d6e77503901c30e2d635ea353')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == 'f7c695c1ef30e7b27ab4754c26b75fb9fa47f178')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -32,7 +32,7 @@ jobs:
             test "$GITHUB_REF_NAME" = "$tag"
           else
             test "$GITHUB_REF" = refs/heads/main
-            test "$tag" = v0.17.0
+            test "$tag" = v0.18.0
           fi
           test -s ".github/releases/$tag.md"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

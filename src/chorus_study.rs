@@ -162,7 +162,7 @@ pub(crate) fn qualify(dir: &Path) -> std::io::Result<()> {
 pub(crate) async fn capture_panel(path: &str) {
     assert!(!Path::new(path).exists(), "Use a new capture path");
     let size = vec2(screen_width(), screen_height());
-    let mut f = Fixture::new(vec2(size.x * 0.49, size.y * 0.57));
+    let mut f = Fixture::new(vec2(size.x * 0.49, size.y * 0.52));
     f.prime();
     let audio = SoundEngine::disconnected(0., true);
     let calls = (0..36).filter_map(|_| f.dwell_step(&audio)).count();
