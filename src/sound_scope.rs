@@ -98,6 +98,88 @@ pub fn draw_legend(floor: &TurnFloor, xy: Vec2, logical_width: f32) {
     );
 }
 
+/// A bounded, state-derived view of the focal body's last sampled call.
+pub(crate) fn draw_listening(trace: crate::aetherium::chorus::ListenTrace, xy: Vec2, title: &str) {
+    use crate::aetherium::chorus::Onset;
+    let ink = Color::from_rgba(149, 240, 230, 255);
+    let quiet = Color::from_rgba(189, 169, 212, 255);
+    let weak = Color::from_rgba(255, 173, 185, 255);
+    draw_rectangle(xy.x, xy.y, 328., 82., Color::new(0.07, 0.046, 0.11, 0.94));
+    draw_line(xy.x, xy.y, xy.x + 328., xy.y, 1., quiet);
+    draw_text(title, xy.x + 9., xy.y + 17., 14., quiet);
+    for (i, onset) in trace.onsets.into_iter().enumerate() {
+        let x = xy.x + 9. + i as f32 * 107.;
+        let (subtitle, reading, strength, color) = match onset {
+            Onset::Sampled {
+                antenna,
+                level,
+                pitch_hz,
+            } => {
+                let organ =
+                    antenna.map_or_else(|| "Head".to_owned(), |n| format!("Antenna {}", n + 1));
+                let label = pitch_hz.map_or_else(|| "Weak".to_owned(), |hz| format!("{hz:.0} Hz"));
+                (
+                    format!("{} ms / {organ}", trace.offsets_ms[i]),
+                    format!("{label} · {level:.2}"),
+                    level,
+                    if pitch_hz.is_some() { ink } else { weak },
+                )
+            }
+            other => {
+                let label = match other {
+                    Onset::Pending => "Pending",
+                    Onset::Unobserved => "Not observed",
+                    Onset::Absent => "Not present",
+                    Onset::OutOfRange => "Out of range",
+                    Onset::Sampled { .. } => unreachable!(),
+                };
+                (
+                    format!("{} ms", trace.offsets_ms[i]),
+                    label.to_owned(),
+                    0.,
+                    quiet,
+                )
+            }
+        };
+        draw_text(subtitle, x, xy.y + 35., 12., quiet);
+        draw_text(reading, x, xy.y + 51., 13., color);
+        draw_line(
+            x,
+            xy.y + 56.,
+            x + 94.,
+            xy.y + 56.,
+            1.,
+            Color::new(0.35, 0.27, 0.45, 1.),
+        );
+        draw_line(
+            x,
+            xy.y + 56.,
+            x + 94. * strength.clamp(0., 1.),
+            xy.y + 56.,
+            2.,
+            color,
+        );
+    }
+    let result = if trace.accepted {
+        "Invitation corroborated"
+    } else if trace
+        .onsets
+        .into_iter()
+        .any(|o| matches!(o, Onset::Pending))
+    {
+        "Listening…"
+    } else {
+        "No new invitation"
+    };
+    draw_text(
+        result,
+        xy.x + 9.,
+        xy.y + 74.,
+        13.,
+        if trace.accepted { ink } else { quiet },
+    );
+}
+
 pub fn capture(floor: &TurnFloor, crawlers: &[Crawler], out: &std::path::Path) {
     let (w, h) = (screen_width(), screen_height());
     let mut lexicon = LexiconEngine::new();

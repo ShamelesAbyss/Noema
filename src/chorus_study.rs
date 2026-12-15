@@ -1,7 +1,7 @@
 //! Native study of a placed return, shared admission, and independent receipt.
 use crate::{
     aetherium::{
-        chorus::{anatomical_gain, Call, Chorus},
+        chorus::{anatomical_reception, Call, Chorus, ListenTrace, Onset},
         forest::Forest,
         Memory,
     },
@@ -76,7 +76,9 @@ impl Fixture {
             bodies
                 .iter()
                 .find(|c| c.individual_id == id)
-                .map_or(0., |c| anatomical_gain(c, origin))
+                .map_or_else(noema_core::ear_field::Reception::default, |c| {
+                    anatomical_reception(c, origin)
+                })
         };
         self.forest.visit_with_field(
             &heads,
@@ -109,7 +111,9 @@ impl Fixture {
             bodies
                 .iter()
                 .find(|c| c.individual_id == id)
-                .map_or(0., |c| anatomical_gain(c, origin))
+                .map_or_else(noema_core::ear_field::Reception::default, |c| {
+                    anatomical_reception(c, origin)
+                })
         };
         let early = self
             .chorus
@@ -126,6 +130,67 @@ impl Fixture {
             self.chorus.hint(self.newcomer.individual_id).is_some(),
         )
     }
+}
+
+// Controlled pose interventions on one physical rig. The stone, pitch sequence,
+// caller, receiver ID, placement and memory are identical between arms.
+fn listening_pair() -> [ListenTrace; 2] {
+    use crate::{aetherium::waymarks::Encounter, individual::IndividualId};
+    use noema_core::{phoneme::Phrase, Vec2 as CoreVec2};
+    let sender = IndividualId::fresh();
+    let mut moth = Crawler::from_microfauna(Form::Moth, 61, Vec2::ZERO);
+    let id = moth.individual_id;
+    let head = moth.head_pos();
+    let origin = head + vec2(175., 0.);
+    let mut book = crate::aetherium::waymarks::Waymarks::default();
+    for who in [sender, id] {
+        book.record(who, 11, Encounter::Ease);
+    }
+    let call = Call {
+        sender,
+        site: 11,
+        origin,
+        phrase: Phrase {
+            notes: Cue::Invite.encode(248.),
+            spacing_ms: 100,
+            swing_ms: 0,
+            chamber: 0,
+        },
+    };
+    let present = [(sender, origin), (id, head)];
+    let face = |moth: &mut Crawler, x| {
+        for c in moth.rig.tendrils.iter_mut().filter(|c| c.is_antenna) {
+            let root = c.nodes.first().unwrap().pos;
+            c.nodes.last_mut().unwrap().pos = root + CoreVec2::new(x, 0.);
+        }
+        assert_eq!(moth.head_pos(), head);
+    };
+    [70., -70.].map(|middle| {
+        let mut chorus = Chorus::default();
+        face(&mut moth, 70.);
+        chorus.sound(call, &present, |_, source| {
+            anatomical_reception(&moth, source)
+        });
+        let mut accepted = 0;
+        for x in [middle, 70.] {
+            face(&mut moth, x);
+            for _ in 0..4 {
+                accepted += chorus.advance(0.03, &book, &present, |_, source| {
+                    anatomical_reception(&moth, source)
+                });
+            }
+        }
+        let keeps_route = middle > 0.;
+        let trace = chorus.trace(id).unwrap();
+        assert_eq!(accepted, usize::from(keeps_route));
+        assert_eq!(trace.accepted, keeps_route);
+        assert_eq!(chorus.hint(id), keeps_route.then_some(11));
+        assert_eq!((book.imprint(id, 11), book.visits(id, 11)), (1, 1));
+        assert!(matches!(trace.onsets[1], Onset::Sampled {
+            antenna: Some(_), pitch_hz, ..
+        } if pitch_hz.is_some() == keeps_route));
+        trace
+    })
 }
 
 pub(crate) fn qualify(dir: &Path) -> std::io::Result<()> {
@@ -173,21 +238,29 @@ pub(crate) fn qualify(dir: &Path) -> std::io::Result<()> {
             "acceptances": accepted, "unfamiliar_accepted": newcomer,
         }));
     }
+    let pair = listening_pair().map(|trace| {
+        serde_json::json!({
+            "offsets_ms": trace.offsets_ms, "onsets": trace.onsets, "accepted": trace.accepted,
+        })
+    });
     std::fs::write(
         dir.join("chorus-receipt.json"),
-        serde_json::json!({"schema":"noema.chorus-receipt.v1", "runs":runs}).to_string(),
+        serde_json::json!({"schema":"noema.chorus-receipt.v2", "runs":runs,
+            "listening_window": {"head_distance": 175, "arms": pair}})
+        .to_string(),
     )
 }
 
 pub(crate) async fn capture_panel(path: &str) {
     assert!(!Path::new(path).exists(), "Use a new capture path");
     let size = vec2(screen_width(), screen_height());
-    let mut f = Fixture::new(vec2(size.x * 0.49, size.y * 0.52));
+    let mut f = Fixture::new(vec2(size.x * 0.49, size.y * 0.46));
     f.prime();
     let audio = SoundEngine::disconnected(0., true);
     let calls = (0..36).filter_map(|_| f.dwell_step(&audio)).count();
     assert_eq!(calls, 1);
     assert_eq!(f.accept(), (1, false));
+    let pair = listening_pair();
     let settings = AppSettings::default();
     let mut lex = LexiconEngine::new();
     let web = KnowledgeWeb::new(&mut lex);
@@ -219,15 +292,19 @@ pub(crate) async fn capture_panel(path: &str) {
         for c in [&f.sender, &f.listener, &f.newcomer] {
             crate::render::draw_crawler_view(c, &web, &settings, false, Some(view));
         }
-        draw_text(
-            "1 corroborated receipt   /   1 unfamiliar listener did not accept",
-            left,
-            size.y * 0.85,
-            23.,
-            violet,
+        let row = size.y * 0.73;
+        crate::sound_scope::draw_listening(
+            pair[0],
+            vec2(left, row),
+            "A / ALL ONSETS FACING SOURCE",
+        );
+        crate::sound_scope::draw_listening(
+            pair[1],
+            vec2(left + 349., row),
+            "B / TURNED AWAY ON MIDDLE NOTE",
         );
         draw_text(
-            "NATIVE RENDER / PLACED DWELL STUDY",
+            "NATIVE RENDER / PLACED DWELL & MATCHED MOTH POSES",
             left,
             size.y * 0.92,
             16.,
