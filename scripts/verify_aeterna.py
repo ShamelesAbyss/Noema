@@ -163,7 +163,19 @@ if __name__ == "__main__":
                    check=True, timeout=45, env=env)
     record = (chorus_dir / "chorus-receipt.json").read_bytes()
     chorus = json.loads(record)
-    assert chorus["schema"] == "noema.chorus-receipt.v1"
+    assert chorus["schema"] == "noema.chorus-receipt.v2"
+    paired_hearing = chorus["listening_window"]
+    assert paired_hearing["head_distance"] == 175
+    facing, turned = paired_hearing["arms"]
+    assert facing["accepted"] is True and turned["accepted"] is False
+    assert facing["offsets_ms"] == turned["offsets_ms"] == [0, 100, 200]
+    for arm in (facing, turned):
+        assert len(arm["onsets"]) == 3
+        assert all(o["state"] == "sampled" and isinstance(o["antenna"], int) for o in arm["onsets"])
+    good, weak = facing["onsets"], turned["onsets"]
+    assert all(o["pitch_hz"] is not None and o["level"] >= 0.29 for o in good)
+    assert good[0] == weak[0] and good[2] == weak[2]
+    assert weak[1]["pitch_hz"] is None and 0 < weak[1]["level"] < 0.29
     played, muted = chorus["runs"]
     assert played["muted"] is False and muted["muted"] is True
     assert {k: v for k, v in played.items() if k != "muted"} == {
