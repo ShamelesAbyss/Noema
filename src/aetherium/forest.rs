@@ -1,5 +1,5 @@
 //! Offline waystones: real cache identities, physical encounters, no fetching.
-use super::{as_mq, crystal, halo, line, Memory, Region, World};
+use super::{as_mq, crystal, halo, line, waymarks::Encounter, Memory, Region, World};
 use crate::{individual::IndividualId, trail::Trail, visual::View};
 use macroquad::prelude::*;
 use noema_core::SplitMix64;
@@ -19,6 +19,7 @@ enum Kind {
 struct Presence {
     visitor: Option<IndividualId>,
     seconds: f32,
+    exposure: f32,
     registered: bool,
 }
 
@@ -31,6 +32,7 @@ pub struct Stone {
     exposure: f32,
     surveyor: Option<u64>,
     echo: f32,
+    echo_experience: Encounter,
     presence: [Presence; 8],
 }
 
@@ -131,6 +133,7 @@ impl Forest {
             exposure: 0.,
             surveyor: None,
             echo: 0.,
+            echo_experience: Encounter::Neutral,
             presence: [Presence::default(); 8],
         });
     }
@@ -223,6 +226,7 @@ impl Forest {
                 if site.exposure >= VISIT_SECONDS && memory.record_site(site.id) {
                     discoveries += 1;
                     site.echo = 1.;
+                    site.echo_experience = Encounter::Neutral;
                     on_survey(id, site);
                 }
             }
@@ -243,6 +247,23 @@ impl Forest {
         dt: f32,
         memory: &mut Memory,
         mut witnessed: impl FnMut(IndividualId, &Stone, u16),
+    ) {
+        self.visit_with_field(
+            heads,
+            dt,
+            memory,
+            |_, _| 0.,
+            |id, stone, n, _| witnessed(id, stone, n),
+        );
+    }
+
+    pub(crate) fn visit_with_field(
+        &mut self,
+        heads: &[(IndividualId, Vec2)],
+        dt: f32,
+        memory: &mut Memory,
+        sample: impl Fn(IndividualId, Vec2) -> f32,
+        mut witnessed: impl FnMut(IndividualId, &Stone, u16, Encounter),
     ) {
         if !dt.is_finite() || dt <= 0. {
             return;
@@ -268,6 +289,7 @@ impl Forest {
                     }
                 }
             }
+            let mut echoed = false;
             for &(id, head) in heads {
                 if !id.valid() || !within(head, VISIT_RADIUS) {
                     continue;
@@ -281,16 +303,27 @@ impl Forest {
                 let presence = &mut site.presence[index];
                 presence.visitor = Some(id);
                 if !presence.registered {
-                    presence.seconds += dt.min(0.04);
+                    let step = dt.min(0.04);
+                    let exposure = sample(id, head);
+                    presence.exposure += if exposure.is_finite() {
+                        exposure.clamp(-1., 1.) * step
+                    } else {
+                        0.
+                    };
+                    presence.seconds += step;
                     if presence.seconds >= VISIT_SECONDS {
                         presence.registered = true;
-                        let visits = memory.waymarks.record(id, site.id);
+                        let experience =
+                            Encounter::from_exposure(presence.exposure / presence.seconds);
+                        let visits = memory.waymarks.record(id, site.id, experience);
                         // Cached stones already ring on the first shared survey.
                         // Natural stones and personal returns have their own pulse.
-                        if !site.cached() || visits > 1 {
+                        if !echoed && (!site.cached() || visits > 1) {
                             site.echo = 1.;
+                            site.echo_experience = experience;
+                            echoed = true;
                         }
-                        witnessed(id, site, visits);
+                        witnessed(id, site, visits, experience);
                     }
                 }
             }
@@ -316,7 +349,25 @@ impl Forest {
             halo(p, 93., color, 0.52 * pulse * strength);
             if site.echo > 0. {
                 let radius = 78. + (1. - site.echo) * 37.;
-                draw_poly_lines(p.x, p.y, 5, radius, -90., 1.8, tint(site.echo * 0.77));
+                // Encode measured ease/strain with both hue and geometry.
+                // Keep the familiar envelope and same draw-call budget.
+                let (edges, echo_color) = match site.echo_experience {
+                    Encounter::Ease => (8, Color::new(0.73, 0.64, 0.99, 1.)),
+                    Encounter::Strain => (3, Color::new(1., 0.69, 0.44, 1.)),
+                    Encounter::Neutral => (5, color),
+                };
+                draw_poly_lines(
+                    p.x,
+                    p.y,
+                    edges,
+                    radius,
+                    -90.,
+                    1.8,
+                    Color {
+                        a: site.echo * 0.77,
+                        ..echo_color
+                    },
+                );
             }
             for i in 0..5 {
                 let angle = i as f32 * std::f32::consts::TAU / 5. - 1.57;
@@ -409,10 +460,15 @@ impl Forest {
             draw_text(stone.caption(memory), x + 13., y + 21., font, tint);
         } else {
             let label = format!(
-                "{} • {} visit{}",
+                "{} • {} visit{}{}",
                 stone.caption(memory),
                 visits,
-                if visits == 1 { "" } else { "s" }
+                if visits == 1 { "" } else { "s" },
+                match focus.map_or(0, |id| memory.waymarks.imprint(id, stone.id)) {
+                    n if n > 0 => " • learned ease",
+                    n if n < 0 => " • learned strain",
+                    _ => "",
+                }
             );
             let fit = font.min((width - 26.) / (label.chars().count() as f32 * 0.52));
             draw_text(label, x + 13., y + 21., fit, tint);
@@ -470,6 +526,54 @@ mod tests {
         }
         assert_eq!(m.waymarks.visits(a, site), 2);
         assert_eq!(m.waymarks.visits(b, site), 1);
+    }
+
+    #[test]
+    fn a_real_current_can_leave_opposite_imprints_at_one_stone() {
+        use noema_core::aetherium::shelter::{MotionField, Shelters};
+        let world = World::new(32);
+        let shelters = Shelters::new(world);
+        let mut forest = Forest::default();
+        forest.push(world, 71, "Controlled river fixture", Kind::Uninscribed);
+        let p = as_mq(world.landmark(Region::River));
+        forest.stones[0].position = p;
+        let (calm, bold) = (IndividualId::fresh(), IndividualId::fresh());
+        let visitors = [(calm, p), (bold, p)];
+        let mut memory = Memory::default();
+        let mut learned = Vec::new();
+        for _ in 0..32 {
+            forest.visit_with_field(
+                &visitors,
+                0.025,
+                &mut memory,
+                |id, at| {
+                    let sample = MotionField::sample(
+                        world,
+                        &shelters,
+                        crate::creature::to_core(at),
+                        0.,
+                        true,
+                    );
+                    let (contemplation, boldness) = if id == calm { (1., 0.) } else { (0., 1.) };
+                    Encounter::sensation(
+                        sample.shade,
+                        sample.flow.length(),
+                        contemplation,
+                        boldness,
+                    )
+                },
+                |id, stone, n, e| learned.push((id, stone.id, n, e)),
+            );
+        }
+        assert_eq!(
+            learned,
+            [
+                (calm, 71, 1, Encounter::Strain),
+                (bold, 71, 1, Encounter::Ease)
+            ]
+        );
+        assert_eq!(memory.waymarks.imprint(calm, 71), -1);
+        assert_eq!(memory.waymarks.imprint(bold, 71), 1);
     }
 
     #[test]

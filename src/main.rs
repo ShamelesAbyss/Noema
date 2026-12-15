@@ -1978,11 +1978,32 @@ async fn main() {
                 *slot = (c.individual_id, c.head_pos());
             }
             let mut response = None;
-            forest.visit(
+            let world_clock = world_memory.clock;
+            let fields_enabled = !world_memory.field_disabled;
+            forest.visit_with_field(
                 &visitors[..count],
                 dt,
                 &mut world_memory,
-                |id, site, visits| {
+                |id, head| {
+                    let Some(c) = crawlers.iter().find(|c| c.individual_id == id) else {
+                        return 0.;
+                    };
+                    let field = aetherium::environment(
+                        aetherium,
+                        &shelters,
+                        head,
+                        world_clock,
+                        fields_enabled,
+                    );
+                    let personality = &c.profile.personality;
+                    aetherium::waymarks::Encounter::sensation(
+                        field.shade,
+                        field.flow.length(),
+                        personality.contemplation,
+                        personality.boldness,
+                    )
+                },
+                |id, site, visits, experience| {
                     if response.is_some() || (site.cached() && visits == 1) {
                         return;
                     }
@@ -1990,21 +2011,36 @@ async fn main() {
                         let pan = ((site.position.x - cam_target.x) / camera_half_w.max(1.))
                             .clamp(-1., 1.);
                         audio.play_genome_sound(
-                            audio::NodeSoundKind::SpineChamber,
+                            match experience {
+                                aetherium::waymarks::Encounter::Ease => {
+                                    audio::NodeSoundKind::ResonantKey
+                                }
+                                aetherium::waymarks::Encounter::Neutral => {
+                                    audio::NodeSoundKind::SpineChamber
+                                }
+                                aetherium::waymarks::Encounter::Strain => {
+                                    audio::NodeSoundKind::TentacleBead
+                                }
+                            },
                             &c.genome.sonic,
                             (site.id % 7) as usize,
                             pan,
                             if visits > 1 { 0.27 } else { 0.34 },
                         );
                         response = Some(format!(
-                            "{} {} {}.",
+                            "{} {} {}{}.",
                             c.display_name(),
                             if visits == 1 {
                                 "discovered"
                             } else {
                                 "returned to"
                             },
-                            site.title
+                            site.title,
+                            match experience {
+                                aetherium::waymarks::Encounter::Ease => " · ease",
+                                aetherium::waymarks::Encounter::Neutral => "",
+                                aetherium::waymarks::Encounter::Strain => " · strain",
+                            }
                         ));
                     }
                 },
