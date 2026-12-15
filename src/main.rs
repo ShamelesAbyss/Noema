@@ -645,6 +645,7 @@ async fn run_desktop() {
     let mut modal_buffer = String::new();
     let mut show_inspector = false;
     let mut turn_floor = noema_core::turn_floor::TurnFloor::default();
+    let mut chorus = aetherium::chorus::Chorus::default();
     let mut show_sound_scope = false;
     let mut show_gallery = false;
     let mut show_lineage = false;
@@ -1014,6 +1015,7 @@ async fn run_desktop() {
             chart_focus = 0;
             chart_edges = trail.connections();
             forest = aetherium::forest::Forest::from_trail(aetherium, &trail);
+            chorus = aetherium::chorus::Chorus::default();
             stone_route = None;
             trail_warning = store.save_trail(&trail).err();
             let now = unix_timestamp_now();
@@ -1914,6 +1916,27 @@ async fn run_desktop() {
                 stone_route = None;
             }
         }
+        if world_mode && !world_memory.field_disabled {
+            let mut listeners = [(crawlers[0].individual_id, Vec2::ZERO); 8];
+            let count = crawlers.len().min(listeners.len());
+            for (slot, c) in listeners.iter_mut().zip(&crawlers) {
+                *slot = (c.individual_id, c.head_pos());
+            }
+            let received = chorus.advance(dt, &world_memory.waymarks, &listeners[..count]);
+            if received != 0 {
+                toast_message = format!(
+                    "Waystone call corroborated by {received} nearby {}.",
+                    if received == 1 {
+                        "companion"
+                    } else {
+                        "companions"
+                    }
+                );
+                toast_timer = 3.;
+            }
+        } else {
+            chorus = aetherium::chorus::Chorus::default();
+        }
         for (i, crawler) in crawlers.iter_mut().enumerate() {
             if capture_demo_dir.is_some() && show_lineage {
                 crawler.guide_to(Vec2::new(
@@ -1954,9 +1977,12 @@ async fn run_desktop() {
                 .then(|| {
                     world_memory
                         .waymarks
-                        .nearby(crawler.individual_id, habitat_sample, |id| {
-                            forest.landmark(id)
-                        })
+                        .nearby_with_hint(
+                            crawler.individual_id,
+                            habitat_sample,
+                            |id| forest.landmark(id),
+                            chorus.hint(crawler.individual_id),
+                        )
                         .map(|(_, p)| p)
                 })
                 .flatten();
@@ -2013,6 +2039,7 @@ async fn run_desktop() {
                 *slot = (c.individual_id, c.head_pos());
             }
             let mut response = None;
+            let mut invitation = None;
             let world_clock = world_memory.clock;
             let fields_enabled = !world_memory.field_disabled;
             forest.visit_with_field(
@@ -2045,13 +2072,34 @@ async fn run_desktop() {
                     if let Some(c) = crawlers.iter().find(|c| c.individual_id == id) {
                         let pan = ((site.position.x - cam_target.x) / camera_half_w.max(1.))
                             .clamp(-1., 1.);
-                        audio.play_waymark(
-                            experience,
-                            &c.genome.sonic,
-                            (site.id % 7) as usize,
-                            pan,
-                            visits > 1,
-                        );
+                        let can_call = visits > 1
+                            && experience == aetherium::waymarks::Encounter::Ease
+                            && chorus.ready()
+                            && visitors[..count].iter().any(|(other, pos)| {
+                                *other != id
+                                    && aetherium::chorus::Chorus::in_range(*pos, site.position)
+                            })
+                            && turn_floor.admit(creature::to_core(site.position));
+                        if can_call {
+                            let cue = noema_core::phoneme::Cue::Invite;
+                            let phrase = noema_core::phoneme::compose(&c.genome, cue, 0.1)
+                                .with_cadence(c.voice_cadence());
+                            audio.tone_exchange((&c.genome.sonic, pan, phrase), None);
+                            invitation = Some(aetherium::chorus::Call {
+                                sender: id,
+                                site: site.id,
+                                origin: site.position,
+                                phrase,
+                            });
+                        } else {
+                            audio.play_waymark(
+                                experience,
+                                &c.genome.sonic,
+                                (site.id % 7) as usize,
+                                pan,
+                                visits > 1,
+                            );
+                        }
                         response = Some(format!(
                             "{} {} {}{}.",
                             c.display_name(),
@@ -2070,6 +2118,12 @@ async fn run_desktop() {
                     }
                 },
             );
+            if let Some(call) = invitation {
+                chorus.sound(call);
+                if let Some(c) = crawlers.iter_mut().find(|c| c.individual_id == call.sender) {
+                    c.pulse_phrase(noema_core::phoneme::Cue::Invite, call.phrase, 0.);
+                }
+            }
             if let Some(message) = response {
                 toast_message = message;
                 toast_timer = 3.;
