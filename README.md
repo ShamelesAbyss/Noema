@@ -49,6 +49,8 @@ Extract the Windows portable ZIP and run `noema.exe`, or run `./noema` from the 
 
 **Aftertones** lets shelter and current shape how an individual remembers a stone. Those experiences can change which stone it revisits and can be seen in the ring and heard in the encounter note. The portable Field Kit includes native comparisons and their checksums.
 
+**Waystone Chorus** lets an individual sound a three-note invitation after a favorable return. A nearby creature only considers the invitation if it independently had a favorable experience at the same stone. [Native sound and receipt study](docs/WAYSTONE-CHORUS.md).
+
 **Desktop opens offline in AETHERIUM.** **F10** opens Thresholds, a keyboard- and pointer-accessible directory for Aetherium, the Moonlit Garden, text-free Pelagic Waters, and the Knowledge Archive. **End** opens the atlas, **F** follows a companion, **Z** visits the Moonlit Garden, and **Alt+N** toggles the regional score (on for fresh installs; existing sound preferences are kept). **Shift+F10** returns directly to AETHERIUM and restores its camera for the current session. **Tab** opens Wikipedia search and **P** requests a featured topic. **F2** shows audio output status; **M** mutes/unmutes and **Ctrl+M** reconnects if necessary and plays a test tone without overriding mute or master volume.
 
 ## AETERNA · The Moonlit Garden

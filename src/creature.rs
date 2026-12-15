@@ -463,7 +463,7 @@ impl Crawler {
         }
     }
 
-    fn pulse_phrase(&mut self, cue: Cue, phrase: phoneme::Phrase, delay: f32) {
+    pub(crate) fn pulse_phrase(&mut self, cue: Cue, phrase: phoneme::Phrase, delay: f32) {
         let gaps = phrase.gaps().map(|ms| f32::from(ms) / 1000.);
         let mut pulse = ChimeVisual {
             cue,

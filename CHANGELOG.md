@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.18.0] — AETERNA · Waystone Chorus
+
+- Let a favorable return sound a three-note invitation in the visitor’s inherited voice, with the ordinary chamber response and shared turn budget.
+- Bias a listener’s next destination choice only when it has its own favorable history at that site. The short-lived nudge never writes a memory or takes over manual steering.
+- Include both native captures, the synthetic audio and the verified receipt records inside both desktop Field Kits. Mute stays silent without changing simulated decisions.
+
 ## [0.17.0] — AETERNA · Aftertones
 
 - Integrate canopy and current throughout each recorded dwell. Store a bounded, individual learned imprint instead of relying only on repetition.

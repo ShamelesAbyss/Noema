@@ -26,6 +26,7 @@ assets = {
         "docs/THRESHOLDS.md": "docs/THRESHOLDS.md",
         "docs/WAYMARKS.md": "docs/WAYMARKS.md",
         "docs/AFTERTONES.md": "docs/AFTERTONES.md",
+        "docs/WAYSTONE-CHORUS.md": "docs/WAYSTONE-CHORUS.md",
         "docs/AETERNA-LEDGER.md": "docs/AETERNA-LEDGER.md",
         "assets/screenshots/v0.10.0-moonlit-garden.png": "assets/screenshots/v0.10.0-moonlit-garden.png",
     }.items()

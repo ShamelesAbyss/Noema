@@ -123,6 +123,16 @@ impl Waymarks {
         head: Vec2,
         locate: impl Fn(u64) -> Option<Vec2>,
     ) -> Option<(u64, Vec2)> {
+        self.nearby_with_hint(id, head, locate, None)
+    }
+
+    pub(crate) fn nearby_with_hint(
+        &self,
+        id: IndividualId,
+        head: Vec2,
+        locate: impl Fn(u64) -> Option<Vec2>,
+        hint: Option<u64>,
+    ) -> Option<(u64, Vec2)> {
         self.0
             .iter()
             .rev()
@@ -136,10 +146,15 @@ impl Waymarks {
             })
             // Repetition alone cannot outweigh four contrary experiences.
             .min_by(|a, b| {
-                let cost = |d: f32, visits: u16, imprint: i8| {
-                    d.sqrt() - 9. * f32::from(visits.min(4)) - 14. * f32::from(imprint)
+                let cost = |site, d: f32, visits: u16, imprint: i8| {
+                    let signal = if hint == Some(site) && imprint > 0 {
+                        super::chorus::SALIENCE
+                    } else {
+                        0.
+                    };
+                    d.sqrt() - 9. * f32::from(visits.min(4)) - 14. * f32::from(imprint) - signal
                 };
-                cost(a.2, a.3, a.4).total_cmp(&cost(b.2, b.3, b.4))
+                cost(a.0, a.2, a.3, a.4).total_cmp(&cost(b.0, b.2, b.3, b.4))
             })
             .map(|(site, position, _, _, _)| (site, position))
     }
