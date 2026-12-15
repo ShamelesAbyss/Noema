@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.16.0] — AETERNA · Waymarks
+
+- Remember physical waystone visits per companion, including natural landmarks that need no Wikipedia cache.
+- Offer remembered nearby stones to Tiny Brain as potential return destinations. Existing player guidance, limb motion, and offline default remain.
+- Give verified visits visible ripples and audible responses. Log matched return trials on each desktop platform and include only their numerical evidence in the Field Kit.
+
 ## [0.15.0] — AETERNA · Thresholds
 
 - Make Aetherium home. Open the offline Thresholds directory with F10 and visit the Moonlit Garden, text-free Pelagic Waters, or the opt-in Knowledge Archive.

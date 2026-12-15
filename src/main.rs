@@ -381,6 +381,14 @@ async fn main() {
         motion_study::capture(&path, frames).await;
         return;
     }
+    if subcommand.as_deref() == Some("--verify-waymarks") {
+        let out = std::path::PathBuf::from(args.next().expect("Supply a fresh evidence directory"));
+        std::fs::create_dir(&out).expect("Create isolated Waymarks evidence directory");
+        let result = creature::waymark_trials(&out).expect("Run matched native waymark trials");
+        std::fs::write(out.join("waymark-trials.json"), result.to_string())
+            .expect("Write waymark evidence");
+        return;
+    }
     if subcommand.as_deref() == Some("--capture-thresholds") {
         let path = args.next().expect("Supply a path for the Thresholds PNG");
         let directory = thresholds::Directory::default();
@@ -1907,6 +1915,16 @@ async fn main() {
                     * ((habitat_sample.abs().max_element() - 3300.0) * 0.26).clamp(0., 78.);
                 sample.flow += creature::to_core(back);
             }
+            let remembered_site = (world_mode && crawler.autonomy_due(dt))
+                .then(|| {
+                    world_memory
+                        .waymarks
+                        .nearby(crawler.individual_id, habitat_sample, |id| {
+                            forest.landmark(id)
+                        })
+                        .map(|(_, p)| p)
+                })
+                .flatten();
             crawler.update(
                 dt,
                 mouse_world,
@@ -1921,6 +1939,7 @@ async fn main() {
                 text_habitat,
                 peer,
                 &survey_claims,
+                remembered_site,
             );
         }
         if world_mode {
@@ -1951,6 +1970,47 @@ async fn main() {
             );
             if let Some((companion, title)) = last_survey {
                 toast_message = format!("{companion} sounded the {title} waystone.");
+                toast_timer = 3.;
+            }
+            let mut visitors = [(crawlers[0].individual_id, Vec2::ZERO); 8];
+            let count = crawlers.len().min(visitors.len());
+            for (slot, c) in visitors.iter_mut().zip(&crawlers) {
+                *slot = (c.individual_id, c.head_pos());
+            }
+            let mut response = None;
+            forest.visit(
+                &visitors[..count],
+                dt,
+                &mut world_memory,
+                |id, site, visits| {
+                    if response.is_some() || (site.cached() && visits == 1) {
+                        return;
+                    }
+                    if let Some(c) = crawlers.iter().find(|c| c.individual_id == id) {
+                        let pan = ((site.position.x - cam_target.x) / camera_half_w.max(1.))
+                            .clamp(-1., 1.);
+                        audio.play_genome_sound(
+                            audio::NodeSoundKind::SpineChamber,
+                            &c.genome.sonic,
+                            (site.id % 7) as usize,
+                            pan,
+                            if visits > 1 { 0.27 } else { 0.34 },
+                        );
+                        response = Some(format!(
+                            "{} {} {}.",
+                            c.display_name(),
+                            if visits == 1 {
+                                "discovered"
+                            } else {
+                                "returned to"
+                            },
+                            site.title
+                        ));
+                    }
+                },
+            );
+            if let Some(message) = response {
+                toast_message = message;
                 toast_timer = 3.;
             }
         }
@@ -2213,7 +2273,7 @@ async fn main() {
                 && !show_lineage
                 && modal == ModalInput::None
             {
-                forest.card(Vec2::new(sw, sh), &world_memory);
+                forest.card(Vec2::new(sw, sh), &world_memory, Some(focal.individual_id));
             }
         }
         if world_mode

@@ -782,7 +782,13 @@ pub struct SoundEngine {
 
 impl SoundEngine {
     pub fn new(master_volume: f32, muted: bool) -> Self {
-        let mut engine = Self {
+        let mut engine = Self::disconnected(master_volume, muted);
+        engine.retry_output();
+        engine
+    }
+
+    pub(crate) fn disconnected(master_volume: f32, muted: bool) -> Self {
+        Self {
             stream: None,
             output_probe: Arc::default(),
             output_detail: String::new(),
@@ -795,9 +801,7 @@ impl SoundEngine {
             aeterna_meter: Arc::default(),
             muted,
             master_volume: finite_clamp(master_volume, 0.0, 1.0, 0.0),
-        };
-        engine.retry_output();
-        engine
+        }
     }
 
     fn open_output(&mut self) -> Result<(), String> {

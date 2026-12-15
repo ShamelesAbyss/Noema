@@ -141,6 +141,7 @@ pub fn run(config: LabConfig) -> Result<LabReport, &'static str> {
             let env = Opportunity {
                 words: rng.chance(0.55),
                 familiar: rng.chance(0.30),
+                familiar_landmark: false,
                 neighbor_distance: Some(distance),
                 current_speed: rng.range_f32(2.0, 24.0),
             };

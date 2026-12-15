@@ -80,6 +80,31 @@ if __name__ == "__main__":
     panel = thresholds.read_bytes()
     assert panel[:8] == b"\x89PNG\r\n\x1a\n" and len(panel) > 4_000
     report["thresholds_render"] = {"sha256": hashlib.sha256(panel).hexdigest()}
+    replay = output.with_name(output.name + "-waymark-replay")
+    subprocess.run([*command, str(executable), "--verify-waymarks", str(replay)], check=True, timeout=45, env=env)
+    measures = (replay / "waymark-trials.json").read_bytes()
+    study = json.loads(measures)
+    assert study["schema"] == "noema.waymark-trials.v1" and study["steps_per_arm"] == 360
+    assert {(case["form"], case["seed"]) for case in study["cases"]} == {
+        (form, seed) for form in ("Ant", "Moth", "Centipede", "Spider") for seed in (7, 19, 41, 71)
+    }
+    assert len(study["cases"]) == 16
+    returns = [0, 0]
+    for case in study["cases"]:
+        assert [arm["recall_enabled"] for arm in case["arms"]] == [False, True]
+        for idx, arm in enumerate(case["arms"]):
+            assert arm["persisted_identity"] and arm["saved_first_visit"] and arm["step_ms"] == 20
+            assert math.isfinite(arm["nearest_distance"]) and arm["nearest_distance"] >= 0.
+            if not idx:
+                assert arm["first_choice_step"] is None
+            for key in ("second_visit_step", "first_choice_step"):
+                assert arm[key] is None or (type(arm[key]) is int and 1 <= arm[key] <= 360)
+            returns[idx] += arm["second_visit_step"] is not None
+    assert returns[1] >= 14 and returns[1] >= returns[0] + 8
+    # Only anonymized metrics enter the package, not the test saves or identities.
+    (output / "waymark-trials.json").write_bytes(measures)
+    report["waymark_trials"] = {"sha256": hashlib.sha256(measures).hexdigest(),
+                                 "return_without_recall": returns[0], "return_with_recall": returns[1]}
     bench = output / "aeterna-native-timing.json"
     subprocess.run([*command, str(executable), "--benchmark-aeterna", str(bench)], check=True, timeout=90, env=env)
     timing = json.loads(bench.read_bytes())
