@@ -7,3 +7,7 @@ Only a complete registered visit can contribute one step of ease or strain. The 
 
 ## Controls and limits
 The controlled river fixture puts two differently tuned visitors at the same stone, in the same actual motion field, and records opposite imprints only after the full dwell. A separate equal-distance, equal-count test reverses the preferred route by reversing the experience history; it also tests restored memory. Missing legacy fields, invalid bounds, and non-finite inputs are handled explicitly. These are mechanism checks, not evidence about subjective emotion or a live population's long-term preferences.
+
+## Replay the sonic comparison
+
+Use `noema --capture-aftertones aftertones.wav` with a new output filename. It plays neutral, ease, then strain through the same native mixer and live encounter dispatcher, holding genome, note, pan, and input level fixed. This is a software synthesis study, not a recording of a sound card or a random encounter.

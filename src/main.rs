@@ -88,8 +88,18 @@ fn window_conf() -> Conf {
     }
 }
 
-#[macroquad::main(window_conf)]
-async fn main() {
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--capture-aftertones")) {
+        let path = std::path::PathBuf::from(args.next().expect("Supply a new WAV path"));
+        assert!(args.next().is_none(), "Supply exactly one WAV path");
+        audio::capture_aftertones(&path).expect("Render three matched terrain encounter sounds");
+        return;
+    }
+    macroquad::Window::from_config(window_conf(), run_desktop());
+}
+
+async fn run_desktop() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
     if subcommand.as_deref() == Some("--benchmark-aeterna-geometry") {
@@ -2010,22 +2020,12 @@ async fn main() {
                     if let Some(c) = crawlers.iter().find(|c| c.individual_id == id) {
                         let pan = ((site.position.x - cam_target.x) / camera_half_w.max(1.))
                             .clamp(-1., 1.);
-                        audio.play_genome_sound(
-                            match experience {
-                                aetherium::waymarks::Encounter::Ease => {
-                                    audio::NodeSoundKind::ResonantKey
-                                }
-                                aetherium::waymarks::Encounter::Neutral => {
-                                    audio::NodeSoundKind::SpineChamber
-                                }
-                                aetherium::waymarks::Encounter::Strain => {
-                                    audio::NodeSoundKind::TentacleBead
-                                }
-                            },
+                        audio.play_waymark(
+                            experience,
                             &c.genome.sonic,
                             (site.id % 7) as usize,
                             pan,
-                            if visits > 1 { 0.27 } else { 0.34 },
+                            visits > 1,
                         );
                         response = Some(format!(
                             "{} {} {}{}.",
