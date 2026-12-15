@@ -11,3 +11,9 @@ The controlled river fixture puts two differently tuned visitors at the same sto
 ## Replay the sonic comparison
 
 Use `noema --capture-aftertones aftertones.wav` with a new output filename. It plays neutral, ease, then strain through the same native mixer and live encounter dispatcher, holding genome, note, pan, and input level fixed. This is a software synthesis study, not a recording of a sound card or a random encounter.
+
+## Paired route replay and native capture
+
+The paired route check holds the world, body, candidate distances, original visit counts and start point fixed. Only the two learned signs are switched. A restored companion must walk to the matching preferred stone and stay long enough to record another physical visit; merely setting a waypoint does not count. The prior 0.65-second encounters are deliberately placed, their stimulus signs controlled, and the return trials use still terrain to isolate landmark selection. The Linux study observed both matched returns in 16/16 pairs (32/32 arms). It does not measure organic visitation.
+
+The native panel draws the production stone renderer after two synthetic sustained encounters; the screenshot gate requires measured violet and amber pixels away from the legend. The WAV and numerical route records are packaged with the screenshot. No personal state or physical audio recording is included.

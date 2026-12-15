@@ -138,6 +138,22 @@ impl Forest {
         });
     }
 
+    /// Symmetric synthetic sites for controlled return and renderer studies.
+    /// Never used to populate a live habitat.
+    pub(crate) fn study_pair(world: World, positions: [Vec2; 2]) -> Self {
+        let mut forest = Self::default();
+        for (index, position) in positions.into_iter().enumerate() {
+            forest.push(
+                world,
+                index as u64 + 1,
+                ["West stone", "East stone"][index],
+                Kind::Uninscribed,
+            );
+            forest.stones[index].position = position;
+        }
+        forest
+    }
+
     pub fn capture_fixture(world: World) -> Self {
         let mut forest = Self::default();
         for (id, title) in ["The Glass Index", "Archive of Night", "Lantern of Return"]

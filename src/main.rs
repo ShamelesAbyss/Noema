@@ -1,6 +1,7 @@
 mod aeterna;
 mod aeterna_audio;
 mod aetherium;
+mod aftertones;
 mod audio;
 mod chart;
 mod circuit_scope;
@@ -90,11 +91,28 @@ fn window_conf() -> Conf {
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("--capture-aftertones")) {
-        let path = std::path::PathBuf::from(args.next().expect("Supply a new WAV path"));
-        assert!(args.next().is_none(), "Supply exactly one WAV path");
-        audio::capture_aftertones(&path).expect("Render three matched terrain encounter sounds");
-        return;
+    match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("--capture-aftertones") => {
+            let path = std::path::PathBuf::from(args.next().expect("Supply a new WAV path"));
+            assert!(args.next().is_none(), "Supply exactly one WAV path");
+            audio::capture_aftertones(&path)
+                .expect("Render three matched terrain encounter sounds");
+            return;
+        }
+        Some("--verify-aftertones") => {
+            let dir =
+                std::path::PathBuf::from(args.next().expect("Supply a new evidence directory"));
+            assert!(
+                args.next().is_none(),
+                "Supply exactly one evidence directory"
+            );
+            std::fs::create_dir(&dir).expect("Create isolated Aftertones evidence");
+            let evidence = aftertones::route_trials(&dir).expect("Run matched Aftertones routes");
+            std::fs::write(dir.join("aftertone-routes.json"), evidence.to_string())
+                .expect("Write Aftertones routes");
+            return;
+        }
+        _ => {}
     }
     macroquad::Window::from_config(window_conf(), run_desktop());
 }
@@ -397,6 +415,13 @@ async fn run_desktop() {
         let result = creature::waymark_trials(&out).expect("Run matched native waymark trials");
         std::fs::write(out.join("waymark-trials.json"), result.to_string())
             .expect("Write waymark evidence");
+        return;
+    }
+    if subcommand.as_deref() == Some("--capture-aftertones-panel") {
+        let path = args.next().expect("Supply an Aftertones PNG path");
+        aftertones::capture_panel(&path)
+            .await
+            .expect("Capture native encounter rings");
         return;
     }
     if subcommand.as_deref() == Some("--capture-thresholds") {
