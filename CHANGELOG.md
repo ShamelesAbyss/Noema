@@ -2,6 +2,13 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.17.0] — AETERNA · Aftertones
+
+- Integrate canopy and current throughout each recorded dwell. Store a bounded, individual learned imprint instead of relying only on repetition.
+- Let reversed learned associations change real return choices without overriding manual guidance; preserve old world saves and browser DNA.
+- Give each encounter an accessible geometric echo and a distinct expression in the visitor's own voice.
+- Include the two-platform native renderer capture, matched physical return records, and original headless mixer study in both portable Field Kits.
+
 ## [0.16.0] — AETERNA · Waymarks
 
 - Remember physical waystone visits per companion, including natural landmarks that need no Wikipedia cache.
