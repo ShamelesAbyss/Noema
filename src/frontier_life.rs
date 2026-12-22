@@ -184,7 +184,7 @@ impl FrontierLife {
             r.generation
         );
         let parents = format!(
-            "Parents: {family}  •  Shelter {}%  /  Current {}%",
+            "Parents: {family} / Shelter {}% / Current {}%",
             percent(r.preference.shade),
             percent(r.preference.current),
         );
