@@ -513,7 +513,9 @@ impl PersistenceStore {
                     .map_err(|e| format!("Could not copy a DNA export: {e}"))?;
             }
         }
-        let marker = format!("NOEMA Sanctuary snapshot v1\nOpen a second NOEMA session with --data-dir pointing at this folder.\nDNA export count: {export_count}\n");
+        let marker = format!(
+            "NOEMA Sanctuary snapshot v1\nOpen a second NOEMA session with --data-dir pointing at this folder.\nDNA export count: {export_count}\n"
+        );
         write_staged(&staged.join("START-HERE.txt"), marker.as_bytes(), false)?;
         if output.exists() {
             return Err("An existing archive uses that name; original data kept.".into());
@@ -610,14 +612,14 @@ impl PersistenceStore {
                     return Err(format!(
                         "Collection file missing; backup retained at {}. Restore it before saving.",
                         backup.display()
-                    ))
+                    ));
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => (),
                 Err(e) => {
                     return Err(format!(
                         "Cannot check collection backup {}: {e}",
                         backup.display()
-                    ))
+                    ));
                 }
             }
         }
@@ -919,6 +921,10 @@ fn resolve_data_dir() -> PathBuf {
         }
     }
 
+    default_data_dir()
+}
+
+pub(crate) fn default_data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     if let Ok(appdata) = std::env::var("APPDATA") {
         if !appdata.trim().is_empty() {

@@ -6,7 +6,7 @@ use super::{
 };
 use std::{collections::BTreeSet, fs, io, path::Path};
 
-const COUNT: usize = 3;
+pub(crate) const COUNT: usize = 3;
 const MASKS: [u64; COUNT] = [0, 0x4841_5242_4f52_5345, 0x5550_4c41_4e44_5332];
 const RADIUS: f32 = PITCH * 1.5;
 const WORLD_NAMES: [&str; COUNT] = ["Origin", "Far Reach", "Outer Reach"];
@@ -31,6 +31,25 @@ impl Network {
             active: 0,
             visits: std::array::from_fn(|_| BTreeSet::new()),
         }
+    }
+
+    pub(crate) fn from_journal(
+        seed: u64,
+        journal: &crate::frontier_expedition_journal::Expedition,
+    ) -> Self {
+        Self {
+            seed,
+            active: usize::from(journal.settled_world()),
+            visits: std::array::from_fn(|world| journal.district_ids(world).collect()),
+        }
+    }
+
+    pub(crate) fn seeds(seed: u64) -> [u64; COUNT] {
+        MASKS.map(|mask| seed ^ mask)
+    }
+
+    pub(crate) fn ledgers(&self) -> &[BTreeSet<u16>; COUNT] {
+        &self.visits
     }
 
     pub(crate) fn index(&self) -> usize {
@@ -105,9 +124,12 @@ pub(crate) fn write_network_preview(dir: &Path, seed: u64) -> io::Result<()> {
     for (index, mask) in MASKS.iter().enumerate() {
         write_preview(&dir.join(format!("world-{index}")), seed ^ mask)?;
     }
-    fs::write(dir.join("network.txt"), format!(
-        "profile=noema.frontier.network.v1\nseed={seed}\ncount={COUNT}\nadjacency=0-1,1-2\npersistence=surveys_only\n"
-    ))
+    fs::write(
+        dir.join("network.txt"),
+        format!(
+            "profile=noema.frontier.network.v1\nseed={seed}\ncount={COUNT}\nadjacency=0-1,1-2\npersistence=surveys_only\n"
+        ),
+    )
 }
 
 #[cfg(test)]

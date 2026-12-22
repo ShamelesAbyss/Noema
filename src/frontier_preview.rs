@@ -264,7 +264,12 @@ pub(crate) fn write_preview(dir: &Path, seed: u64) -> io::Result<()> {
     fs::write(dir.join("frontier.svg"), map_svg(&survey))?;
     fs::write(dir.join("districts.tsv"), districts)?;
     fs::write(dir.join("borders.tsv"), borders)?;
-    fs::write(dir.join("manifest.txt"), format!("profile={PROFILE}\nseed={seed}\nwidth={WIDTH}\nheight={HEIGHT}\neidolith_revision={EIDOLITH}\nstatus=preview_not_live_world\n"))
+    fs::write(
+        dir.join("manifest.txt"),
+        format!(
+            "profile={PROFILE}\nseed={seed}\nwidth={WIDTH}\nheight={HEIGHT}\neidolith_revision={EIDOLITH}\nstatus=preview_not_live_world\n"
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -369,6 +374,14 @@ pub(crate) mod surface {
         pub fn new(seed: u64) -> Self {
             Self(generate(seed))
         }
+        pub(crate) fn district_count(&self) -> u16 {
+            self.0
+                .districts
+                .len()
+                .try_into()
+                .expect("survey is bounded")
+        }
+
         /// Nearest inland cell to the central survey point. All zones remain
         /// navigable for the floating scout; this only selects a welcoming spawn.
         pub fn spawn(&self) -> [f32; 2] {
