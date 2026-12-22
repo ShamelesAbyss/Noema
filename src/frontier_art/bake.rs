@@ -226,7 +226,8 @@ mod tests {
         assert_eq!(a.len(), 4 * 4 * TEXELS.pow(2));
         assert_eq!(a, rgba(&map, [2, 2], 41));
         assert_ne!(a, rgba(&map, [2, 2], 42));
-        assert!(a.chunks_exact(4).all(|p| p[3] == 255));
+        let (texels, tail) = a.as_chunks::<4>();
+        assert!(tail.is_empty() && texels.iter().all(|p| p[3] == 255));
         let pixel = |x: usize, y: usize| {
             let at = (y * 2 * TEXELS + x) * 4;
             &a[at..at + 4]

@@ -2096,7 +2096,8 @@ mod tests {
             write_frontier_guarded_frames(&mut floats, 2, false, || (0.2, -0.4)),
             0.4
         );
-        assert!(floats.chunks_exact(2).all(|f| f == [0.2, -0.4]));
+        let (frames, tail) = floats.as_chunks::<2>();
+        assert!(tail.is_empty() && frames.iter().all(|f| *f == [0.2, -0.4]));
     }
 
     #[test]

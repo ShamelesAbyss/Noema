@@ -40,8 +40,8 @@ pub(crate) async fn verify_network(seed: u64, evidence: PathBuf) {
     run_mode(seed, Some(evidence), Some(Network::new(seed)), true).await;
 }
 
-#[derive(Default)]
 struct CrossingProof {
+    original: Surface,
     crossings: u8,
     home_before: usize,
     home_return: usize,
@@ -49,14 +49,7 @@ struct CrossingProof {
 }
 
 impl CrossingProof {
-    fn crossed(
-        &mut self,
-        from: usize,
-        visits: usize,
-        network: &Network,
-        surface: &Surface,
-        seed: u64,
-    ) {
+    fn crossed(&mut self, from: usize, visits: usize, network: &Network, surface: &Surface) {
         self.crossings += 1;
         assert!(visits > 0);
         match self.crossings {
@@ -64,14 +57,14 @@ impl CrossingProof {
                 assert_eq!((from, network.index()), (0, 1));
                 self.home_before = visits;
                 assert_eq!(network.local_count(), 0);
-                assert!(!surface.same_topology(&Surface::new(seed)));
+                assert!(!surface.same_topology(&self.original));
             }
             2 => {
                 assert_eq!((from, network.index()), (1, 0));
                 self.away = visits;
                 self.home_return = network.local_count();
                 assert_eq!(self.home_before, self.home_return);
-                assert!(surface.same_topology(&Surface::new(seed)));
+                assert!(surface.same_topology(&self.original));
             }
             _ => unreachable!("unexpected third synthetic crossing"),
         }
@@ -96,7 +89,13 @@ async fn run_mode(
     } else {
         None
     };
-    let mut proof = verify_travel.then(CrossingProof::default);
+    let mut proof = verify_travel.then(|| CrossingProof {
+        original: surface.clone(),
+        crossings: 0,
+        home_before: 0,
+        home_return: 0,
+        away: 0,
+    });
     let start = if let Some((p, _)) = hydraulic {
         Vec2::from_array(p)
     } else if verify_travel {
@@ -121,6 +120,15 @@ async fn run_mode(
     let mut fixed_ticks = 0;
     let mut nonzero_current_ticks = 0;
     let mut scout = Crawler::from_microfauna(Form::Moth, seed ^ 0x451d_931f, center);
+    let fixture_start = scout.head_pos();
+    if verify_travel {
+        assert!(network
+            .as_ref()
+            .unwrap()
+            .reachable(fixture_start.to_array())
+            .is_none());
+    }
+
     let mut visited = BTreeSet::new();
     let mut lexicon = LexiconEngine::new();
     let mut web = KnowledgeWeb::isolated(&mut lexicon);
@@ -145,11 +153,15 @@ async fn run_mode(
         if synthetic_cross || (evidence.is_none() && is_key_pressed(KeyCode::E)) {
             if let Some(network) = network.as_mut() {
                 let (from, visits) = (network.index(), network.local_count());
-                if let Some(arrival) = network.cross(scout.head_pos().to_array()) {
+                let departure = scout.head_pos();
+                if let Some(arrival) = network.cross(departure.to_array()) {
+                    if proof.as_ref().is_some_and(|p| p.crossings == 0) {
+                        assert!(departure.distance(fixture_start) > PITCH / 2.);
+                    }
                     surface = Surface::new(network.seed());
                     art.replace(&surface, network.seed());
                     if let Some(record) = proof.as_mut() {
-                        record.crossed(from, visits, network, &surface, seed);
+                        record.crossed(from, visits, network, &surface);
                     }
                     center = Vec2::from_array(arrival);
                     scout = Crawler::from_microfauna(Form::Moth, seed ^ 0x451d_931f, center);

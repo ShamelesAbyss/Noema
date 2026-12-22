@@ -57,7 +57,7 @@ struct Cell {
     zone: Zone,
     district: u16,
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Survey {
     seed: u64,
     cells: Vec<Cell>,
@@ -354,6 +354,7 @@ pub(crate) mod surface {
     pub const PITCH: f32 = 64.;
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT];
 
+    #[derive(Clone)]
     pub struct Surface(Survey);
     #[derive(Clone, Copy)]
     pub struct Sample {
