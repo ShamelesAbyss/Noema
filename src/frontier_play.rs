@@ -15,6 +15,14 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 const VERIFY_TICKS: u32 = 360;
 
+fn top_down_camera(center: Vec2, scale: f32, sw: f32, sh: f32) -> Camera2D {
+    Camera2D {
+        target: center,
+        zoom: vec2(2. * scale / sw, 2. * scale / sh),
+        ..Default::default()
+    }
+}
+
 pub(crate) async fn run(seed: u64, evidence: Option<PathBuf>) {
     let surface = Surface::new(seed);
     let map = Texture2D::from_rgba8(SIZE[0] as u16, SIZE[1] as u16, &surface.colors());
@@ -60,11 +68,7 @@ pub(crate) async fn run(seed: u64, evidence: Option<PathBuf>) {
         }
         center = center.clamp(Vec2::ZERO, bounds);
         let (sw, sh) = (screen_width().max(1.), screen_height().max(1.));
-        let camera = Camera2D {
-            target: center,
-            zoom: vec2(2. * scale / sw, -2. * scale / sh),
-            ..Default::default()
-        };
+        let camera = top_down_camera(center, scale, sw, sh);
         let target = camera.screen_to_world(Vec2::from(mouse_position()));
         if let Some((_, goal)) = fixture {
             scout.guide_to(Vec2::from_array(goal));
@@ -125,7 +129,7 @@ pub(crate) async fn run(seed: u64, evidence: Option<PathBuf>) {
         set_default_camera();
         draw_rectangle(0., 0., sw, 76., Color::from_rgba(10, 12, 22, 238));
         draw_text(
-            &format!(
+            format!(
                 "NOEMA / FRONTIER  ~  {}  /  {} districts surveyed",
                 sample.map_or("edge", |s| s.name),
                 visited.len()
@@ -180,5 +184,26 @@ pub(crate) async fn run(seed: u64, evidence: Option<PathBuf>) {
             }
         }
         next_frame().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use macroquad::camera::Camera;
+
+    #[test]
+    fn top_down_screen_matrix_keeps_left_right_and_near_far() {
+        let center = vec2(705., 911.);
+        for (width, height) in [(800., 600.), (1919., 375.), (300., 1200.)] {
+            let camera = top_down_camera(center, 0.95, width, height);
+            let matrix = camera.matrix();
+            let origin = matrix.transform_point3(center.extend(0.));
+            let east = matrix.transform_point3((center + vec2(PITCH, 0.)).extend(0.));
+            let south = matrix.transform_point3((center + vec2(0., PITCH)).extend(0.));
+            assert!(origin.length() < 0.001);
+            assert!(east.x > origin.x);
+            assert!(south.y < origin.y);
+        }
     }
 }
