@@ -375,7 +375,7 @@ async fn run_mode(
         if life_enabled {
             life.draw_hud(sw, sh);
         } else if evidence.is_none() && sw >= 390. && sh >= 330. {
-            draw_text("L: observe ecology", sw - 181., 111., 16., WHITE);
+            draw_text("L: observe ecology", sw - 181., 133., 16., WHITE);
         }
         draw_hud(
             sw,

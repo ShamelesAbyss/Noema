@@ -154,7 +154,7 @@ impl FrontierLife {
         }
         let width = (sw - 24.).min(384.);
         let x = sw - width - 12.;
-        let y = 99.;
+        let y = 125.;
         draw_rectangle(x, y, width, 91., Color::from_rgba(12, 20, 29, 237));
         let Some(p) = self.active.and_then(|i| self.plots.get(i)) else {
             draw_text(
@@ -197,7 +197,9 @@ impl FrontierLife {
         .into_iter()
         .enumerate()
         {
-            draw_text(line, x + 11., y + 19. + i as f32 * 20., 16., WHITE);
+            let text_width = measure_text(line, None, 16, 1.).width.max(1.);
+            let size = 16. * ((width - 22.) / text_width).min(1.);
+            draw_text(line, x + 11., y + 19. + i as f32 * 20., size, WHITE);
         }
     }
 
