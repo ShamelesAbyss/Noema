@@ -1,15 +1,76 @@
 //! Optional cues follow the focused companion, never the camera. A newly
 //! observed region must hold for a bounded dwell before the score changes.
-use noema_core::aetherium::{Region, World};
+use crate::aeterna_audio::Weather;
+use noema_core::aetherium::{shelter::Shelters, Region, World};
 use noema_core::Vec2;
 
 const DWELL_SECONDS: f32 = 0.72;
+const PROBE_SECONDS: f32 = 0.25;
+
+struct HabitatTone {
+    since_probe: f32,
+    enclosure: f32,
+    target: f32,
+    water: bool,
+    night: bool,
+}
+
+impl Default for HabitatTone {
+    fn default() -> Self {
+        Self {
+            since_probe: PROBE_SECONDS,
+            enclosure: 0.,
+            target: 0.,
+            water: false,
+            night: false,
+        }
+    }
+}
+
+impl HabitatTone {
+    fn shape(
+        &mut self,
+        mut palette: Palette,
+        world: World,
+        shelters: &Shelters,
+        at: Vec2,
+        time: f32,
+        dt: f32,
+    ) -> Palette {
+        if at.is_finite() && time.is_finite() && dt.is_finite() {
+            let dt = dt.clamp(0., 0.06);
+            self.since_probe += dt;
+            if self.since_probe >= PROBE_SECONDS {
+                self.since_probe -= PROBE_SECONDS;
+                // Same world geometry used by the waystone acoustic adapter. Probe on
+                // the UI/update side at most once per quarter-second, never in CPAL.
+                self.target = crate::terrain_acoustics::waystone_path(world, shelters, at, at)
+                    .map_or(0., |path| path.enclosure);
+                let distance = (at.y - world.river(at.x)).abs() / world.river_width(at.x);
+                self.water = distance < if self.water { 0.92 } else { 0.66 };
+                self.night = world.illumination(time) < if self.night { 0.36 } else { 0.23 };
+            }
+            self.enclosure += (self.target - self.enclosure) * dt * 2.8;
+        }
+        palette.gain *= 1.0 - 0.17 * self.enclosure;
+        palette.weather = if self.water {
+            // Reuse the running-water-like rain texture, not a weather event.
+            Weather::Rain
+        } else if self.night {
+            Weather::Night
+        } else {
+            Weather::Garden
+        };
+        palette
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Palette {
     pub cue: u8,
     pub nature: bool,
     pub gain: f32,
+    pub weather: Weather,
 }
 
 #[derive(Default)]
@@ -18,6 +79,7 @@ pub(crate) struct RegionSound {
     playing: Option<Region>,
     candidate: Option<Region>,
     dwell: f32,
+    habitat: HabitatTone,
 }
 
 pub(crate) struct Listening {
@@ -62,6 +124,19 @@ impl RegionSound {
         }
         self.playing.map(palette)
     }
+
+    pub fn update_from_habitat(
+        &mut self,
+        world: World,
+        shelters: &Shelters,
+        at: Vec2,
+        identity: u64,
+        time: f32,
+        dt: f32,
+    ) -> Option<Palette> {
+        let base = self.update(world, at, identity, dt)?;
+        Some(self.habitat.shape(base, world, shelters, at, time, dt))
+    }
 }
 
 impl Palette {
@@ -82,7 +157,12 @@ fn palette(region: Region) -> Palette {
         Region::Expanse => (1, false, 0.07),
         Region::Cathedral => (2, false, 0.10),
     };
-    Palette { cue, nature, gain }
+    Palette {
+        cue,
+        nature,
+        gain,
+        weather: Weather::Garden,
+    }
 }
 
 #[cfg(test)]
@@ -124,6 +204,71 @@ mod tests {
                 })
                 .gain,
             river.gain
+        );
+    }
+
+    #[test]
+    fn canopy_damps_without_changing_the_regional_cue() {
+        let world = World::new(0xa37e);
+        let shelter = Shelters::new(world);
+        let grove = world.landmark(Region::Grove);
+        let mut score = RegionSound::default();
+        let mut heard = None;
+        for _ in 0..75 {
+            heard = score.update_from_habitat(world, &shelter, grove, 7, 0., 0.04);
+        }
+        let heard = heard.unwrap();
+        let base = palette(Region::Grove);
+        assert_eq!(heard.cue, base.cue);
+        assert_eq!(heard.nature, base.nature);
+        assert!((base.gain * 0.83..base.gain).contains(&heard.gain));
+        let open = grove + Vec2::new(430., 400.);
+        let next = score
+            .update_from_habitat(world, &shelter, open, 7, 0., 0.04)
+            .unwrap();
+        assert!((next.gain - heard.gain).abs() < 0.003);
+        let invalid =
+            score.update_from_habitat(world, &shelter, Vec2::new(f32::NAN, 0.), 7, f32::NAN, 0.04);
+        assert_eq!(invalid, Some(next));
+    }
+
+    #[test]
+    fn shoreline_and_twilight_use_the_existing_nature_bed_and_preferences() {
+        use crate::aeterna::GardenSettings;
+        let world = World::new(0xa37e);
+        let shelter = Shelters::new(world);
+        let river = world.landmark(Region::River);
+        let width = world.river_width(river.x);
+        let shore = |fraction| river + Vec2::new(0., width * fraction);
+        let mut score = RegionSound::default();
+        let step = |score: &mut RegionSound, at, time| {
+            score.update_from_habitat(world, &shelter, at, 7, time, 0.04)
+        };
+        for _ in 0..26 {
+            step(&mut score, river, 0.);
+        }
+        for i in 0..40 {
+            let got = step(&mut score, shore(if i % 2 == 0 { 0.75 } else { 0.78 }), 0.).unwrap();
+            assert_eq!(got.cue, palette(Region::River).cue);
+            assert_eq!(got.weather, Weather::Rain);
+        }
+        for _ in 0..15 {
+            step(&mut score, shore(0.97), 120.);
+        }
+        let got = step(&mut score, shore(0.97), 120.).unwrap();
+        assert_eq!(got.weather, Weather::Night);
+        assert!(got.gain > 0.);
+        assert_eq!(got.cue, palette(Region::River).cue);
+        let disabled = got.with_preferences(GardenSettings {
+            region_volume: 0.,
+            region_music_nature: false,
+            ..Default::default()
+        });
+        assert_eq!(disabled.gain, 0.);
+        assert!(!disabled.nature);
+        assert_eq!(
+            score.update_from_habitat(world, &shelter, river, 8, 0., 0.04),
+            None
         );
     }
 

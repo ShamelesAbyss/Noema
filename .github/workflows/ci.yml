@@ -103,6 +103,18 @@ jobs:
             if (Test-Path $dll) { Copy-Item $dll native-smoke/ }
           }
           "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
+      - name: Exercise native Frontier traversal and capture
+        shell: bash
+        run: |
+          binary=target/release/noema
+          if [ "$RUNNER_OS" = Windows ]; then binary=native-smoke/noema.exe; fi
+          python scripts/verify_frontier.py "$binary" frontier-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontier-${{ runner.os }}
+          path: frontier-evidence/
+          if-no-files-found: error
+
       - name: Capture actual garden and production audio
         shell: bash
         run: |

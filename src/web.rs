@@ -334,6 +334,24 @@ const FEATURED_TOPICS: [&str; 8] = [
 
 impl KnowledgeWeb {
     pub fn new(lexicon: &mut LexiconEngine) -> Self {
+        Self::with_bridge(lexicon, WikiBridge::new())
+    }
+
+    pub(crate) fn isolated(lexicon: &mut LexiconEngine) -> Self {
+        let (req_tx, _) = mpsc::channel();
+        let (_, res_rx) = mpsc::channel();
+        Self::with_bridge(
+            lexicon,
+            WikiBridge {
+                req_tx,
+                res_rx,
+                latest_request_id: 0,
+                last_status: "Local expedition".into(),
+            },
+        )
+    }
+
+    fn with_bridge(lexicon: &mut LexiconEngine, bridge: WikiBridge) -> Self {
         let mut web = Self {
             current_title: "NOEMA // Awaiting signal".to_string(),
             revision: 0,
@@ -359,7 +377,7 @@ impl KnowledgeWeb {
             scroll_limit_y: 1100.0,
             source_label: "SYNTHETIC SEED • NOT WIKIPEDIA".to_string(),
             preset_index: 0,
-            bridge: WikiBridge::new(),
+            bridge,
             ui_phase: 0.0,
         };
 

@@ -2,8 +2,8 @@
 use crate::{creature::Crawler, individual::IndividualId, persistence::SavedCollection};
 use macroquad::prelude::{draw_circle_lines, Color, Vec2};
 use noema_core::{
-    aetherium::shelter::Shelters,
-    nursery::{Nursery, Resident, MAX_RESIDENTS},
+    aetherium::{shelter::Shelters, World},
+    nursery::{home::Imprint, Nursery, Resident, MAX_RESIDENTS},
 };
 
 const MARKER_NAME: &str = ".noema-grove-nursery";
@@ -65,6 +65,7 @@ impl GroveNursery {
         &mut self,
         dt: f32,
         crawlers: &[Crawler],
+        world: World,
         shelters: &Shelters,
         capacity: usize,
         collection: &SavedCollection,
@@ -113,11 +114,9 @@ impl GroveNursery {
             false,
             Vec2::new(birth.site.x + 13., birth.site.y - 9.),
         )?;
-        child.profile.push_memory(
-            crate::persistence::unix_timestamp_now(),
-            "grove_nursery",
-            "Born under a Genesis Grove canopy".to_owned(),
-        );
+        if let Some(imprint) = Imprint::at(world, shelters, birth.site) {
+            imprint.remember(&mut child.profile, crate::persistence::unix_timestamp_now());
+        }
         Some(child)
     }
 
@@ -171,7 +170,7 @@ pub(crate) fn retain_family(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use noema_core::{aetherium::World, GenomeOrigin};
+    use noema_core::GenomeOrigin;
 
     #[test]
     fn nursery_reopens_its_own_store_but_refuses_unrelated_data() {
@@ -200,7 +199,7 @@ mod tests {
         let mut nursery = GroveNursery::default();
         let mut collection = SavedCollection::default();
         let child = (0..140)
-            .find_map(|_| nursery.observe(0.1, &crawlers, &shelters, 8, &collection))
+            .find_map(|_| nursery.observe(0.1, &crawlers, world, &shelters, 8, &collection))
             .expect("two willing adults at a sheltered nest produce one descendant");
         let bundle = child.to_bundle();
         let GenomeOrigin::Crossbred { parent_a, parent_b } = bundle.genome.origin else {

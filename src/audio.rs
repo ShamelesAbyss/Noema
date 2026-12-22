@@ -1237,7 +1237,7 @@ impl SoundEngine {
                     underlay: true,
                     cue: sound.cue,
                     nature: sound.nature,
-                    weather: Default::default(),
+                    weather: sound.weather,
                     nature_only: false,
                     gain: sound.gain,
                 }),
