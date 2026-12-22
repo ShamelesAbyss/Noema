@@ -4,6 +4,8 @@ plugins {
 
 val noemaAbi = providers.gradleProperty("noemaAbi").orElse("arm64-v8a").get()
 require(noemaAbi in setOf("arm64-v8a", "x86_64")) { "Unsupported NOEMA test ABI" }
+val noemaRevision = providers.gradleProperty("noemaRevision").orElse("local").get()
+require(noemaRevision.matches(Regex("[a-z0-9]{4,12}"))) { "Invalid test revision" }
 
 android {
     namespace = "com.shamelesabyss.noema.android"
@@ -13,8 +15,8 @@ android {
         applicationId = "com.shamelesabyss.noema.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 240
-        versionName = "0.24.0-android-alpha"
+        versionCode = 24001
+        versionName = "0.24.0-android-test.$noemaRevision"
         ndk { abiFilters += noemaAbi }
     }
 

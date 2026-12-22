@@ -33,4 +33,6 @@ power-loss durability.
 [Android parity checklist](../docs/android-qualification.md). No release or
 platform-parity claim is made from a signed build alone. In particular,
 GrapheneOS lifecycle and IME behavior, fold and rotation, physical audio focus,
-and Android-native file sharing still need verification.
+and Android-native document import/export still need device verification.
+
+**DNA documents:** Open the Controls palette, choose **Export DNA**, then choose a location in the Android picker. A private copy is saved first. **Import DNA** reads only the chosen JSON file and uses the normal conflict rules; incompatible copies never replace existing specimens. Snapshot directories and full desktop profile migration are separate and are not imported here.

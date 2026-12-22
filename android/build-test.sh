@@ -12,7 +12,8 @@ python3 android/prepare-bridge.py
 out="$PWD/android/app/build/generated/noema-jni"
 cargo ndk --target "$abi" --platform 26 --output-dir "$out" \
   --link-libcxx-shared build --locked --release --lib
-gradle -p android --no-daemon "-PnoemaAbi=$abi" :app:assembleDebug
+revision="$(git rev-parse --short=8 HEAD)"
+gradle -p android --no-daemon "-PnoemaAbi=$abi" "-PnoemaRevision=$revision" :app:assembleDebug
 apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"

@@ -2,6 +2,7 @@
 
 include!("main.rs");
 
+mod android_documents;
 mod android_host;
 mod android_hub;
 

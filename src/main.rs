@@ -860,6 +860,8 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
     let mut mobile_palette = android_controls::Palette::new();
     #[cfg(target_os = "android")]
     let mut android_first_frame = true;
+    #[cfg(target_os = "android")]
+    let mut android_document = None::<u64>;
 
     loop {
         if !world_mode || garden.is_some() || memory_room.is_some() {
@@ -933,7 +935,12 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
                     }
                 });
             match save {
-                Ok(()) => return,
+                Ok(()) => {
+                    if let Some(request) = android_document.take() {
+                        android_documents::abandon(request);
+                    }
+                    return;
+                }
                 Err(error) => {
                     toast_message = format!("Could not return to hub: {error}");
                     toast_timer = 6.;
@@ -1347,7 +1354,10 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
                 && is_key_pressed(KeyCode::V)
             {
                 if let Ok(clip) = read_from_clipboard() {
-                    modal_buffer = clip.chars().filter(|c| !c.is_control()).take(48).collect();
+                    let chars = clip.chars();
+                    #[cfg(target_os = "android")]
+                    let chars = chars.filter(|c| !c.is_control());
+                    modal_buffer = chars.take(48).collect();
                 }
             }
             if is_key_pressed(KeyCode::Enter) {
@@ -1762,6 +1772,9 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
                 let bundle = crawlers[focal_idx].to_bundle();
                 match store.export_bundle(&bundle) {
                     Ok(path) => {
+                        #[cfg(target_os = "android")]
+                        let document = (is_key_pressed(KeyCode::E) && android_document.is_none())
+                            .then(|| android_documents::export(&bundle));
                         PersistenceStore::upsert_specimen(&mut collection, bundle);
                         persist_now(
                             &store,
@@ -1771,6 +1784,18 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
                             &mut storage_warning,
                         );
                         toast_message = format!("Saved DNA {}", path.display());
+                        #[cfg(target_os = "android")]
+                        if let Some(document) = document {
+                            match document {
+                                Ok(request) => {
+                                    android_document = Some(request);
+                                    toast_message =
+                                        "DNA saved locally. Choose a destination for a copy."
+                                            .into();
+                                }
+                                Err(error) => toast_message = format!("DNA saved locally. {error}"),
+                            }
+                        }
                     }
                     Err(e) => toast_message = e,
                 }
@@ -1798,8 +1823,41 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
                 };
                 toast_timer = 4.5;
             }
-            if !shift && is_key_pressed(KeyCode::I) {
-                match store.import_latest_export() {
+            #[cfg(not(target_os = "android"))]
+            let import =
+                (!shift && is_key_pressed(KeyCode::I)).then(|| store.import_latest_export());
+            #[cfg(target_os = "android")]
+            let import = {
+                let mut import = None;
+                if let Some(request) = android_document {
+                    if let Some(reply) = android_documents::take(request) {
+                        android_document = None;
+                        use android_documents::Reply;
+                        match reply {
+                            Reply::Imported(bundle) => import = Some(bundle),
+                            Reply::Cancelled => toast_message = "Document picker cancelled.".into(),
+                            Reply::Exported => toast_message = "DNA copy exported.".into(),
+                            Reply::ExportFailed => {
+                                toast_message =
+                                    "Could not write the chosen copy. Local DNA was kept.".into()
+                            }
+                        }
+                        toast_timer = 4.0;
+                    }
+                }
+                if !shift && is_key_pressed(KeyCode::I) && android_document.is_none() {
+                    match android_documents::import() {
+                        Ok(id) => android_document = Some(id),
+                        Err(error) => {
+                            toast_message = error;
+                            toast_timer = 4.0;
+                        }
+                    }
+                }
+                import
+            };
+            if let Some(import) = import {
+                match import {
                     Ok(bundle) => {
                         let pos = crawlers[focal_idx].head_pos() + Vec2::new(70.0, 40.0);
                         if let Some((index, active)) = crawlers
