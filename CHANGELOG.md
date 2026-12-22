@@ -2,6 +2,13 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.22.0] — SYMBIOGENESIS · Threefold Frontier
+
+- Link three deterministic worlds by two-way gates, with a separate discovery tally for each world during the expedition.
+- Render shores, crystalline ground and habitat lights from the scout's terrain via a detailed atlas prepared off-thread.
+- Add optional Frontier synthesis shaped by local terrain and EIDOLITH RESONANCE; start silent and keep classic sound preferences separate.
+- Verify native Windows and Linux round trips, district isolation, return topology, detailed atlas output and silent synthetic fixtures.
+
 ## [0.21.0] — SYMBIOGENESIS · Frontier Expedition
 
 - Explore the same seeded Frontier used by the headless survey with a synthetic native scout. Cover and currents affect motion; the overlay counts districts visited during the session.
