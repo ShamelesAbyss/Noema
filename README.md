@@ -30,6 +30,12 @@ AETHERIUM is home: a connected landscape where a creature can drift with a river
 
 ## Enter the world
 
+**Threefold Frontier** connects three seeded worlds with violet gates. Start with `noema --network-frontier-v1 41 ./frontier-network-41` and a directory that does not already exist. Guide the scout into a ring and press **E** to cross. Each world tracks its own discoveries for the session. **M** opts into terrain-shaped procedural sound; Frontier starts silent. [Controls and profile isolation](docs/noema-frontier-v1.md).
+
+![Geometric NOEMA scout at the violet gate to Far Reach on a textured windward ridge](assets/screenshots/v0.22.0-threefold-frontier.png)
+
+*Native Linux software-rendered capture, seed 41, from [Windows and Linux qualification](https://github.com/ShamelesAbyss/Noema/actions/runs/51106920948).*
+
 **Frontier Expedition** turns the seeded [Frontier survey](docs/noema-frontier-v1.md) into a separate top-down desktop mode. Guide a mathematical scout across the same terrain that shapes river currents, cover, and district boundaries. Start it with `noema --explore-frontier-v1 41 ./frontier-41` using a directory that does not already exist. This does not open your normal profile. The survey is saved; expedition progress is not.
 
 ![Native NOEMA Frontier Expedition capture showing a neon geometric scout at a seed-41 shoreline](assets/screenshots/v0.21.0-frontier-expedition.png)

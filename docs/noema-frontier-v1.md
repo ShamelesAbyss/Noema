@@ -42,3 +42,31 @@ The fixed seed-41 route writes `frontier.png` from the real framebuffer and
 `frontier.json` with actual displacement, generated flow exposure and the
 number of distinct districts crossed. This fixture does not involve edits,
 migration, or reopen.
+
+### Three adjacent worlds (experimental)
+
+```sh
+noema --network-frontier-v1 20261222 ./network-surveys
+```
+
+A new directory receives the three deterministic map exports and a network
+manifest. Guide the floating scout to a violet ring, then press **E** to cross.
+The bridge is deliberate and reciprocal: Origin ↔ Far Reach ↔ Outer Reach.
+Arrival is at the matching ring. The same original seed always selects the
+same three worlds. Each world's district tally is retained separately during
+the session, including when you leave and return, and none of these transient
+observations change the exported surveys or your saves. The synthetic scout
+uses the same seeded specimen form at each arrival; its transient body pose
+and movement are reset. Only one live world and map texture are held at once.
+
+Network worlds keep the same movement lattice and add a palette and animated
+detail derived from visible geography. Press **M** in a regular expedition to
+try optional local habitat sound; it starts disabled and neither synthetic
+qualification route opens an audio device.
+```sh
+noema --verify-frontier-network-v1 ./synthetic-network-evidence
+```
+The seed-41 native fixture approaches the first gate, crosses using the same
+transition as gameplay, and returns from Far Reach. It checks separate
+district tallies and exact Origin topology, waits for the returning detailed
+atlas, and emits `frontier-network.png` and `frontier-network.json`.

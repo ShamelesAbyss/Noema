@@ -716,6 +716,7 @@ struct OutputProbe {
     failed: std::sync::atomic::AtomicBool,
     peak: AtomicU32,
     test_requested: std::sync::atomic::AtomicBool,
+    frontier_output_closed: std::sync::atomic::AtomicBool,
 }
 
 fn write_device_frames<T: SizedSample + FromSample<f32>>(
@@ -744,6 +745,20 @@ fn write_device_frames<T: SizedSample + FromSample<f32>>(
     peak
 }
 
+fn write_frontier_guarded_frames<T: SizedSample + FromSample<f32>>(
+    output: &mut [T],
+    channels: usize,
+    closed: bool,
+    next: impl FnMut() -> (f32, f32),
+) -> f32 {
+    if closed {
+        output.fill(T::from_sample(0.0));
+        0.0
+    } else {
+        write_device_frames(output, channels, next)
+    }
+}
+
 fn native_stream<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &StreamConfig,
@@ -760,7 +775,8 @@ fn native_stream<T: SizedSample + FromSample<f32>>(
             if probe.test_requested.swap(false, Ordering::Relaxed) {
                 audition = rate;
             }
-            let peak = write_device_frames(output, channels, || {
+            let closed = probe.frontier_output_closed.load(Ordering::Acquire);
+            let peak = write_frontier_guarded_frames(output, channels, closed, || {
                 let (left, right) = synth.synthesize_stereo_frame();
                 if audition == 0 {
                     return (left, right);
@@ -1229,6 +1245,22 @@ impl SoundEngine {
         });
     }
 
+    pub(crate) fn close_frontier_output(&mut self) {
+        // Gate the next callback before dropping the stream; pending internal
+        // synth events cannot turn it back on. Device buffers already submitted
+        // before this gate remain under the operating system's control.
+        self.output_probe
+            .frontier_output_closed
+            .store(true, Ordering::Release);
+        drop(self.stream.take());
+        self.tx = None;
+        self.mood_tx = None;
+    }
+
+    pub(crate) fn update_frontier_score(&self, profile: Option<crate::frontier_sound::Profile>) {
+        self.aeterna_controls.set(frontier_score_controls(profile));
+    }
+
     pub(crate) fn update_region_score(&self, palette: Option<crate::region_sound::Palette>) {
         self.aeterna_controls
             .set(
@@ -1242,6 +1274,10 @@ impl SoundEngine {
                     gain: sound.gain,
                 }),
             );
+    }
+
+    pub(crate) fn output_stream_open(&self) -> bool {
+        self.stream.is_some()
     }
 
     pub(crate) fn output_available(&self) -> bool {
@@ -1269,6 +1305,18 @@ impl SoundEngine {
             });
         }
     }
+}
+
+fn frontier_score_controls(profile: Option<crate::frontier_sound::Profile>) -> AeternaControls {
+    profile.map_or_else(AeternaControls::default, |sound| AeternaControls {
+        active: true,
+        underlay: true,
+        cue: sound.cue,
+        nature: true,
+        weather: sound.texture,
+        nature_only: false,
+        gain: sound.gain,
+    })
 }
 
 /// Keep the genetic voice's exact pitch, ratios, and direct envelope. The
@@ -2027,6 +2075,63 @@ mod tests {
         let (wet_onset, wet_tail) = render(wet);
         assert!(0. < wet_onset && wet_onset < dry_onset);
         assert!(wet_tail > dry_tail + 0.000_1);
+    }
+
+    #[test]
+    fn closed_frontier_callback_writes_only_audio_format_silence() {
+        let mut floats = [0.9_f32; 12];
+        let mut unsigned = [0_u16; 12];
+        let forbidden = || panic!("closed Frontier callback sampled the synth");
+        assert_eq!(
+            write_frontier_guarded_frames(&mut floats, 2, true, forbidden),
+            0.
+        );
+        assert_eq!(
+            write_frontier_guarded_frames(&mut unsigned, 2, true, forbidden),
+            0.
+        );
+        assert_eq!(floats, [0.; 12]);
+        assert_eq!(unsigned, [32_768_u16; 12]);
+        assert_eq!(
+            write_frontier_guarded_frames(&mut floats, 2, false, || (0.2, -0.4)),
+            0.4
+        );
+        let (frames, tail) = floats.as_chunks::<2>();
+        assert!(tail.is_empty() && frames.iter().all(|f| *f == [0.2, -0.4]));
+    }
+
+    #[test]
+    fn frontier_generated_river_and_dry_spawn_sound_distinct_in_native_mixer() {
+        use crate::{frontier_preview::surface::Surface, frontier_sound::profile};
+        let surface = Surface::new(41);
+        let river = surface.fixture_route().unwrap().0;
+        let dry = surface.spawn();
+        let render = |at| {
+            let (_tx, rx) = mpsc::sync_channel(1);
+            let (_mood, moods) = mpsc::sync_channel(1);
+            let mut synth = TactileSynthSource::new(rx, moods, false, 0.52);
+            synth.drone_root = 0.;
+            synth.aeterna_controls = frontier_score_controls(profile(&surface, at));
+            let start = Instant::now();
+            let mut peak = 0_f32;
+            let mut checksum = 0_f64;
+            for i in 1..=44_100 {
+                let (l, r) = synth.synthesize_stereo_frame();
+                assert!(l.is_finite() && r.is_finite());
+                peak = peak.max(l.abs()).max(r.abs());
+                checksum += f64::from(l - r) / (i % 41 + 1) as f64;
+            }
+            eprintln!(
+                "Frontier 44,100 stereo frames: {:.3} ms; peak {peak:.8}",
+                start.elapsed().as_secs_f64() * 1_000.
+            );
+            assert!((0.000_1..=0.15).contains(&peak));
+            (peak, checksum)
+        };
+        let wet_mix = render(river);
+        let dry_mix = render(dry);
+        assert_eq!(wet_mix, render(river));
+        assert_ne!(wet_mix, dry_mix);
     }
 
     fn voice_freq(event: AudioEvent) -> f32 {
