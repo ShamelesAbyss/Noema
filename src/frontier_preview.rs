@@ -347,6 +347,8 @@ mod tests {
 }
 
 /// Render and movement resolve the same half-open top-down cell domain.
+pub(crate) mod travel;
+
 pub(crate) mod surface {
     use super::*;
     pub const PITCH: f32 = 64.;
@@ -421,13 +423,40 @@ pub(crate) mod surface {
                 shade,
             })
         }
-        pub fn colors(&self) -> Vec<u8> {
+        pub(crate) fn same_topology(&self, other: &Self) -> bool {
+            self.0.cells == other.0.cells
+        }
+
+        pub(crate) fn material_count(&self) -> usize {
             self.0
                 .cells
                 .iter()
-                .flat_map(|c| {
-                    let rgb = u32::from_str_radix(&c.zone.style().1[1..], 16).unwrap();
-                    [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]
+                .map(|c| c.zone)
+                .collect::<BTreeSet<_>>()
+                .len()
+        }
+
+        /// Project authoritative cells without resampling climate or topology.
+        pub(crate) fn art_cells(&self) -> Vec<crate::frontier_art::bake::Cell> {
+            use crate::frontier_art::bake::{Cell, Material};
+            self.0
+                .cells
+                .iter()
+                .map(|c| Cell {
+                    elevation: c.elevation,
+                    moisture: c.moisture,
+                    material: match c.zone {
+                        Zone::Ocean => Material::Ocean,
+                        Zone::Shore => Material::Shore,
+                        Zone::Wetwood => Material::Forest,
+                        Zone::Floodplain => Material::River,
+                        Zone::Lake => Material::Basin,
+                        Zone::Upland => Material::Ridge,
+                        Zone::Crystal => Material::Crystal,
+                        Zone::Dryland => Material::Dry,
+                        Zone::Thermal => Material::Thermal,
+                        Zone::Meadow => Material::Meadow,
+                    },
                 })
                 .collect()
         }
@@ -460,7 +489,7 @@ pub(crate) mod surface {
         assert!(grid.sample(-0.1, 0.).is_none());
         assert!(grid.sample(PITCH * WIDTH as f32, 0.).is_none());
         assert!(grid.sample(f32::NAN, 1.).is_none());
-        assert_eq!(grid.colors().len(), SIZE[0] * SIZE[1] * 4);
+        assert_eq!(grid.art_cells().len(), SIZE[0] * SIZE[1]);
         for (i, c) in grid.0.cells.iter().enumerate() {
             let (x, y) = (i % WIDTH, i / WIDTH);
             let s = grid

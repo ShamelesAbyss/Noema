@@ -7,8 +7,10 @@ mod chart;
 mod chorus_study;
 mod circuit_scope;
 mod creature;
+mod frontier_art;
 mod frontier_play;
 mod frontier_preview;
+mod frontier_sound;
 mod grove_nursery;
 mod individual;
 mod lexicon;
@@ -120,6 +122,34 @@ fn main() {
             if command == "--explore-frontier-v1" {
                 macroquad::Window::from_config(window_conf(), frontier_play::run(seed, None));
             }
+            return;
+        }
+        Some("--network-frontier-v1") => {
+            let seed = args
+                .next()
+                .and_then(|arg| arg.to_str()?.parse::<u64>().ok())
+                .expect("Supply a decimal u64 seed");
+            let dir =
+                std::path::PathBuf::from(args.next().expect("Supply a new expedition directory"));
+            assert!(
+                args.next().is_none(),
+                "Supply exactly a seed and a directory"
+            );
+            frontier_preview::travel::write_network_preview(&dir, seed)
+                .expect("Write isolated network surveys");
+            macroquad::Window::from_config(window_conf(), frontier_play::run_network(seed));
+            return;
+        }
+        Some("--verify-frontier-network-v1") => {
+            let dir =
+                std::path::PathBuf::from(args.next().expect("Supply a new evidence directory"));
+            assert!(
+                args.next().is_none(),
+                "Supply exactly one evidence directory"
+            );
+            frontier_preview::travel::write_network_preview(&dir, 41)
+                .expect("Create isolated Frontier bridge evidence");
+            macroquad::Window::from_config(window_conf(), frontier_play::verify_network(41, dir));
             return;
         }
         Some("--verify-frontier-v1") => {
