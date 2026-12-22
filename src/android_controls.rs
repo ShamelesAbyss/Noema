@@ -1,5 +1,7 @@
 //! Android command surface. Dispatches the same frame-local actions as physical keys.
+use crate::android_gestures::{CameraGesture, Gestures};
 use macroquad::prelude::*;
+use macroquad::window::screen_dpi_scale;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -222,7 +224,7 @@ pub(crate) struct Palette {
     page: usize,
     opened: bool,
     captured: bool,
-    pinch: Option<(u64, u64, Vec2, f32)>,
+    gestures: Gestures,
     suppress_until_release: bool,
 }
 
@@ -233,13 +235,7 @@ pub(crate) struct Frame {
     pub(crate) return_to_hub: bool,
     paste: bool,
     pub(crate) gesture: Option<CameraGesture>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct CameraGesture {
-    pub(crate) midpoint: Vec2,
-    pub(crate) pan: Vec2,
-    pub(crate) zoom: f32,
+    pub(crate) world_tap: Option<Vec2>,
 }
 
 impl Frame {
@@ -259,7 +255,7 @@ impl Palette {
             page: 0,
             opened: false,
             captured: false,
-            pinch: None,
+            gestures: Gestures::default(),
             suppress_until_release: false,
         }
     }
@@ -275,49 +271,32 @@ impl Palette {
         }
         let layout = Layout::new(screen_width(), screen_height());
         let points = touches();
-        let mut active: Vec<_> = points
+        let active = points
             .iter()
             .filter(|p| !matches!(p.phase, TouchPhase::Ended | TouchPhase::Cancelled))
-            .collect();
-        active.sort_unstable_by_key(|p| p.id);
-        let mut gesture = None;
-        if active.len() >= 2 {
+            .count();
+        // Track presses only on the world: commands retain their existing
+        // pointer path, including outside-to-dismiss and keyboard controls.
+        let world = self.gestures.step(
+            &points,
+            vec2(screen_width(), screen_height()),
+            screen_dpi_scale().max(1.),
+            mode == Mode::World && !self.opened && !self.captured,
+            |p| layout.hit(mode, false, 0, p).is_none(),
+        );
+        if active >= 2 {
             self.suppress_until_release = true;
-            let (a, b) = (active[0], active[1]);
-            let dpi = screen_dpi_scale().max(1.);
-            let (p, q) = (a.position / dpi, b.position / dpi);
-            if mode == Mode::World
-                && !self.opened
-                && layout.hit(mode, false, 0, p).is_none()
-                && layout.hit(mode, false, 0, q).is_none()
-            {
-                let midpoint = (p + q) * 0.5;
-                let distance = p.distance(q).max(8.);
-                if let Some((first, second, old_midpoint, old_distance)) = self.pinch {
-                    if (first, second) == (a.id, b.id) {
-                        gesture = Some(CameraGesture {
-                            midpoint,
-                            pan: midpoint - old_midpoint,
-                            zoom: (distance / old_distance).clamp(0.75, 1.33),
-                        });
-                    }
-                }
-                self.pinch = Some((a.id, b.id, midpoint, distance));
-            } else {
-                self.pinch = None;
-            }
-        } else {
-            self.pinch = None;
-            if active.is_empty() {
-                self.suppress_until_release = false;
-            }
+        }
+        let suppress = self.suppress_until_release;
+        if active == 0 {
+            self.suppress_until_release = false;
         }
         let mouse_down = is_mouse_button_down(MouseButton::Left);
         let mouse_pressed = is_mouse_button_pressed(MouseButton::Left);
         let mut key = None;
         let mut return_to_hub = false;
         let mut paste = false;
-        if mouse_pressed && !self.suppress_until_release {
+        if mouse_pressed && !suppress {
             let hit = layout.hit(mode, self.opened, self.page, Vec2::from(mouse_position()));
             self.captured = self.opened || hit.is_some();
             match hit {
@@ -336,7 +315,8 @@ impl Palette {
             }
         }
         // Edge and drag stay consumed after dismissal; a new world tap is independent.
-        let captures_pointer = self.captured || self.opened || self.suppress_until_release;
+        let captures_pointer =
+            self.captured || self.opened || suppress || (mode == Mode::World && !points.is_empty());
         if !mouse_pressed && !mouse_down {
             self.captured = false;
         }
@@ -345,7 +325,8 @@ impl Palette {
             captures_pointer,
             return_to_hub,
             paste,
-            gesture,
+            gesture: world.camera,
+            world_tap: world.tap,
         }
     }
 

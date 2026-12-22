@@ -15,6 +15,10 @@ and SHA-256. Java bridge source is fetched from an exact Miniquad 0.4.11 commit,
 verified before substitution, and accompanied by upstream MIT and Apache notices.
 Package verification is not Android launch or feature-parity proof.
 
+The Touch Test uses its own app ID, `com.shamelesabyss.noema.android.touch`,
+so it can be installed alongside the original Android Test without touching
+its data. Open **NOEMA Touch Test** from the launcher.
+
 This build uses a test-only debug certificate. A fresh CI runner can use a new
 certificate, so do not remove a working installation just to upgrade: a signed
 successor with the same test identity is required to preserve its local data.
@@ -22,13 +26,20 @@ The Windows and Linux builds and release pipeline are not replaced.
 
 ## Run and qualification
 
-The touch hub opens the normal Aetherium renderer or one of the existing seeded
-Frontier modes. In Frontier, tap the terrain to guide the scout; use two fingers
-to pan and zoom, Follow to re-center, and Create/Open Wayledger to use the same
-local seed journal format. A separate palette maps Aetherium touch actions into
-the normal command handlers. Returning to the hub performs an explicit save;
-backgrounding silences the mix but is not a promise of stream suspension or
-power-loss durability.
+The touch hub adapts between one and two columns so all destinations remain
+available in both compact portrait and short landscape. It opens the normal
+Aetherium renderer or the existing seeded Frontier modes.
+
+- Drag with one finger to move the camera without commanding a creature.
+- Pinch to zoom around your fingers; move both fingers together to pan.
+- Tap a creature in Aetherium to open its inspector. Tap open ground to guide it.
+- In Frontier, tap terrain to guide the scout, or tap a resident to inspect it
+  with **Life** enabled. **Follow** re-centers the scout.
+- Frontier **Create/Open Wayledger** uses the existing local seed journal format.
+
+The Aetherium controls palette still dispatches the original native actions.
+Returning to the hub saves explicitly. Backgrounding silences the mix but does
+not imply stream suspension or power-loss durability.
 
 [Android parity checklist](../docs/android-qualification.md). No release or
 platform-parity claim is made from a signed build alone. In particular,

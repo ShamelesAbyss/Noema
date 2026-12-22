@@ -323,16 +323,22 @@ async fn run_mode(
         if evidence.is_some() || is_key_down(KeyCode::F) {
             center = scout.head_pos();
         }
+        let (sw, sh) = (screen_width().max(1.), screen_height().max(1.));
         #[cfg(target_os = "android")]
         if evidence.is_none() {
-            center += touch.pan / scale;
-            scale = (scale * touch.zoom).clamp(0.22, 2.5);
+            if let Some(gesture) = touch.camera {
+                let anchor = top_down_camera(center, scale, sw, sh)
+                    .screen_to_world(gesture.midpoint - gesture.pan);
+                scale = (scale * gesture.zoom).clamp(0.22, 2.5);
+                let after =
+                    top_down_camera(center, scale, sw, sh).screen_to_world(gesture.midpoint);
+                center += anchor - after;
+            }
             if touch_bar.follow {
                 center = scout.head_pos();
             }
         }
         center = center.clamp(Vec2::ZERO, bounds);
-        let (sw, sh) = (screen_width().max(1.), screen_height().max(1.));
         let camera = top_down_camera(center, scale, sw, sh);
         #[cfg(not(target_os = "android"))]
         let (pointer_screen, steering) = (
@@ -340,11 +346,12 @@ async fn run_mode(
             is_mouse_button_down(MouseButton::Left),
         );
         #[cfg(target_os = "android")]
-        let (pointer_screen, steering) = (
-            touch.guide.unwrap_or(vec2(sw, sh) * 0.5),
-            touch.guide.is_some(),
-        );
+        let (pointer_screen, steering) =
+            (touch.tap.unwrap_or(vec2(sw, sh) * 0.5), touch.tap.is_some());
         let target = camera.screen_to_world(pointer_screen);
+        #[cfg(target_os = "android")]
+        let steering = steering
+            && (!life_enabled || !life.inspect_at(&camera, pointer_screen, sw.min(sh) * 0.035));
         if let Some((_, goal)) = hydraulic {
             scout.guide_to(Vec2::from_array(goal));
         } else if let Some(proof) = proof.as_ref() {

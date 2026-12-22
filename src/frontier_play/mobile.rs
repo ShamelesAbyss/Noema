@@ -1,4 +1,5 @@
 //! Android input for the real Frontier scout, travel, ecology and journal.
+use crate::android_gestures::{CameraGesture, Gestures};
 use macroquad::prelude::*;
 use macroquad::window::screen_dpi_scale;
 
@@ -26,15 +27,14 @@ const BUTTONS: [(Action, &str); 7] = [
 pub(super) struct TouchBar {
     pending: Option<(u64, Action)>,
     blocked: bool,
-    pinch: Option<(u64, u64, Vec2, f32)>,
+    gestures: Gestures,
     pub(super) follow: bool,
 }
 
 pub(super) struct Frame {
     pub(super) action: Option<Action>,
-    pub(super) guide: Option<Vec2>,
-    pub(super) pan: Vec2,
-    pub(super) zoom: f32,
+    pub(super) tap: Option<Vec2>,
+    pub(super) camera: Option<CameraGesture>,
 }
 
 impl TouchBar {
@@ -42,7 +42,7 @@ impl TouchBar {
         Self {
             pending: None,
             blocked: false,
-            pinch: None,
+            gestures: Gestures::default(),
             follow: true,
         }
     }
@@ -71,38 +71,32 @@ impl TouchBar {
     pub(super) fn input(&mut self) -> Frame {
         let mut frame = Frame {
             action: None,
-            guide: None,
-            pan: Vec2::ZERO,
-            zoom: 1.,
+            tap: None,
+            camera: None,
         };
         let factor = screen_dpi_scale().max(1.);
         let points = touches();
         let active = |t: &&Touch| !matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled);
-        let mut current: Vec<_> = points.iter().filter(active).collect();
-        current.sort_unstable_by_key(|t| t.id);
+        let mut current = points.iter().filter(active);
+        let first = current.next();
         let bar_top = Self::button(0).y;
-        if current.len() >= 2 {
+        let world = self.gestures.step(
+            &points,
+            vec2(screen_width(), screen_height()),
+            factor,
+            self.pending.is_none(),
+            |p| p.y < bar_top,
+        );
+        frame.tap = world.tap;
+        frame.camera = world.camera;
+        if frame.camera.is_some() {
+            self.follow = false;
+        }
+        if current.next().is_some() {
             self.pending = None;
             self.blocked = true;
-            let (a, b) = (current[0], current[1]);
-            let (a_pos, b_pos) = (a.position / factor, b.position / factor);
-            if a_pos.y < bar_top && b_pos.y < bar_top {
-                let mid = (a_pos + b_pos) * 0.5;
-                let separation = a_pos.distance(b_pos).max(8.);
-                if let Some((id_a, id_b, old_mid, old_separation)) = self.pinch {
-                    if id_a == a.id && id_b == b.id {
-                        self.follow = false;
-                        frame.pan = old_mid - mid;
-                        frame.zoom = (separation / old_separation).clamp(0.75, 1.33);
-                    }
-                }
-                self.pinch = Some((a.id, b.id, mid, separation));
-            } else {
-                self.pinch = None;
-            }
             return frame;
         }
-        self.pinch = None;
         if let Some((id, choice)) = self.pending {
             if let Some(touch) = points.iter().find(|touch| touch.id == id) {
                 if touch.phase == TouchPhase::Ended
@@ -112,20 +106,17 @@ impl TouchBar {
                     frame.action = Some(choice);
                 }
             }
-            if current.first().is_none_or(|touch| touch.id != id) {
+            if first.is_none_or(|touch| touch.id != id) {
                 self.pending = None;
             }
         }
-        if let Some(touch) = current.first() {
+        if let Some(touch) = first {
             let p = touch.position / factor;
-            if touch.phase == TouchPhase::Started && p.y >= bar_top {
+            if !self.blocked && touch.phase == TouchPhase::Started && p.y >= bar_top {
                 self.blocked = true;
                 self.pending = BUTTONS.iter().enumerate().find_map(|(i, (action, _))| {
                     Self::button(i).contains(p).then_some((touch.id, *action))
                 });
-            }
-            if !self.blocked && p.y < bar_top {
-                frame.guide = Some(p);
             }
         } else {
             self.blocked = false;

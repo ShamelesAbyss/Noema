@@ -12,10 +12,10 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.shamelesabyss.noema.android"
+        applicationId = "com.shamelesabyss.noema.android.touch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24001
+        versionCode = 24002
         versionName = "0.24.0-android-test.$noemaRevision"
         ndk { abiFilters += noemaAbi }
     }

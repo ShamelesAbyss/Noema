@@ -17,6 +17,71 @@ enum Choice {
     Done,
 }
 
+/// Geometry shared by painting, hit testing, and the hosted launch probe.
+struct HubLayout {
+    x: f32,
+    top: f32,
+    start: f32,
+    panel: f32,
+    scale: f32,
+    gap: f32,
+    height: f32,
+    footer: f32,
+    columns: usize,
+}
+
+impl HubLayout {
+    fn new(w: f32, h: f32, editing: bool) -> Self {
+        let w = w.max(1.);
+        let h = h.max(1.);
+        let scale = (w.min(h) / 400.).clamp(0.75, 1.8);
+        let panel = (w - 24. * scale).clamp(1., 680.);
+        let x = (w - panel) * 0.5;
+        let compact = h < 535. * scale;
+        let columns = if editing {
+            3
+        } else if compact || panel >= 500. {
+            2
+        } else {
+            1
+        };
+        let count: usize = if editing { 12 } else { 7 };
+        let rows = count.div_ceil(columns) as f32;
+        let gap = (if compact { 5. } else { 7. }) * scale;
+        let header = (if compact { 62. } else { 86. }) * scale;
+        let footer_space = 29. * scale;
+        let outer = 12. * scale;
+        let available = (h - 2. * outer - header - footer_space - (rows - 1.) * gap).max(rows);
+        let height = (available / rows).min(54. * scale);
+        let content_height = header + rows * height + (rows - 1.) * gap + footer_space;
+        let top = outer.max((h - content_height) * 0.38);
+        let start = top + header;
+        let footer = start + rows * height + (rows - 1.) * gap + 21. * scale;
+        Self {
+            x,
+            top,
+            start,
+            panel,
+            scale,
+            gap,
+            height,
+            footer,
+            columns,
+        }
+    }
+
+    fn slot(&self, i: usize) -> Rect {
+        let width =
+            ((self.panel - (self.columns - 1) as f32 * self.gap) / self.columns as f32).max(1.);
+        Rect::new(
+            self.x + (i % self.columns) as f32 * (width + self.gap),
+            self.start + (i / self.columns) as f32 * (self.height + self.gap),
+            width,
+            self.height,
+        )
+    }
+}
+
 fn button(bounds: Rect, label: &str, selected: bool) {
     let background = if selected {
         Color::from_rgba(69, 47, 110, 255)
@@ -26,8 +91,12 @@ fn button(bounds: Rect, label: &str, selected: bool) {
     let border = Color::from_rgba(144, 123, 204, 255);
     draw_rectangle(bounds.x, bounds.y, bounds.w, bounds.h, background);
     draw_rectangle_lines(bounds.x, bounds.y, bounds.w, bounds.h, 1.5, border);
-    let font = (bounds.h * 0.43).clamp(13., 32.) as u16;
-    let size = measure_text(label, None, font, 1.);
+    let mut font = (bounds.h * 0.43).clamp(13., 29.) as u16;
+    let mut size = measure_text(label, None, font, 1.);
+    while size.width + 8. > bounds.w && font > 9 {
+        font -= 1;
+        size = measure_text(label, None, font, 1.);
+    }
     draw_text(
         label,
         bounds.x + (bounds.w - size.width).max(2.) * 0.5,
@@ -44,33 +113,34 @@ pub(crate) async fn run(files: PathBuf) {
     let mut status = String::new();
     let mut held = None;
     let mut announce_hub = true;
+    let mut last_viewport = None;
     loop {
         clear_background(Color::from_rgba(12, 10, 26, 255));
         let (w, h) = (screen_width(), screen_height());
-        let panel = (w - 28.).clamp(100., 680.);
-        let x = (w - panel) * 0.5;
-        let scale = (w.min(h) / 400.).clamp(0.8, 1.8);
-        let top = (h - 476. * scale).max(0.) * 0.34 + 22. * scale;
-        draw_text("N O E M A", x, top + 32. * scale, 39. * scale, WHITE);
+        if last_viewport != Some((w, h)) {
+            held = None;
+            last_viewport = Some((w, h));
+        }
+        let layout = HubLayout::new(w, h, editing);
+        let scale = layout.scale;
+        draw_text(
+            "N O E M A",
+            layout.x,
+            layout.top + 28. * scale,
+            36. * scale,
+            WHITE,
+        );
         draw_text(
             "Synthetic natural history",
-            x,
-            top + 61. * scale,
-            18. * scale,
+            layout.x,
+            layout.top + 49. * scale,
+            17. * scale,
             Color::from_rgba(174, 210, 213, 255),
         );
-        let step = ((h - top - 115. * scale) / 8.).clamp(28., 48. * scale);
-        let start = top + 82. * scale;
         let mut choices = Vec::with_capacity(12);
         if editing {
             for i in 0..12 {
-                let horizontal = (panel - 8. * scale) / 3.;
-                let r = Rect::new(
-                    x + (i % 3) as f32 * (horizontal + 4. * scale),
-                    start + (i / 3) as f32 * step,
-                    horizontal,
-                    step - 4. * scale,
-                );
+                let r = layout.slot(i);
                 let action = match i {
                     0..=8 => Choice::Digit(char::from(b'1' + i as u8)),
                     9 => Choice::Erase,
@@ -87,8 +157,8 @@ pub(crate) async fn run(files: PathBuf) {
             }
             draw_text(
                 &format!("World seed: {digits}"),
-                x,
-                start + 4.5 * step,
+                layout.x,
+                layout.footer,
                 19. * scale,
                 WHITE,
             );
@@ -106,7 +176,7 @@ pub(crate) async fn run(files: PathBuf) {
             .into_iter()
             .enumerate()
             {
-                let r = Rect::new(x, start + i as f32 * step, panel, step - 4. * scale);
+                let r = layout.slot(i);
                 let label = if action == Seed {
                     format!("World seed: {digits}")
                 } else {
@@ -115,7 +185,7 @@ pub(crate) async fn run(files: PathBuf) {
                 button(r, &label, held.is_some_and(|(_, held)| held == action));
                 choices.push((action, r));
             }
-            draw_text(&status, x, start + 7.5 * step, 15. * scale, WHITE);
+            draw_text(&status, layout.x, layout.footer, 15. * scale, WHITE);
         }
         let dpi = screen_dpi_scale().max(1.);
         let mut action = None;
@@ -147,12 +217,12 @@ pub(crate) async fn run(files: PathBuf) {
         }
         // Present this frame before handing its released touch to a new mode.
         next_frame().await;
-        if announce_hub {
-            let dpi = screen_dpi_scale().max(1.);
+        if announce_hub && !editing {
+            let aetherium = layout.slot(0);
             crate::android_host::smoke_mark(&format!(
                 "hub-rendered {:.0} {:.0}",
-                w * 0.5 * dpi,
-                (start + (step - 4. * scale) * 0.5) * dpi,
+                (aetherium.x + aetherium.w * 0.5) * dpi,
+                (aetherium.y + aetherium.h * 0.5) * dpi,
             ));
             announce_hub = false;
         }
@@ -210,6 +280,41 @@ pub(crate) async fn run(files: PathBuf) {
                         }
                     }
                     _ => unreachable!(),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_destination_and_key_remain_reachable() {
+        for (width, height) in [
+            (320., 640.),
+            (320., 380.),
+            (390., 844.),
+            (580., 250.),
+            (640., 320.),
+            (700., 880.),
+            (900., 704.),
+        ] {
+            for (editing, count) in [(false, 7), (true, 12)] {
+                let layout = HubLayout::new(width, height, editing);
+                let buttons: Vec<_> = (0..count).map(|i| layout.slot(i)).collect();
+                assert!(
+                    layout.footer < height,
+                    "{width}x{height}: footer out of bounds"
+                );
+                for (i, rect) in buttons.iter().enumerate() {
+                    assert!(rect.x >= 0. && rect.x + rect.w <= width + 0.001);
+                    assert!(rect.y >= 0. && rect.y + rect.h < layout.footer);
+                    assert!(rect.h >= 36., "{width}x{height}: tiny action");
+                    let tap = vec2(rect.x + rect.w / 2., rect.y + rect.h / 2.);
+                    assert_eq!(buttons.iter().position(|r| r.contains(tap)), Some(i));
+                    assert!(buttons[..i].iter().all(|r| !r.overlaps(rect)));
                 }
             }
         }

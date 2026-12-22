@@ -90,7 +90,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           out=android/app/build/verified
           python scripts/verify_android_apk.py "$out/NOEMA-0.24.0-android-test-arm64.apk" \
-            --package com.shamelesabyss.noema.android \
+            --package com.shamelesabyss.noema.android.touch \
             --apksigner "$tools/apksigner" --aapt2 "$tools/aapt2" --zipalign "$tools/zipalign" \
             --capture-cert > "$out/android-apk-verification.json"
       - name: Launch the shared native core and tap into Aetherium

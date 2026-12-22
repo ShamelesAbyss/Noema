@@ -6,17 +6,17 @@
 
     <application
         android:allowBackup="false"
-        android:label="NOEMA Android Test"
+        android:label="NOEMA Touch Test"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:enableOnBackInvokedCallback="false">
         <activity
-            android:name=".DocumentActivity"
+            android:name="com.shamelesabyss.noema.android.DocumentActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
-            android:name=".MainActivity"
+            android:name="com.shamelesabyss.noema.android.MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode"
             android:windowSoftInputMode="adjustResize">

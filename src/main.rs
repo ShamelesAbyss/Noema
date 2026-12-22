@@ -282,6 +282,8 @@ fn main() {
 
 #[cfg(target_os = "android")]
 mod android_controls;
+#[cfg(any(target_os = "android", test))]
+mod android_gestures;
 
 async fn run_desktop() {
     run_application(None).await;
@@ -2142,6 +2144,9 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
                     gesture.midpoint,
                     Vec2::new(sw, sh),
                 );
+                if gesture.pan != Vec2::ZERO && gesture.zoom == 1. {
+                    crate::android_host::smoke_mark("touch-camera-drag");
+                }
             }
 
             if is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle)
@@ -2224,26 +2229,48 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             stone_press = false;
         }
 
-        if is_mouse_button_pressed(MouseButton::Left)
+        #[cfg(target_os = "android")]
+        let world_tap = touch_frame.world_tap;
+        #[cfg(not(target_os = "android"))]
+        let world_tap = None::<Vec2>;
+        let click_screen = world_tap.unwrap_or(mouse_screen);
+        if (world_tap.is_some() || is_mouse_button_pressed(MouseButton::Left))
             && modal == ModalInput::None
             && !show_chart
             && !map_was_open
             && !show_settings
-            && (settings.minimal_hud || !text_habitat || mouse_screen.y > 106.0 * settings.ui_scale)
+            && (world_tap.is_none() || (!show_inspector && !show_gallery && !show_lineage))
+            && (settings.minimal_hud || !text_habitat || click_screen.y > 106.0 * settings.ui_scale)
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-            let clicked_crawler = crawlers
-                .iter()
-                .enumerate()
-                .find(|(_, c)| {
+            let mouse_world = camera.screen_to_world(click_screen);
+            let clicked_crawler = if world_tap.is_some() {
+                let radius = (sw.min(sh) * 0.045).clamp(14., 32.);
+                crawlers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| {
+                        let d = camera
+                            .world_to_screen(c.head_pos())
+                            .distance(click_screen)
+                            .min(camera.world_to_screen(c.centroid()).distance(click_screen));
+                        (d <= radius).then_some((i, d))
+                    })
+                    .min_by(|(_, a), (_, b)| a.total_cmp(b))
+                    .map(|(i, _)| i)
+            } else {
+                crawlers.iter().position(|c| {
                     c.head_pos().distance(mouse_world) < 58.0
                         || c.centroid().distance(mouse_world) < 58.0
                 })
-                .map(|(i, _)| i);
+            };
 
             stone_route = None;
             if let Some(idx) = clicked_crawler {
                 focal_idx = idx;
+                if world_tap.is_some() {
+                    show_inspector = true;
+                }
                 toast_message = format!(
                     "Focused {} ({})",
                     crawlers[focal_idx].display_name(),
@@ -3277,7 +3304,13 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
         next_frame().await;
         #[cfg(target_os = "android")]
         if std::mem::take(&mut android_first_frame) {
-            crate::android_host::smoke_mark("aetherium-rendered");
+            let dpi = macroquad::window::screen_dpi_scale().max(1.);
+            crate::android_host::smoke_mark(&format!(
+                "aetherium-rendered {:.0} {:.0} {:.0}",
+                screen_width() * 0.5 * dpi,
+                screen_height() * 0.5 * dpi,
+                screen_width() * 0.18 * dpi,
+            ));
         }
     }
 }

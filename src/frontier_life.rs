@@ -95,6 +95,28 @@ impl FrontierLife {
         }
     }
 
+    #[cfg(target_os = "android")]
+    pub(crate) fn inspect_at(&mut self, camera: &Camera2D, point: Vec2, radius: f32) -> bool {
+        let Some(plot) = self.active.and_then(|i| self.plots.get_mut(i)) else {
+            return false;
+        };
+        let nearest = plot
+            .positions()
+            .enumerate()
+            .filter_map(|(i, at)| {
+                let distance = camera.world_to_screen(at).distance(point);
+                (distance <= radius.clamp(12., 28.)).then_some((i, distance))
+            })
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(i, _)| i);
+        if let Some(i) = nearest {
+            plot.selected = i;
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn inspect_first_descendant(&mut self) -> bool {
         let Some(p) = self.active.and_then(|i| self.plots.get(i)) else {
             return false;
@@ -149,7 +171,14 @@ impl FrontierLife {
     }
 
     pub(crate) fn draw_hud(&self, sw: f32, sh: f32) {
-        if sw < 390. || sh < 330. {
+        if sw
+            < if cfg!(target_os = "android") {
+                290.
+            } else {
+                390.
+            }
+            || sh < 330.
+        {
             return;
         }
         let width = (sw - 24.).min(384.);

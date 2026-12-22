@@ -2,36 +2,63 @@
 # Synthetic x86_64 hosted smoke only. No ADB or USB debugging on user devices.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pkg=com.shamelesabyss.noema.android
+pkg=com.shamelesabyss.noema.android.touch
 out=android/app/build/emulator-evidence
 mkdir -p "$out"
-sdk="$ANDROID_HOME"
+sdk="${ANDROID_HOME:?Set ANDROID_HOME to the tested SDK}"
+export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
 export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
+# avdmanager and the emulator must use the same private, writable user and AVD dirs.
+export ANDROID_USER_HOME="$PWD/android/app/build/noema-emulator-user"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+export ANDROID_SERIAL=emulator-5554
+mkdir -p "$ANDROID_AVD_HOME"
 logs="$out/emulator.log"
 system_image='system-images;android-35;google_apis;x86_64'
-printf 'no\n' | timeout 45 "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force --name noema-ci --package "$system_image"
+printf 'no\n' | timeout 45 "$sdk/cmdline-tools/latest/bin/avdmanager" create avd \
+  --force --name noema-ci --path "$ANDROID_AVD_HOME/noema-ci.avd" --package "$system_image" \
+  2>&1 | tee "$out/avd-create.log"
+timeout 15 emulator -list-avds | tee "$out/avd-list.txt"
+if [[ ! -s "$ANDROID_AVD_HOME/noema-ci.ini" ||
+      ! -s "$ANDROID_AVD_HOME/noema-ci.avd/config.ini" ]] ||
+   ! grep -Fxq noema-ci "$out/avd-list.txt"; then
+  printf 'noema-ci was not registered in ANDROID_AVD_HOME: %s\n' "$ANDROID_AVD_HOME" >&2
+  exit 1
+fi
 emulator -accel-check
-emulator -avd noema-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$logs" 2>&1 &
+emulator -port 5554 -avd noema-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$logs" 2>&1 &
 emulator_pid=$!
 cleanup() {
-  timeout 12 adb exec-out screencap -p > "$out/last-screen.png" 2>/dev/null || true
-  timeout 12 adb logcat -d -s AndroidRuntime SAPP libc DEBUG > "$out/native-log.txt" 2>&1 || true
-  timeout 10 adb emu kill >/dev/null 2>&1 || true
+  if [[ "$(timeout 5 adb get-state 2>/dev/null || true)" == device ]]; then
+    timeout 12 adb exec-out screencap -p > "$out/last-screen.png" 2>/dev/null || true
+    timeout 12 adb logcat -d -s AndroidRuntime SAPP libc DEBUG > "$out/native-log.txt" 2>&1 || true
+    timeout 10 adb emu kill >/dev/null 2>&1 || true
+  fi
   kill "$emulator_pid" 2>/dev/null || true
 }
 trap cleanup EXIT
-timeout 160 adb wait-for-device
-for i in {1..75}; do
-  powered="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+boot_deadline=$((SECONDS + 160))
+powered=
+while ((SECONDS < boot_deadline)); do
+  if ! kill -0 "$emulator_pid" 2>/dev/null; then
+    printf 'Emulator exited before Android completed boot.\n' >&2
+    cat "$logs" >&2
+    exit 1
+  fi
+  powered="$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
   [[ "$powered" == 1 ]] && break
   sleep 2
 done
-[[ "$powered" == 1 ]]
+if [[ "$powered" != 1 ]]; then
+  printf 'Emulator did not complete boot by the deadline.\n' >&2
+  tail -n 80 "$logs" >&2
+  exit 1
+fi
 adb shell input keyevent 82
 adb install -t android/app/build/verified/NOEMA-0.24.0-android-test-x86_64.apk
 adb shell "run-as $pkg mkdir -p files"
 adb shell "run-as $pkg touch files/noema-native-smoke-enabled"
-adb shell am start -W -n "$pkg/.MainActivity" | tee "$out/activity.txt"
+adb shell am start -W -n "$pkg/com.shamelesabyss.noema.android.MainActivity" | tee "$out/activity.txt"
 grep -q 'Status: ok' "$out/activity.txt"
 
 wait_for_marker() {
@@ -52,8 +79,12 @@ adb exec-out screencap -p > "$out/hub.png"
 read -r ox oy < <(adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r'; echo)
 [[ "$x" =~ ^[0-9]+$ && "$y" =~ ^[0-9]+$ && "$ox" =~ ^[0-9]+$ && "$oy" =~ ^[0-9]+$ ]]
 adb shell input tap "$((x + ox))" "$((y + oy))"
-wait_for_marker aetherium-rendered | tee "$out/native-render.txt"
+read -r rendered cx cy distance < <(wait_for_marker aetherium-rendered | tee "$out/native-render.txt")
+[[ "$rendered" == aetherium-rendered && "$cx" =~ ^[0-9]+$ && "$cy" =~ ^[0-9]+$ && "$distance" =~ ^[0-9]+$ ]]
 adb exec-out screencap -p > "$out/aetherium.png"
+adb shell input swipe "$((cx + ox))" "$((cy + oy))" "$((cx + ox + distance))" "$((cy + oy))" 640
+wait_for_marker touch-camera-drag | tee "$out/touch-navigation.txt"
+adb exec-out screencap -p > "$out/aetherium-after-drag.png"
 adb shell pidof "$pkg" | grep -E '[0-9]+'
 python3 - "$out" <<'PY'
 import pathlib, sys
@@ -61,5 +92,7 @@ d = pathlib.Path(sys.argv[1])
 first = (d / "hub.png").read_bytes()
 second = (d / "aetherium.png").read_bytes()
 assert all(x.startswith(b"\x89PNG\r\n\x1a\n") and len(x) > 4000 for x in (first, second))
-assert first != second
+third = (d / "aetherium-after-drag.png").read_bytes()
+assert third.startswith(b"\x89PNG\r\n\x1a\n") and len(third) > 4000
+assert first != second and third != second
 PY
