@@ -18,7 +18,7 @@ jobs:
   intent:
     # Permit the reviewed Frontier Expedition merge to create exactly its own tag.
     # Later main pushes never publish automatically. Explicit version tags remain supported.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == 'cb63a17e8c665e386f99ba6491cfe125ec10ea83')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == 'b2b6c20ca720c56338fc932adea306224b0ef359')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -32,7 +32,7 @@ jobs:
             test "$GITHUB_REF_NAME" = "$tag"
           else
             test "$GITHUB_REF" = refs/heads/main
-            test "$tag" = v0.22.0
+            test "$tag" = v0.23.0
           fi
           test -s ".github/releases/$tag.md"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -127,7 +127,7 @@ jobs:
             if (Test-Path $dll) { Copy-Item $dll native-smoke/ }
           }
           "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
-      - name: Exercise native Frontier traversal and world round trip
+      - name: Exercise Frontier traversal, world round trip and resident ecology
         shell: bash
         run: |
           binary=target/release/noema

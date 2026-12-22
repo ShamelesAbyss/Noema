@@ -103,7 +103,7 @@ jobs:
             if (Test-Path $dll) { Copy-Item $dll native-smoke/ }
           }
           "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
-      - name: Exercise native Frontier traversal and world round trip
+      - name: Exercise Frontier traversal, world round trip and resident ecology
         shell: bash
         run: |
           binary=target/release/noema

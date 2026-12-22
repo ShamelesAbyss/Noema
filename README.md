@@ -30,6 +30,12 @@ AETHERIUM is home: a connected landscape where a creature can drift with a river
 
 ## Enter the world
 
+**Frontier Inheritance** lets you observe small digital families in the terrain your scout is actually exploring. In an isolated Frontier expedition, press **L** to open ecology and **I** to inspect a resident’s generation, parents, and modeled habitat preferences. The anchored canopy and shore figures mark residents; they are not freely roaming actors. The observer starts off, runs locally, and keeps families only in this session. [Observer controls and limits](docs/frontier-life-observer.md).
+
+![A geometric scout and an eight-resident digital group, with the selected descendant and its parents shown in the observer panel](assets/screenshots/v0.23.0-frontier-inheritance.png)
+
+*Native seed-41 Linux capture from [Windows and Linux qualification](https://github.com/ShamelesAbyss/Noema/actions/runs/51121830331), not concept art.*
+
 **Threefold Frontier** connects three seeded worlds with violet gates. Start with `noema --network-frontier-v1 41 ./frontier-network-41` and a directory that does not already exist. Guide the scout into a ring and press **E** to cross. Each world tracks its own discoveries for the session. **M** opts into terrain-shaped procedural sound; Frontier starts silent. [Controls and profile isolation](docs/noema-frontier-v1.md).
 
 ![Geometric NOEMA scout at the violet gate to Far Reach on a textured windward ridge](assets/screenshots/v0.22.0-threefold-frontier.png)

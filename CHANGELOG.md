@@ -2,6 +2,13 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.23.0] — SYMBIOGENESIS · Frontier Inheritance
+
+- Add a local, opt-in observer for terrain-anchored digital families. Inspect a resident's locomotion, generation, parents and modeled preferences.
+- Advance bounded families with NOEMA's existing Genome and crossbreeding while observing; pause them when hidden. Nothing is saved to the ordinary profile.
+- Draw distinct original procedural resident silhouettes and keep the inspector clear of the primary HUD.
+- Test the full native four-crossing journey through all three Frontier worlds, including atlas regeneration and exact district-record restoration.
+
 ## [0.22.0] — SYMBIOGENESIS · Threefold Frontier
 
 - Link three deterministic worlds by two-way gates, with a separate discovery tally for each world during the expedition.
