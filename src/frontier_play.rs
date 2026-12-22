@@ -335,17 +335,23 @@ async fn run_mode(
         let (sw, sh) = (screen_width().max(1.), screen_height().max(1.));
         let camera = top_down_camera(center, scale, sw, sh);
         #[cfg(not(target_os = "android"))]
-        let guide = is_mouse_button_down(MouseButton::Left).then(|| Vec2::from(mouse_position()));
+        let (pointer_screen, steering) = (
+            Vec2::from(mouse_position()),
+            is_mouse_button_down(MouseButton::Left),
+        );
         #[cfg(target_os = "android")]
-        let guide = touch.guide;
-        let target = guide.map(|p| camera.screen_to_world(p));
+        let (pointer_screen, steering) = (
+            touch.guide.unwrap_or(vec2(sw, sh) * 0.5),
+            touch.guide.is_some(),
+        );
+        let target = camera.screen_to_world(pointer_screen);
         if let Some((_, goal)) = hydraulic {
             scout.guide_to(Vec2::from_array(goal));
         } else if let Some(proof) = proof.as_ref() {
             if let Some(gate) = proof.target(network.as_ref().unwrap()) {
                 scout.guide_to(Vec2::from_array(gate.position));
             }
-        } else if let Some(target) = target.filter(|p| surface.sample(p.x, p.y).is_some()) {
+        } else if steering && surface.sample(target.x, target.y).is_some() {
             scout.guide_to(target);
         }
         let p = scout.head_pos();

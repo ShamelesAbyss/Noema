@@ -6,6 +6,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Aetherium,
+    Nursery,
     Seed,
     Explore,
     Threefold,
@@ -57,7 +58,7 @@ pub(crate) async fn run(files: PathBuf) {
             18. * scale,
             Color::from_rgba(174, 210, 213, 255),
         );
-        let step = ((h - top - 115. * scale) / 7.).clamp(30., 52. * scale);
+        let step = ((h - top - 115. * scale) / 8.).clamp(28., 48. * scale);
         let start = top + 82. * scale;
         let mut choices = Vec::with_capacity(12);
         if editing {
@@ -94,6 +95,7 @@ pub(crate) async fn run(files: PathBuf) {
             use Choice::*;
             for (i, (action, label)) in [
                 (Aetherium, "Enter Aetherium"),
+                (Nursery, "Grove nursery"),
                 (Seed, "World seed"),
                 (Explore, "Explore Frontier"),
                 (Threefold, "Threefold Frontier"),
@@ -112,7 +114,7 @@ pub(crate) async fn run(files: PathBuf) {
                 button(r, &label, held.is_some_and(|(_, held)| held == action));
                 choices.push((action, r));
             }
-            draw_text(&status, x, start + 6.5 * step, 15. * scale, WHITE);
+            draw_text(&status, x, start + 7.5 * step, 15. * scale, WHITE);
         }
         let dpi = screen_dpi_scale().max(1.);
         let mut action = None;
@@ -147,6 +149,12 @@ pub(crate) async fn run(files: PathBuf) {
         let Some(action) = action else { continue };
         match action {
             Choice::Aetherium => crate::run_desktop().await,
+            Choice::Nursery => {
+                match crate::grove_nursery::isolated_root(&files.join("grove-nursery")) {
+                    Ok(root) => crate::run_application(Some(root)).await,
+                    Err(_) => status = "Could not open separate nursery storage.".into(),
+                }
+            }
             Choice::Seed => editing = true,
             Choice::Digit(c) if digits.len() < 20 => digits.push(c),
             Choice::Digit(_) => (),

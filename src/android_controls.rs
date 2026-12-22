@@ -19,6 +19,7 @@ enum Action {
     Toggle,
     Next,
     Hub,
+    Paste,
     Key(KeyCode),
 }
 
@@ -59,6 +60,14 @@ const WORLD: &[Button] = &[
     key("Enter seed", KeyCode::G),
     key("Rename", KeyCode::N),
     key("Search Wiki", KeyCode::Tab),
+    key("Open article", KeyCode::O),
+    key("Save specimen", KeyCode::F5),
+    key("Snapshot", KeyCode::F3),
+    key("Choose parent", KeyCode::F4),
+    key("Crossbreed", KeyCode::X),
+    key("New companion", KeyCode::J),
+    key("New genome", KeyCode::R),
+    key("Next habitat", KeyCode::F8),
     Button {
         label: "Return to hub",
         action: Action::Hub,
@@ -82,7 +91,13 @@ const SETTINGS: &[Button] = &[
     key("Volume +", KeyCode::RightBracket),
     key("Mute", KeyCode::M),
 ];
-const TEXT: &[Button] = &[key("Done", KeyCode::Enter)];
+const TEXT: &[Button] = &[
+    Button {
+        label: "Paste",
+        action: Action::Paste,
+    },
+    key("Done", KeyCode::Enter),
+];
 const NONE: &[Button] = &[];
 const MORE: Button = Button {
     label: "Controls",
@@ -150,12 +165,18 @@ impl Layout {
             Mode::Inspector => key("Back", KeyCode::V),
             _ => BACK,
         };
-        visit(Rect::new(x, y, half, self.unit), back);
-        if list.is_empty() {
+        if mode == Mode::Text {
+            let part = (self.bar_width - 12.) / 3.;
+            for (i, button) in [back, TEXT[0], TEXT[1]].into_iter().enumerate() {
+                visit(
+                    Rect::new(x + i as f32 * (part + 6.), y, part, self.unit),
+                    button,
+                );
+            }
             return;
         }
-        if mode == Mode::Text {
-            visit(Rect::new(x + half + 6.0, y, half, self.unit), TEXT[0]);
+        visit(Rect::new(x, y, half, self.unit), back);
+        if list.is_empty() {
             return;
         }
         visit(
@@ -201,6 +222,8 @@ pub(crate) struct Palette {
     page: usize,
     opened: bool,
     captured: bool,
+    pinch: Option<(u64, u64, Vec2, f32)>,
+    suppress_until_release: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -208,11 +231,24 @@ pub(crate) struct Frame {
     key: Option<KeyCode>,
     pub(crate) captures_pointer: bool,
     pub(crate) return_to_hub: bool,
+    paste: bool,
+    pub(crate) gesture: Option<CameraGesture>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CameraGesture {
+    pub(crate) midpoint: Vec2,
+    pub(crate) pan: Vec2,
+    pub(crate) zoom: f32,
 }
 
 impl Frame {
     pub(crate) fn pressed(self, code: KeyCode) -> bool {
-        self.key == Some(code) || is_key_pressed(code)
+        self.key == Some(code) || (self.paste && code == KeyCode::V) || is_key_pressed(code)
+    }
+
+    pub(crate) fn down(self, code: KeyCode) -> bool {
+        (self.paste && code == KeyCode::LeftControl) || is_key_down(code)
     }
 }
 
@@ -223,6 +259,8 @@ impl Palette {
             page: 0,
             opened: false,
             captured: false,
+            pinch: None,
+            suppress_until_release: false,
         }
     }
 
@@ -236,16 +274,56 @@ impl Palette {
             self.page = 0;
         }
         let layout = Layout::new(screen_width(), screen_height());
+        let points = touches();
+        let mut active: Vec<_> = points
+            .iter()
+            .filter(|p| !matches!(p.phase, TouchPhase::Ended | TouchPhase::Cancelled))
+            .collect();
+        active.sort_unstable_by_key(|p| p.id);
+        let mut gesture = None;
+        if active.len() >= 2 {
+            self.suppress_until_release = true;
+            let (a, b) = (active[0], active[1]);
+            let dpi = screen_dpi_scale().max(1.);
+            let (p, q) = (a.position / dpi, b.position / dpi);
+            if mode == Mode::World
+                && !self.opened
+                && layout.hit(mode, false, 0, p).is_none()
+                && layout.hit(mode, false, 0, q).is_none()
+            {
+                let midpoint = (p + q) * 0.5;
+                let distance = p.distance(q).max(8.);
+                if let Some((first, second, old_midpoint, old_distance)) = self.pinch {
+                    if (first, second) == (a.id, b.id) {
+                        gesture = Some(CameraGesture {
+                            midpoint,
+                            pan: midpoint - old_midpoint,
+                            zoom: (distance / old_distance).clamp(0.75, 1.33),
+                        });
+                    }
+                }
+                self.pinch = Some((a.id, b.id, midpoint, distance));
+            } else {
+                self.pinch = None;
+            }
+        } else {
+            self.pinch = None;
+            if active.is_empty() {
+                self.suppress_until_release = false;
+            }
+        }
         let mouse_down = is_mouse_button_down(MouseButton::Left);
         let mouse_pressed = is_mouse_button_pressed(MouseButton::Left);
         let mut key = None;
         let mut return_to_hub = false;
-        if mouse_pressed {
+        let mut paste = false;
+        if mouse_pressed && !self.suppress_until_release {
             let hit = layout.hit(mode, self.opened, self.page, Vec2::from(mouse_position()));
             self.captured = self.opened || hit.is_some();
             match hit {
                 Some(Action::Toggle) => self.opened = !self.opened,
                 Some(Action::Next) => self.page = self.page.wrapping_add(1),
+                Some(Action::Paste) => paste = true,
                 Some(Action::Hub) => {
                     return_to_hub = true;
                     self.opened = false;
@@ -258,7 +336,7 @@ impl Palette {
             }
         }
         // Edge and drag stay consumed after dismissal; a new world tap is independent.
-        let captures_pointer = self.captured || self.opened;
+        let captures_pointer = self.captured || self.opened || self.suppress_until_release;
         if !mouse_pressed && !mouse_down {
             self.captured = false;
         }
@@ -266,6 +344,8 @@ impl Palette {
             key,
             captures_pointer,
             return_to_hub,
+            paste,
+            gesture,
         }
     }
 

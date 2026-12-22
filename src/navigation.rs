@@ -141,6 +141,16 @@ impl Navigation {
         }
     }
 
+    #[cfg(target_os = "android")]
+    pub fn touch_camera(&mut self, pan: Vec2, scale: f32, midpoint: Vec2, viewport: Vec2) {
+        let previous_goal = self.zoom_goal;
+        self.drag(pan, viewport.x);
+        self.zoom_goal = previous_goal;
+        if scale.is_finite() && scale > 0. {
+            self.scroll(Vec2::new(0., scale.ln() / 0.15), true, midpoint, viewport);
+        }
+    }
+
     pub fn keyboard(&mut self, direction: f32, dt: f32) {
         if direction != 0.0 {
             self.following = false;

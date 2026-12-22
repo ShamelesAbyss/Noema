@@ -284,6 +284,10 @@ fn main() {
 mod android_controls;
 
 async fn run_desktop() {
+    run_application(None).await;
+}
+
+async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
     if subcommand.as_deref() == Some("--benchmark-aeterna-geometry") {
@@ -684,6 +688,7 @@ async fn run_desktop() {
         )
         .expect("Record packaged executable version");
     }
+    let nursery_root = nursery_root.or(mobile_nursery_root);
     let nursery_enabled = nursery_root.is_some();
     let store = capture_demo_dir
         .as_ref()
@@ -885,6 +890,8 @@ async fn run_desktop() {
         };
         #[cfg(target_os = "android")]
         let is_key_pressed = |code| touch_frame.pressed(code);
+        #[cfg(target_os = "android")]
+        let is_key_down = |code| touch_frame.down(code);
         #[cfg(target_os = "android")]
         let is_mouse_button_pressed = |button| {
             !touch_frame.captures_pointer && macroquad::input::is_mouse_button_pressed(button)
@@ -2067,6 +2074,16 @@ async fn run_desktop() {
         if !show_chart && !show_world_map && modal == ModalInput::None && !show_settings {
             let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             navigation.wheel(raw_wheel, ctrl, mouse_screen, Vec2::new(sw, sh));
+            #[cfg(target_os = "android")]
+            if let Some(gesture) = touch_frame.gesture {
+                navigation.touch_camera(
+                    gesture.pan,
+                    gesture.zoom,
+                    gesture.midpoint,
+                    Vec2::new(sw, sh),
+                );
+            }
+
             if is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle)
             {
                 navigation.drag(mouse_screen - last_mouse_screen, sw);
