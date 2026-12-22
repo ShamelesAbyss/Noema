@@ -30,7 +30,13 @@ AETHERIUM is home: a connected landscape where a creature can drift with a river
 
 ## Enter the world
 
-**Frontier Atlas** moves AETHERIUM's seeded atlas preparation off the rendering thread. The optional [Frontier survey](docs/noema-frontier-v1.md) generates an SVG map and a district-and-border catalog from a seed, without opening existing worlds or saves. It is a headless planning tool, not a new playable world.
+**Frontier Expedition** turns the seeded [Frontier survey](docs/noema-frontier-v1.md) into a separate top-down desktop mode. Guide a mathematical scout across the same terrain that shapes river currents, cover, and district boundaries. Start it with `noema --explore-frontier-v1 41 ./frontier-41` using a directory that does not already exist. This does not open your normal profile. The survey is saved; expedition progress is not.
+
+![Native NOEMA Frontier Expedition capture showing a neon geometric scout at a seed-41 shoreline](assets/screenshots/v0.21.0-frontier-expedition.png)
+
+*Actual Linux software-rendered desktop frame from [qualification](https://github.com/ShamelesAbyss/Noema/actions/runs/51095454858), seed 41. Not concept art.*
+
+**Frontier Atlas** keeps AETHERIUM's seeded climate atlas preparation off the rendering thread. The original headless command still exports the Frontier map and district catalog without opening a window.
 
 
 **Stillwater** moves routine desktop autosaves off the animation thread. Manual saves still wait for older work, and normal window close finishes any save already underway. [What changed and how it was tested](.github/releases/v0.14.2.md).

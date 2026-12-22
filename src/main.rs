@@ -7,6 +7,7 @@ mod chart;
 mod chorus_study;
 mod circuit_scope;
 mod creature;
+mod frontier_play;
 mod frontier_preview;
 mod grove_nursery;
 mod individual;
@@ -104,17 +105,32 @@ fn main() {
             );
             return;
         }
-        Some("--preview-frontier-v1") => {
+        Some(command @ ("--preview-frontier-v1" | "--explore-frontier-v1")) => {
             let seed = args
                 .next()
                 .and_then(|arg| arg.to_str()?.parse::<u64>().ok())
                 .expect("Supply a decimal u64 seed");
-            let dir = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
+            let dir =
+                std::path::PathBuf::from(args.next().expect("Supply a new expedition directory"));
             assert!(
                 args.next().is_none(),
                 "Supply exactly a seed and a directory"
             );
             frontier_preview::write_preview(&dir, seed).expect("Write isolated world-plan preview");
+            if command == "--explore-frontier-v1" {
+                macroquad::Window::from_config(window_conf(), frontier_play::run(seed, None));
+            }
+            return;
+        }
+        Some("--verify-frontier-v1") => {
+            let dir =
+                std::path::PathBuf::from(args.next().expect("Supply a new evidence directory"));
+            assert!(
+                args.next().is_none(),
+                "Supply exactly one evidence directory"
+            );
+            frontier_preview::write_preview(&dir, 41).expect("Create isolated Frontier evidence");
+            macroquad::Window::from_config(window_conf(), frontier_play::run(41, Some(dir)));
             return;
         }
         Some("--verify-waystone-chorus") => {
@@ -2048,6 +2064,20 @@ async fn run_desktop() {
                             chorus.hint(crawler.individual_id),
                         )
                         .map(|(_, p)| p)
+                        .or_else(|| {
+                            if !nursery_enabled || world_memory.field_disabled {
+                                return None;
+                            }
+                            noema_core::nursery::home::Imprint::read(&crawler.profile)?
+                                .cue(
+                                    aetherium,
+                                    &shelters,
+                                    creature::to_core(habitat_sample),
+                                    world_memory.clock,
+                                    crawler.profile.age_seconds,
+                                )
+                                .map(|p| Vec2::new(p.x, p.y))
+                        })
                 })
                 .flatten();
             crawler.update(
@@ -2212,6 +2242,7 @@ async fn run_desktop() {
             if let Some(child) = nursery.observe(
                 dt,
                 &crawlers,
+                aetherium,
                 &shelters,
                 settings.max_organisms,
                 &collection,
@@ -2268,10 +2299,12 @@ async fn run_desktop() {
             let head = body.head_pos();
             let palette = if settings.garden.region_music {
                 region_sound
-                    .update(
+                    .update_from_habitat(
                         aetherium,
+                        &shelters,
                         noema_core::Vec2::new(head.x, head.y),
                         body.voice_id(),
+                        world_memory.clock,
                         dt,
                     )
                     .map(|palette| palette.with_preferences(settings.garden))

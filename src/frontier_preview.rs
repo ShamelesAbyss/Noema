@@ -345,3 +345,135 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+/// Render and movement resolve the same half-open top-down cell domain.
+pub(crate) mod surface {
+    use super::*;
+    pub const PITCH: f32 = 64.;
+    pub const SIZE: [usize; 2] = [WIDTH, HEIGHT];
+
+    pub struct Surface(Survey);
+    #[derive(Clone, Copy)]
+    pub struct Sample {
+        pub district: u16,
+        pub name: &'static str,
+        pub flow: [f32; 2],
+        pub shade: f32,
+    }
+
+    impl Surface {
+        pub fn new(seed: u64) -> Self {
+            Self(generate(seed))
+        }
+        /// Nearest inland cell to the central survey point. All zones remain
+        /// navigable for the floating scout; this only selects a welcoming spawn.
+        pub fn spawn(&self) -> [f32; 2] {
+            let center = [WIDTH / 2, HEIGHT / 2];
+            let at = self
+                .0
+                .cells
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    !matches!(
+                        c.zone,
+                        Zone::Ocean | Zone::Lake | Zone::Thermal | Zone::Floodplain
+                    )
+                })
+                .min_by_key(|&(i, _)| {
+                    (i % WIDTH).abs_diff(center[0]) + (i / WIDTH).abs_diff(center[1])
+                })
+                .map_or(center[1] * WIDTH + center[0], |(i, _)| i);
+            cell_center(at)
+        }
+
+        pub fn fixture_route(&self) -> Option<([f32; 2], [f32; 2])> {
+            self.0.cells.iter().enumerate().find_map(|(i, c)| {
+                let j = c.downhill?;
+                (c.zone == Zone::Floodplain && c.district != self.0.cells[j].district)
+                    .then(|| (cell_center(i), cell_center(j)))
+            })
+        }
+        pub fn sample(&self, x: f32, y: f32) -> Option<Sample> {
+            let (x, y) = (x / PITCH, y / PITCH);
+            if !(0.0..WIDTH as f32).contains(&x) || !(0.0..HEIGHT as f32).contains(&y) {
+                return None;
+            }
+            let (x, y) = (x as usize, y as usize);
+            let c = self.0.cells[y * WIDTH + x];
+            let shade = match c.zone {
+                Zone::Wetwood => 0.9,
+                Zone::Ocean | Zone::Lake => 0.8,
+                Zone::Crystal => 0.45,
+                _ => 0.15,
+            };
+            let flow = match (c.zone, c.downhill) {
+                (Zone::Floodplain, Some(n)) => [
+                    (n as i32 % WIDTH as i32 - x as i32) as f32 * 44.,
+                    (n / WIDTH) as f32 * 44. - y as f32 * 44.,
+                ],
+                _ => [0.; 2],
+            };
+            Some(Sample {
+                district: c.district,
+                name: c.zone.style().0,
+                flow,
+                shade,
+            })
+        }
+        pub fn colors(&self) -> Vec<u8> {
+            self.0
+                .cells
+                .iter()
+                .flat_map(|c| {
+                    let rgb = u32::from_str_radix(&c.zone.style().1[1..], 16).unwrap();
+                    [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]
+                })
+                .collect()
+        }
+    }
+
+    fn cell_center(i: usize) -> [f32; 2] {
+        [
+            (i % WIDTH) as f32 * PITCH + PITCH / 2.,
+            (i / WIDTH) as f32 * PITCH + PITCH / 2.,
+        ]
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn fixture_has_a_real_downstream_district_boundary() {
+        let grid = Surface::new(41);
+        let (start, end) = grid.fixture_route().unwrap();
+        let a = grid.sample(start[0], start[1]).unwrap();
+        let b = grid.sample(end[0], end[1]).unwrap();
+        assert_ne!(a.district, b.district);
+        assert_eq!(a.name, "river-lace");
+        assert!(a.flow[0] * (end[0] - start[0]) + a.flow[1] * (end[1] - start[1]) > 0.);
+        assert!(grid.sample(grid.spawn()[0], grid.spawn()[1]).is_some());
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn cell_centers_and_flow_stay_in_the_render_lattice() {
+        let grid = Surface::new(41);
+        assert!(grid.sample(-0.1, 0.).is_none());
+        assert!(grid.sample(PITCH * WIDTH as f32, 0.).is_none());
+        assert!(grid.sample(f32::NAN, 1.).is_none());
+        assert_eq!(grid.colors().len(), SIZE[0] * SIZE[1] * 4);
+        for (i, c) in grid.0.cells.iter().enumerate() {
+            let (x, y) = (i % WIDTH, i / WIDTH);
+            let s = grid
+                .sample((x as f32 + 0.5) * PITCH, (y as f32 + 0.5) * PITCH)
+                .unwrap();
+            assert_eq!(s.district, c.district);
+            assert_eq!(s.name, c.zone.style().0);
+            assert!((0. ..=1.).contains(&s.shade));
+            if s.flow != [0.; 2] {
+                let n = c.downhill.unwrap();
+                assert_eq!((x as f32 + s.flow[0] / 44.) as usize, n % WIDTH);
+                assert_eq!((y as f32 + s.flow[1] / 44.) as usize, n / WIDTH);
+            }
+        }
+    }
+}

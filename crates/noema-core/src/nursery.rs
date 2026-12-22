@@ -2,6 +2,8 @@
 //!
 //! This deliberately stores no save data. The caller records a successful birth through
 //! NOEMA's existing specimen/lineage paths and does not simulate while paused.
+pub mod home;
+
 use crate::{Genome, Vec2};
 
 pub const MAX_RESIDENTS: usize = 8;
