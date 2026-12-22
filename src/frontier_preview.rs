@@ -374,12 +374,8 @@ pub(crate) mod surface {
         pub fn new(seed: u64) -> Self {
             Self(generate(seed))
         }
-        pub(crate) fn district_count(&self) -> u16 {
-            self.0
-                .districts
-                .len()
-                .try_into()
-                .expect("survey is bounded")
+        pub(crate) fn district_anchor_ids(&self) -> Vec<u16> {
+            self.0.districts.iter().map(|&(id, _, _)| id).collect()
         }
 
         /// Nearest inland cell to the central survey point. All zones remain

@@ -18,9 +18,18 @@ def encoded_slot(generation, world, ledgers, seed=41):
 class FrontierJournalValidatorTests(unittest.TestCase):
     def test_independent_decoder_recovers_exact_saved_ledgers(self):
         ledgers = [[1, 70], [3, 42], []]
-        counts, restored = decode_slot(encoded_slot(1, 1, ledgers), 1, 1)
-        self.assertEqual(counts, [70, 55, 33])
+        maxima, restored = decode_slot(encoded_slot(1, 1, ledgers), 1, 1)
+        self.assertEqual(maxima, [70, 55, 33])
         self.assertEqual(district_ledgers(restored), ledgers)
+
+    def test_sparse_anchor_ids_remain_exact_and_are_not_dense_indices(self):
+        # Only three visited IDs in both worlds. In each world the largest
+        # actual ID is greater than the whole visited-ledger cardinality.
+        authored = [[2, 31, 70], [4, 7, 55], []]
+        maxima, decoded = decode_slot(encoded_slot(1, 1, authored), 1, 1)
+        self.assertEqual(maxima, [70, 55, 33])
+        self.assertEqual(district_ledgers(decoded), authored)
+        self.assertNotIn(3, decoded[0])
 
     def test_wrong_identity_or_world_is_rejected(self):
         for record in (encoded_slot(1, 1, [[], [], []], seed=42),

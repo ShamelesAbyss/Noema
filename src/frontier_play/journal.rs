@@ -78,15 +78,14 @@ impl Session {
         native_fixture: bool,
     ) -> io::Result<(Self, Network)> {
         let dir = require_separate_profile(dir)?;
-        let identity = Identity {
+        let identity = Identity::from_generated(
             seed,
-            generation: GENERATION,
-            counts: Network::seeds(seed)
-                .map(|world_seed| Surface::new(world_seed).district_count()),
-        };
+            GENERATION,
+            Network::seeds(seed).map(|world_seed| Surface::new(world_seed).district_anchor_ids()),
+        )?;
         let (journal, state, status) = match phase {
             Phase::Create => {
-                let state = Expedition::empty(identity)?;
+                let state = Expedition::empty(identity);
                 let (journal, durability) = Journal::create(&dir, &state)?;
                 let status = match durability {
                     Durability::Confirmed => "F5: save expedition",
@@ -99,9 +98,14 @@ impl Session {
                 (journal, state, "F5: save expedition")
             }
         };
+        let (journal, status) = if journal.is_full() {
+            (None, "Journal full; prior snapshots kept")
+        } else {
+            (Some(journal), status)
+        };
         Ok((
             Self {
-                journal: Some(journal),
+                journal,
                 identity,
                 native_fixture: native_fixture.then_some(phase),
                 status,
@@ -111,11 +115,19 @@ impl Session {
     }
 
     pub(super) fn save(&mut self, network: &Network) -> io::Result<Durability> {
+        if self.journal.is_none() {
+            return Err(io::Error::other(self.status));
+        }
         match self.save_snapshot(network) {
             Ok(durability) => {
-                self.status = match durability {
-                    Durability::Confirmed => "Expedition saved. F5: save again",
-                    Durability::FileOnly => "Saved; directory durability unconfirmed",
+                self.status = if self.journal.as_ref().is_some_and(Journal::is_full) {
+                    self.journal = None;
+                    "Journal full; prior snapshots kept"
+                } else {
+                    match durability {
+                        Durability::Confirmed => "Expedition saved. F5: save again",
+                        Durability::FileOnly => "Saved; directory durability unconfirmed",
+                    }
                 };
                 Ok(durability)
             }
@@ -131,7 +143,7 @@ impl Session {
             .journal
             .as_mut()
             .ok_or_else(|| io::Error::other("journal is read-only"))?;
-        let mut state = Expedition::empty(self.identity)?;
+        let mut state = Expedition::empty(self.identity);
         for (world, districts) in network.ledgers().iter().enumerate() {
             for &district in districts {
                 state.enter(world as u8, district)?;

@@ -17,14 +17,15 @@ district ledgers, not the previous scout position, ecology, or creature state.
 Night/weather/creature runtime is still the same synthetic network experience.
 
 - One version-1 file is exactly 1,184 bytes, little-endian: magic (8), full
-  unsigned seed (8), generation version (4), three district counts (6),
+  unsigned seed (8), generation version (4), three largest district anchor IDs (6),
   sequence (1), active world index (1), three 3,072-bit district ledgers
   (1,152), CRC-32 (4). Maximum 32 snapshots (37,888 bytes of payload);
-  one occupied slot at initialization. Slot indices are zero-based.
-- District identity is the world index plus one-based district ordinal in the
+  one occupied slot at initialization (31 manual saves remain). A full
+  journal stays readable and displays “Journal full; prior snapshots kept.” Slot indices are zero-based.
+- District identity is the world index plus a sparse, one-based district anchor cell ID in the
   **exact** version-1 generated map. Generation rules, world order, and indexing
-  changes must use a new generation version. Count agreement is not a substitute
-  for version discipline. No positions, entities, generalized inventory, notes,
+  changes must use a new generation version. The maxima are only header bounds: each
+  saved bit must refer to an actual generated district, not an ID in a gap. No positions, entities, generalized inventory, notes,
   or world mutations are persisted.
 - Read-only reopen validates the complete contiguous history from slot 0,
   exact identities, byte lengths, reserved district bits, and CRC. Unknown

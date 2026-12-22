@@ -40,20 +40,22 @@ def decode_slot(data, generation, active_world):
     require(len(data) == SLOT_SIZE and data[:8] == b"NOEMAEX1",
             "Unexpected Frontier journal slot identity")
     seed, stored_generation, *rest = struct.unpack_from("<QIHHHBB", data, 8)
-    counts, sequence, world = rest[:3], rest[3], rest[4]
+    maxima, sequence, world = rest[:3], rest[3], rest[4]
     require(seed == 41 and stored_generation == generation and world == active_world,
             "Frontier journal header did not record expected identity and active world")
     require(sequence == generation, "Unexpected Frontier journal sequence")
-    require(all(0 < n <= 64 * 48 for n in counts), "Invalid generated district count")
+    require(all(0 < n <= 64 * 48 for n in maxima), "Invalid maximum generated district ID")
     require(zlib.crc32(data[:-4]) == struct.unpack_from("<I", data, SLOT_SIZE - 4)[0],
             "Corrupt Frontier journal record")
     ledgers = []
-    for i, count in enumerate(counts):
+    # IDs are one-based anchor cells, not dense ordinals. The native loader
+    # validates exact generated membership; the disk exposes maxima, not masks.
+    for i, maximum in enumerate(maxima):
         start = 28 + i * 384
         bits = int.from_bytes(data[start:start + 384], "little")
-        require(bits >> count == 0, "Out-of-range Frontier district bit")
-        ledgers.append([n + 1 for n in range(count) if (bits >> n) & 1])
-    return counts, ledgers
+        require(bits >> maximum == 0, "Out-of-range Frontier district bit")
+        ledgers.append([n + 1 for n in range(maximum) if (bits >> n) & 1])
+    return maxima, ledgers
 
 
 def district_ledgers(value):
@@ -136,9 +138,9 @@ def main(executable, output):
         require(created["district_ledgers"] == reopened["district_ledgers"],
                 "Independent Frontier reopen lost or moved exact district records")
 
-        old_counts, old_ledgers = decode_slot(initial[SLOT_NAMES[0]], 0, 0)
-        new_counts, new_ledgers = decode_slot(initial[SLOT_NAMES[1]], 1, 1)
-        require(old_counts == new_counts and old_ledgers == [[], [], []],
+        old_maxima, old_ledgers = decode_slot(initial[SLOT_NAMES[0]], 0, 0)
+        new_maxima, new_ledgers = decode_slot(initial[SLOT_NAMES[1]], 1, 1)
+        require(old_maxima == new_maxima and old_ledgers == [[], [], []],
                 "Saved Frontier topology or initial undiscovered state is invalid")
         require(new_ledgers == created["district_ledgers"],
                 "Persisted district bits do not match actual scout evidence")

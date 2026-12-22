@@ -1,4 +1,4 @@
-//! Bounded, opt-in Frontier expedition storage; never opens the ordinary profile.
+//! Explicit, bounded Frontier-only expedition journal.
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -16,8 +16,40 @@ static NONCE: AtomicU64 = AtomicU64::new(0);
 pub struct Identity {
     pub seed: u64,
     pub generation: u32,
-    /// Per-world generated district counts, in Origin, Far Reach, Outer Reach order.
-    pub counts: [u16; WORLDS],
+    maxima: [u16; WORLDS],
+    generated: [[u64; WORDS]; WORLDS],
+}
+
+impl Identity {
+    pub fn from_generated(seed: u64, generation: u32, ids: [Vec<u16>; WORLDS]) -> io::Result<Self> {
+        if generation != GENERATION {
+            return Err(invalid("unsupported Frontier generation"));
+        }
+        let mut maxima = [0; WORLDS];
+        let mut generated = [[0; WORDS]; WORLDS];
+        for (index, ids) in ids.into_iter().enumerate() {
+            for id in ids {
+                let (word, bit) =
+                    district_slot(id).ok_or_else(|| invalid("generated district outside map"))?;
+                maxima[index] = maxima[index].max(id);
+                generated[index][word] |= bit;
+            }
+            if maxima[index] == 0 {
+                return Err(invalid("generated world has no districts"));
+            }
+        }
+        Ok(Self {
+            seed,
+            generation,
+            maxima,
+            generated,
+        })
+    }
+}
+
+fn district_slot(id: u16) -> Option<(usize, u64)> {
+    let bit = usize::from(id.checked_sub(1)?);
+    (bit < WORDS * 64).then(|| (bit / 64, 1 << (bit % 64)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,20 +60,12 @@ pub struct Expedition {
 }
 
 impl Expedition {
-    pub fn empty(identity: Identity) -> io::Result<Self> {
-        if identity.generation != GENERATION
-            || identity
-                .counts
-                .iter()
-                .any(|&n| n == 0 || usize::from(n) > WORDS * 64)
-        {
-            return Err(invalid("unsupported generation or district count"));
-        }
-        Ok(Self {
+    pub fn empty(identity: Identity) -> Self {
+        Self {
             identity,
             world: 0,
             visited: [[0; WORDS]; WORLDS],
-        })
+        }
     }
 
     pub fn enter(&mut self, world: u8, district: u16) -> io::Result<()> {
@@ -60,7 +84,7 @@ impl Expedition {
         let world = u8::try_from(world)
             .ok()
             .filter(|&world| usize::from(world) < WORLDS);
-        (1..=world.map_or(0, |world| self.identity.counts[usize::from(world)])).filter(move |&id| {
+        (1..=world.map_or(0, |world| self.identity.maxima[usize::from(world)])).filter(move |&id| {
             self.visited(world.expect("range is empty without a world"), id)
                 .unwrap_or(false)
         })
@@ -79,17 +103,18 @@ impl Expedition {
     }
 
     fn district_bit(&self, world: u8, district: u16) -> io::Result<(usize, u64)> {
-        let max = self
+        let (word, bit) =
+            district_slot(district).ok_or_else(|| invalid("district not present in this world"))?;
+        if self
             .identity
-            .counts
+            .generated
             .get(usize::from(world))
-            .copied()
-            .unwrap_or(0);
-        if district == 0 || district > max {
-            return Err(invalid("district not present in this world"));
+            .is_some_and(|mask| mask[word] & bit != 0)
+        {
+            Ok((word, bit))
+        } else {
+            Err(invalid("district not present in this world"))
         }
-        let bit = usize::from(district - 1);
-        Ok((bit / 64, 1 << (bit % 64)))
     }
 
     fn encode(&self, sequence: u8) -> [u8; SIZE] {
@@ -97,8 +122,8 @@ impl Expedition {
         out[..8].copy_from_slice(MAGIC);
         out[8..16].copy_from_slice(&self.identity.seed.to_le_bytes());
         out[16..20].copy_from_slice(&self.identity.generation.to_le_bytes());
-        for (i, count) in self.identity.counts.iter().enumerate() {
-            out[20 + i * 2..22 + i * 2].copy_from_slice(&count.to_le_bytes());
+        for (i, maximum) in self.identity.maxima.iter().enumerate() {
+            out[20 + i * 2..22 + i * 2].copy_from_slice(&maximum.to_le_bytes());
         }
         out[26] = sequence;
         out[27] = self.world;
@@ -116,7 +141,7 @@ impl Expedition {
     }
 
     fn decode(bytes: &[u8; SIZE], expected: Identity, sequence: u8) -> io::Result<Self> {
-        let mut state = Self::empty(expected)?;
+        let mut state = Self::empty(expected);
         let head = state.encode(sequence);
         if bytes[..27] != head[..27]
             || usize::from(bytes[27]) >= WORLDS
@@ -135,17 +160,13 @@ impl Expedition {
         {
             *word = u64::from_le_bytes(*bits);
         }
-        for (words, count) in state.visited.iter().zip(expected.counts) {
-            for (idx, word) in words.iter().enumerate() {
-                let valid_bits = usize::from(count).saturating_sub(idx * 64).min(64);
-                let valid_mask = if valid_bits == 64 {
-                    u64::MAX
-                } else {
-                    (1_u64 << valid_bits) - 1
-                };
-                if word & !valid_mask != 0 {
-                    return Err(invalid("snapshot contains an ungenerated district"));
-                }
+        for (words, mask) in state.visited.iter().zip(expected.generated) {
+            if words
+                .iter()
+                .zip(mask)
+                .any(|(word, allowed)| word & !allowed != 0)
+            {
+                return Err(invalid("snapshot contains an ungenerated district"));
             }
         }
         Ok(state)
@@ -253,11 +274,18 @@ impl Journal {
         ))
     }
 
+    pub fn is_full(&self) -> bool {
+        self.next == LIMIT
+    }
+
     /// Publish without replacing any existing name, even for stale simultaneous
     /// journal handles. A successful slot is never deleted by this journal.
     pub fn save(&mut self, state: &Expedition) -> io::Result<Durability> {
-        if self.identity != state.identity || self.next >= LIMIT {
-            return Err(invalid("wrong expedition or journal is full"));
+        if self.identity != state.identity {
+            return Err(invalid("wrong expedition"));
+        }
+        if self.is_full() {
+            return Err(invalid("journal full; prior snapshots kept"));
         }
         require_directory(&self.dir)?;
         if self.next != 0 {
@@ -383,11 +411,12 @@ mod tests {
     use super::*;
 
     fn identity() -> Identity {
-        Identity {
-            seed: u64::MAX - 17,
-            generation: GENERATION,
-            counts: [3, 67, 3072],
-        }
+        Identity::from_generated(
+            u64::MAX - 17,
+            GENERATION,
+            [vec![1, 3], vec![1, 3, 37, 65, 67], vec![1, 17, 3072]],
+        )
+        .unwrap()
     }
 
     struct Fixture(PathBuf);
@@ -417,7 +446,7 @@ mod tests {
     #[test]
     fn explicit_reopen_preserves_unsigned_seed_and_namespaced_districts() {
         let fixture = Fixture::new();
-        let mut state = Expedition::empty(identity()).unwrap();
+        let mut state = Expedition::empty(identity());
         state.enter(0, 3).unwrap();
         let (mut journal, _) = Journal::create(&fixture.profile(), &state).unwrap();
         state.enter(2, 3072).unwrap();
@@ -443,10 +472,30 @@ mod tests {
     }
 
     #[test]
+    fn sparse_anchor_ids_roundtrip_but_a_crc_valid_hole_is_rejected() {
+        let fixture = Fixture::new();
+        let profile = fixture.profile();
+        let mut state = Expedition::empty(identity());
+        assert!(state.enter(0, 2).is_err());
+        state.enter(2, 3072).unwrap(); // 3 districts, highest anchor is 3072.
+        Journal::create(&profile, &state).unwrap();
+        let (_, reopened) = Journal::open(&profile, identity()).unwrap();
+        assert_eq!(reopened.district_ids(2).collect::<Vec<_>>(), vec![3072]);
+        let slot = profile.join(slot_name(0));
+        let mut forged = state.encode(0);
+        forged[28] |= 0b10; // Below max=3, but district 2 is not generated.
+        let checksum = crc(&forged[..SIZE - 4]).to_le_bytes();
+        forged[SIZE - 4..].copy_from_slice(&checksum);
+        fs::write(&slot, forged).unwrap();
+        assert!(Journal::open(&profile, identity()).is_err());
+        assert_eq!(fs::read(slot).unwrap(), forged);
+    }
+
+    #[test]
     fn broken_sequence_and_different_identity_never_mutate_disk() {
         let fixture = Fixture::new();
         let profile = fixture.profile();
-        let state = Expedition::empty(identity()).unwrap();
+        let state = Expedition::empty(identity());
         let (mut journal, _) = Journal::create(&profile, &state).unwrap();
         journal.save(&state).unwrap();
         let slot = profile.join(slot_name(0));
@@ -462,7 +511,7 @@ mod tests {
                 ..identity()
             },
             Identity {
-                counts: [4, 67, 3072],
+                maxima: [4, 67, 3072],
                 ..identity()
             },
         ] {
@@ -479,7 +528,7 @@ mod tests {
     fn checksum_and_payload_validation_reject_truncation_and_unknown_district() {
         let fixture = Fixture::new();
         let profile = fixture.profile();
-        let state = Expedition::empty(identity()).unwrap();
+        let state = Expedition::empty(identity());
         Journal::create(&profile, &state).unwrap();
         let slot = profile.join(slot_name(0));
         let new_crc = |bytes: &mut [u8; SIZE]| {
@@ -513,7 +562,7 @@ mod tests {
     fn stale_writer_collides_without_replacing_existing_slot() {
         let fixture = Fixture::new();
         let profile = fixture.profile();
-        let mut state = Expedition::empty(identity()).unwrap();
+        let mut state = Expedition::empty(identity());
         let (mut first, _) = Journal::create(&profile, &state).unwrap();
         let (mut stale, _) = Journal::open(&profile, identity()).unwrap();
         state.enter(2, 17).unwrap();
@@ -532,7 +581,7 @@ mod tests {
     fn bounded_archival_no_cleanups_and_abandoned_temp_has_no_authority() {
         let fixture = Fixture::new();
         let profile = fixture.profile();
-        let state = Expedition::empty(identity()).unwrap();
+        let state = Expedition::empty(identity());
         let (mut journal, _) = Journal::create(&profile, &state).unwrap();
         let abandoned = profile.join(".expedition-00000000-0000000000000000.tmp");
         fs::write(&abandoned, b"partial unrelated bytes").unwrap();
@@ -552,7 +601,7 @@ mod tests {
     fn existing_non_journal_and_legacy_canaries_are_unmodified() {
         let fixture = Fixture::new();
         let profile = fixture.profile();
-        let state = Expedition::empty(identity()).unwrap();
+        let state = Expedition::empty(identity());
         fs::create_dir(&profile).unwrap();
         let canary = profile.join("aetherium-v1.json");
         fs::write(&canary, b"synthetic classic").unwrap();
@@ -569,7 +618,7 @@ mod tests {
     fn existing_symlink_directories_and_slots_are_rejected_untouched() {
         use std::os::unix::fs::symlink;
         let fixture = Fixture::new();
-        let state = Expedition::empty(identity()).unwrap();
+        let state = Expedition::empty(identity());
         let alias = fixture.0.join("alias");
         let real = fixture.0.join("real");
         fs::create_dir(&real).unwrap();
