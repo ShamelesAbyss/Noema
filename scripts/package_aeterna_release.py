@@ -5,10 +5,13 @@ import io
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 import tomllib
 from zipfile import ZipFile, ZIP_DEFLATED
+
+from eidolith_attribution import ATTRIBUTION_PATH, LICENSE_PATH, attribution_files
 
 version = tomllib.loads(Path("Cargo.toml").read_text("utf-8-sig"))["package"]["version"]
 stem = f"NOEMA-{version}"
@@ -36,6 +39,14 @@ ext = ".exe" if win else ""
 native = Path(sys.argv[1]).read_bytes()
 lab = Path(f"target/release/noema-lab{ext}").read_bytes()
 assets.update({f"noema{ext}": native, f"noema-lab{ext}": lab})
+attribution = attribution_files()
+expected_notice = attribution[ATTRIBUTION_PATH] + attribution[LICENSE_PATH]
+embedded_notice = subprocess.check_output(
+    [str(Path(sys.argv[1]).resolve()), "--licenses"], timeout=30
+)
+if embedded_notice != expected_notice:
+    raise ValueError("Selected NOEMA executable does not expose its bundled EIDOLITH license")
+assets.update(attribution)
 if win:
     for data in (native, lab):
         off = int.from_bytes(data[60:64], "little")

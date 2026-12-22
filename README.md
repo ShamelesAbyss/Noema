@@ -69,6 +69,13 @@ In the garden, <kbd>I</kbd> opens a separate local space for your own writings a
 
 ## AETHERIUM · The living world
 
+<img src="assets/screenshots/v0.19.0-harmonic-river.webp" alt="Three geometric companions cross a luminous river in the native NOEMA app at twilight." width="100%">
+
+*Harmonic Rivers at twilight. Native Linux OpenGL capture with a verified EIDOLITH atlas and staged companions in a synthetic world. [Capture evidence](https://github.com/ShamelesAbyss/Noema/actions/runs/51061861172/artifacts/17548692832).*
+
+**First Canopy** brings EIDOLITH v0.3.0 into AETHERIUM's terrain shading and waystone acoustics. Three original ambient species appear in seeded habitats. An optional grove nursery uses NOEMA's existing crossbreeding and saves its families in a separate data directory: `noema --symbiogenesis-nursery <nursery-directory>`. Regular launch uses the same world and save formats as before. [Release notes](.github/releases/v0.19.0.md)
+
+
 <img src="assets/branding/aetherium-biomes.svg" alt="Original illustrated biome emblems for the five regions" width="100%">
 
 *Illustrated region identities, not screenshots. Authentic v0.9.0 native renderer captures are included in the [field kit](https://github.com/ShamelesAbyss/Noema/releases/download/v0.9.0/NOEMA-0.9.0-aetherium-field-kit.zip).*

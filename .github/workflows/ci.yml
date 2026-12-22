@@ -23,6 +23,8 @@ jobs:
           sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update -qq
           sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- install -y -qq pkg-config libasound2-dev
       - uses: Swatinem/rust-cache@v2
+      - name: Preserve the memorial dedication before merge
+        run: python scripts/verify_memorial_dedication.py
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
@@ -121,6 +123,52 @@ jobs:
           name: aeterna-${{ runner.os }}
           path: aeterna-evidence/
           if-no-files-found: error
+
+      - name: Verify native Aetherium frame capture with EIDOLITH atlas
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/noema-aetherium-profile"
+          XDG_DATA_HOME="$RUNNER_TEMP/noema-aetherium-profile" LIBGL_ALWAYS_SOFTWARE=1 \
+            timeout 90s xvfb-run -a -s "-screen 0 1600x1000x24" \
+            target/release/noema --capture-aetherium aetherium-evidence
+          python - <<'PYRUN'
+          import hashlib
+          import json
+          import struct
+          from pathlib import Path
+
+          folder = Path("aetherium-evidence")
+          report = json.loads((folder / "aetherium.json").read_bytes())
+          provenance = report["symbiogenesis_capture"]
+          assert provenance["seed_matches_uploaded_atlas"] is True
+          assert provenance["terrain_shader_ready"] is True
+          assert provenance["profile"] == "synthetic"
+          scenes = {
+              "atlas-panorama", "mnemonic-forest", "harmonic-river", "genesis-grove",
+              "obsidian-expanse", "resonance-cathedral", "glass-index", "understory",
+              "vesper-echo",
+          }
+          assert {sample["capture"] for sample in report["captures"]} == scenes
+          assert all(sample["occupants"] == 3 for sample in report["captures"])
+          scenes.add("atlas-of-stays")
+          assert {png.stem for png in folder.glob("*.png")} == scenes
+          digests = {}
+          for name in sorted(scenes):
+              png = (folder / f"{name}.png").read_bytes()
+              assert png[:8] == b"\x89PNG\r\n\x1a\n", name
+              width, height = struct.unpack(">II", png[16:24])
+              assert width >= 800 and height >= 500 and len(png) > 25_000, (name, width, height)
+              digests[name] = hashlib.sha256(png).hexdigest()
+          assert len(set(digests.values())) == len(scenes), "Duplicate Aetherium frame captures"
+          (folder / "capture-sha256.json").write_text(json.dumps(digests, indent=2) + "\n")
+          PYRUN
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && always()
+        with:
+          name: symbiogenesis-native-aetherium
+          path: aetherium-evidence/
+          if-no-files-found: ignore
 
       - name: Measure native live-frame phases on the isolated Aetherium fixture
         if: github.event_name == 'pull_request' && github.head_ref == 'work/aeterna-live-frame-study'

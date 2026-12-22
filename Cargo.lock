@@ -256,6 +256,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidolith"
+version = "0.3.0"
+source = "git+https://github.com/ShamelesAbyss/EIDOLITH?rev=1d0e71641841c39c2efc0eaaed67ca17fe3d1433#1d0e71641841c39c2efc0eaaed67ca17fe3d1433"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -753,9 +758,10 @@ dependencies = [
 
 [[package]]
 name = "noema"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cpal",
+ "eidolith",
  "macroquad",
  "noema-core",
  "rand",
@@ -768,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "noema-core"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "serde",
  "serde_json",

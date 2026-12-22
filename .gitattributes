@@ -1,2 +1,6 @@
 # Keep the permanent dedication byte-identical in Windows checkouts and packages.
 README.md text eol=lf
+
+# Preserve the exact pinned dependency license across checkouts.
+third-party/eidolith/LICENSE -text
+third-party/eidolith/ATTRIBUTION.md text eol=lf
