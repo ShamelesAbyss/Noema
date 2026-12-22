@@ -1164,6 +1164,8 @@ pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
     // lightweight field card on-screen instead of clipping the full sheet.
     #[cfg(target_os = "android")]
     if sw < 440. || sh < 580. {
+        use macroquad::prelude::{measure_text, WHITE};
+
         let width = (sw - 24.).clamp(1., 412.);
         let x = (sw - width - 12.).max(0.);
         let y = if sh < 370. { 12. } else { 94. };
