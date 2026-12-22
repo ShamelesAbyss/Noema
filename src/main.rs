@@ -2233,7 +2233,10 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
         let world_tap = touch_frame.world_tap;
         #[cfg(not(target_os = "android"))]
         let world_tap = None::<Vec2>;
+        #[cfg(target_os = "android")]
         let click_screen = world_tap.unwrap_or(mouse_screen);
+        #[cfg(not(target_os = "android"))]
+        let click_screen = mouse_screen;
         if (world_tap.is_some() || is_mouse_button_pressed(MouseButton::Left))
             && modal == ModalInput::None
             && !show_chart
