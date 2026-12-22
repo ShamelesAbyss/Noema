@@ -15,6 +15,7 @@ from verify_frontier import png_extent, require
 
 SLOT_NAMES = ("expedition-00.v1", "expedition-01.v1")
 SLOT_SIZE = 1184
+JOURNAL_GENERATION = 1
 DUPLICATE_ERROR = "frontier journal create refused"
 IDENTITY_ERROR = "frontier journal reopen refused"
 PROFILE_PATHS = ("APPDATA/NOEMA", "XDG_DATA_HOME/noema", "HOME/.local/share/noema", ".noema_data")
@@ -36,14 +37,14 @@ def snapshot(journal):
     return contents
 
 
-def decode_slot(data, generation, active_world):
+def decode_slot(data, expected_sequence, active_world):
     require(len(data) == SLOT_SIZE and data[:8] == b"NOEMAEX1",
             "Unexpected Frontier journal slot identity")
     seed, stored_generation, *rest = struct.unpack_from("<QIHHHBB", data, 8)
     maxima, sequence, world = rest[:3], rest[3], rest[4]
-    require(seed == 41 and stored_generation == generation and world == active_world,
+    require(seed == 41 and stored_generation == JOURNAL_GENERATION and world == active_world,
             "Frontier journal header did not record expected identity and active world")
-    require(sequence == generation, "Unexpected Frontier journal sequence")
+    require(sequence == expected_sequence, "Unexpected Frontier journal sequence")
     require(all(0 < n <= 64 * 48 for n in maxima), "Invalid maximum generated district ID")
     require(zlib.crc32(data[:-4]) == struct.unpack_from("<I", data, SLOT_SIZE - 4)[0],
             "Corrupt Frontier journal record")
@@ -78,7 +79,7 @@ def verify_phase(path, phase):
     receipt = json.loads(receipt_path.read_bytes())
     require(receipt["schema"] == "noema.frontier.journal.play.v1" and receipt["phase"] == phase,
             "Unexpected Frontier journal fixture schema or process phase")
-    for name, expected in (("seed", 41), ("generation", 1), ("settled_world_id", 1),
+    for name, expected in (("seed", 41), ("generation", JOURNAL_GENERATION), ("settled_world_id", 1),
                            ("audio_callback_count", 0)):
         require(type(receipt[name]) is int and receipt[name] == expected,
                 f"Frontier phase {phase}: invalid {name}")
