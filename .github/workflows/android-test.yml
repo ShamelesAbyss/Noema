@@ -19,15 +19,32 @@ permissions:
 
 concurrency:
   group: noema-android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   package-android:
-    name: Package isolated ARM64 APK
-    runs-on: ubuntu-latest
+    name: Android ${{ matrix.qualification }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            qualification: signed ARM64 package
+            target: aarch64-linux-android
+          - abi: x86_64
+            qualification: native x86_64 emulator smoke
+            target: x86_64-linux-android
+    env:
+      NOEMA_ANDROID_ABI: ${{ matrix.abi }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify hosted KVM is available
+        if: matrix.abi == 'x86_64'
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -37,7 +54,7 @@ jobs:
           gradle-version: "8.9"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: ${{ matrix.target }}
       - name: Install pinned Android toolchain
         run: |
           set -euo pipefail
@@ -51,7 +68,11 @@ jobs:
           mv "$RUNNER_TEMP/noema-cli/cmdline-tools" "$sdk_root/cmdline-tools/latest"
           sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
           (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses >/dev/null)
-          "$sdkmanager" --sdk_root="$sdk_root" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          extra=()
+          if [[ "$NOEMA_ANDROID_ABI" == x86_64 ]]; then
+            extra+=(platform-tools emulator 'system-images;android-35;google_apis;x86_64')
+          fi
+          "$sdkmanager" --sdk_root="$sdk_root" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "${extra[@]}"
           {
             echo "ANDROID_HOME=$sdk_root"
             echo "ANDROID_SDK_ROOT=$sdk_root"
@@ -61,6 +82,7 @@ jobs:
       - name: Cross-build and verify APK structure
         run: bash android/build-test.sh
       - name: Independently verify exact signed ARM64 artifact
+        if: matrix.abi == 'arm64-v8a'
         run: |
           python scripts/test_verify_android_apk.py
           tools="$ANDROID_HOME/build-tools/35.0.0"
@@ -69,9 +91,21 @@ jobs:
             --package com.shamelesabyss.noema.android \
             --apksigner "$tools/apksigner" --aapt2 "$tools/aapt2" --zipalign "$tools/zipalign" \
             --capture-cert > "$out/android-apk-verification.json"
+      - name: Launch the shared native core and tap into Aetherium
+        if: matrix.abi == 'x86_64'
+        run: bash android/verify-emulator.sh
       - uses: actions/upload-artifact@v4
+        if: matrix.abi == 'arm64-v8a'
         with:
           name: NOEMA-Android-Test-ARM64
           path: android/app/build/verified/
           if-no-files-found: error
           retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.abi == 'x86_64'
+        with:
+          name: NOEMA-Android-Emulator-Smoke
+          path: android/app/build/emulator-evidence/
+          if-no-files-found: warn
+          retention-days: 7

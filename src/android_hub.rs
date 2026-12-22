@@ -43,6 +43,7 @@ pub(crate) async fn run(files: PathBuf) {
     let mut editing = false;
     let mut status = String::new();
     let mut held = None;
+    let mut announce_hub = true;
     loop {
         clear_background(Color::from_rgba(12, 10, 26, 255));
         let (w, h) = (screen_width(), screen_height());
@@ -146,9 +147,21 @@ pub(crate) async fn run(files: PathBuf) {
         }
         // Present this frame before handing its released touch to a new mode.
         next_frame().await;
+        if announce_hub {
+            let dpi = screen_dpi_scale().max(1.);
+            crate::android_host::smoke_mark(&format!(
+                "hub-rendered {:.0} {:.0}",
+                w * 0.5 * dpi,
+                (start + (step - 4. * scale) * 0.5) * dpi,
+            ));
+            announce_hub = false;
+        }
         let Some(action) = action else { continue };
         match action {
-            Choice::Aetherium => crate::run_desktop().await,
+            Choice::Aetherium => {
+                crate::run_desktop().await;
+                announce_hub = true;
+            }
             Choice::Nursery => {
                 match crate::grove_nursery::isolated_root(&files.join("grove-nursery")) {
                     Ok(root) => crate::run_application(Some(root)).await,

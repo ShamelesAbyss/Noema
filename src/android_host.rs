@@ -111,3 +111,12 @@ pub extern "system" fn Java_com_shamelesabyss_noema_android_MainActivity_configu
     }
     JNI_TRUE
 }
+
+// Only a debuggable emulator setup can plant this app-private request via
+// run-as before launch. Never export real profiles or write a normal log.
+pub(crate) fn smoke_mark(marker: &str) {
+    let root = files_root();
+    if root.join("noema-native-smoke-enabled").is_file() {
+        let _ = std::fs::write(root.join("noema-native-smoke-receipt"), marker);
+    }
+}

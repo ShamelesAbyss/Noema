@@ -858,6 +858,8 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
 
     #[cfg(target_os = "android")]
     let mut mobile_palette = android_controls::Palette::new();
+    #[cfg(target_os = "android")]
+    let mut android_first_frame = true;
 
     loop {
         if !world_mode || garden.is_some() || memory_room.is_some() {
@@ -1340,12 +1342,12 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             if is_key_pressed(KeyCode::Backspace) {
                 modal_buffer.pop();
             }
-            if modal == ModalInput::SeedEntry
+            if (modal == ModalInput::SeedEntry || cfg!(target_os = "android"))
                 && (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
                 && is_key_pressed(KeyCode::V)
             {
                 if let Ok(clip) = read_from_clipboard() {
-                    modal_buffer = clip.chars().take(48).collect();
+                    modal_buffer = clip.chars().filter(|c| !c.is_control()).take(48).collect();
                 }
             }
             if is_key_pressed(KeyCode::Enter) {
@@ -3215,6 +3217,10 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
         #[cfg(target_os = "android")]
         mobile_palette.draw();
         next_frame().await;
+        #[cfg(target_os = "android")]
+        if std::mem::take(&mut android_first_frame) {
+            crate::android_host::smoke_mark("aetherium-rendered");
+        }
     }
 }
 
