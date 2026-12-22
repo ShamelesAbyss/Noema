@@ -121,6 +121,7 @@ void main() {
 pub struct Terrain {
     material: Option<Material>,
     atlas_seed: std::cell::Cell<Option<u64>>,
+    atlas_job: std::cell::RefCell<eidolith_atlas::Preparation>,
 }
 impl Terrain {
     pub fn new() -> Self {
@@ -143,6 +144,7 @@ impl Terrain {
         Self {
             material: mat,
             atlas_seed: std::cell::Cell::new(None),
+            atlas_job: Default::default(),
         }
     }
     pub(crate) fn shader_ready(&self) -> bool {
@@ -151,13 +153,15 @@ impl Terrain {
     pub fn draw(&self, world: World, shelters: &Shelters, view: View, time: f32, detailed: bool) {
         if let Some(mat) = &self.material {
             if self.atlas_seed.get() != Some(world.seed) {
-                let data = eidolith_atlas::raster(world.seed);
-                let atlas =
-                    Texture2D::from_rgba8(eidolith_atlas::SIDE, eidolith_atlas::SIDE, &data);
-                atlas.set_filter(FilterMode::Linear);
-                mat.set_texture("EngineAtlas", atlas);
-                self.atlas_seed.set(Some(world.seed));
+                if let Some(data) = self.atlas_job.borrow_mut().poll(world.seed) {
+                    let atlas =
+                        Texture2D::from_rgba8(eidolith_atlas::SIDE, eidolith_atlas::SIDE, &data);
+                    atlas.set_filter(FilterMode::Linear);
+                    mat.set_texture("EngineAtlas", atlas);
+                    self.atlas_seed.set(Some(world.seed));
+                }
             }
+            let engine_ready = self.atlas_seed.get() == Some(world.seed);
             mat.set_uniform(
                 "Geography",
                 vec4(
@@ -167,7 +171,15 @@ impl Terrain {
                     if detailed { 1. } else { 0. },
                 ),
             );
-            mat.set_uniform("Lighting", vec4(time, world.illumination(time), RADIUS, 1.));
+            mat.set_uniform(
+                "Lighting",
+                vec4(
+                    time,
+                    world.illumination(time),
+                    RADIUS,
+                    if engine_ready { 1. } else { 0. },
+                ),
+            );
             gl_use_material(mat);
             draw_rectangle(
                 view.min.x - 4.,
