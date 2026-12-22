@@ -2,6 +2,13 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.21.0] — SYMBIOGENESIS · Frontier Expedition
+
+- Explore the same seeded Frontier used by the headless survey with a synthetic native scout. Cover and currents affect motion; the overlay counts districts visited during the session.
+- Let opt-in nursery descendants remember their birth canopy and return nearby at dusk when higher-priority guidance is absent.
+- Let AETHERIUM's regional score respond to shelter and shoreline conditions while retaining existing audio preferences and synthesis.
+- Verify actual traversal and capture a frame from both desktop executables in an isolated synthetic profile.
+
 ## [0.20.0] — SYMBIOGENESIS · Frontier Atlas
 
 - Move EIDOLITH climate-atlas preparation off the desktop frame thread. Keep one worker and bind only the current world's result.
