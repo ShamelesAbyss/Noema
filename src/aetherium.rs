@@ -1,8 +1,10 @@
 //! Opt-in native world presentation. Live state is separate from companion DNA.
 mod benchmark;
 pub(crate) mod chorus;
+mod eidolith_atlas;
 pub use benchmark::run as benchmark;
 pub mod echo;
+mod exceptional;
 pub mod forest;
 pub mod history;
 mod shelter;
@@ -116,7 +118,10 @@ void main() {
 }
 "#;
 
-pub struct Terrain(Option<Material>);
+pub struct Terrain {
+    material: Option<Material>,
+    atlas_seed: std::cell::Cell<Option<u64>>,
+}
 impl Terrain {
     pub fn new() -> Self {
         let mat = load_material(
@@ -129,18 +134,30 @@ impl Terrain {
                     UniformDesc::new("Geography", UniformType::Float4),
                     UniformDesc::new("Lighting", UniformType::Float4),
                 ],
+                textures: vec!["EngineAtlas".into()],
                 ..Default::default()
             },
         )
         .map_err(|e| eprintln!("AETHERIUM terrain shader: {e}"))
         .ok();
-        Self(mat)
+        Self {
+            material: mat,
+            atlas_seed: std::cell::Cell::new(None),
+        }
     }
     pub(crate) fn shader_ready(&self) -> bool {
-        self.0.is_some()
+        self.material.is_some()
     }
     pub fn draw(&self, world: World, shelters: &Shelters, view: View, time: f32, detailed: bool) {
-        if let Some(mat) = &self.0 {
+        if let Some(mat) = &self.material {
+            if self.atlas_seed.get() != Some(world.seed) {
+                let data = eidolith_atlas::raster(world.seed);
+                let atlas =
+                    Texture2D::from_rgba8(eidolith_atlas::SIDE, eidolith_atlas::SIDE, &data);
+                atlas.set_filter(FilterMode::Linear);
+                mat.set_texture("EngineAtlas", atlas);
+                self.atlas_seed.set(Some(world.seed));
+            }
             mat.set_uniform(
                 "Geography",
                 vec4(
@@ -150,7 +167,7 @@ impl Terrain {
                     if detailed { 1. } else { 0. },
                 ),
             );
-            mat.set_uniform("Lighting", vec4(time, world.illumination(time), 0., 0.));
+            mat.set_uniform("Lighting", vec4(time, world.illumination(time), RADIUS, 1.));
             gl_use_material(mat);
             draw_rectangle(
                 view.min.x - 4.,
@@ -172,6 +189,7 @@ impl Terrain {
         flow_lights(world, view, time);
         flora(world, shelters, view, time, detailed);
         shelter::draw(shelters, view, time, detailed);
+        exceptional::draw(world, view, time, detailed);
         let cathedral = as_mq(world.landmark(Region::Cathedral));
         if view.around(cathedral, 570.) {
             cathedral_form(cathedral, view.scale, time);
@@ -750,6 +768,21 @@ pub(crate) async fn capture_listening_atlas(path: &std::path::Path) {
     }
 }
 
+// Keep this overlay inside the existing upper-left footprint. This is the
+// Aetherium HUD only; Aeterna's Moonlit Garden has a separate draw path.
+fn world_hud_width(width: f32) -> f32 {
+    (width - 30.).clamp(0., 410.)
+}
+
+fn hud_text(text: &str, x: f32, y: f32, max_width: f32, font_size: u16, ink: Color) {
+    if max_width < 1. {
+        return;
+    }
+    let natural = measure_text(text, None, font_size, 1.).width;
+    let size = f32::from(font_size) * (max_width / natural.max(1.)).min(1.);
+    draw_text(text, x, y, size, ink);
+}
+
 pub fn hud(world: World, location: Vec2, clock: f32, width: f32) {
     let r = region(world, location);
     let phase = if !(40. ..200.).contains(&clock) {
@@ -759,42 +792,60 @@ pub fn hud(world: World, location: Vec2, clock: f32, width: f32) {
     } else {
         "Midnight"
     };
-    let w = width.min(430.);
-    draw_rectangle(
-        15.,
-        16.,
-        w - 20.,
-        61.,
-        Color::new(0.013, 0.018, 0.049, 0.85),
-    );
-    draw_line(17., 17., w - 5., 17., 1., pigment(r, 0.76));
-    draw_text(r.name(), 27., 41., 23., WHITE);
-    draw_text(
-        format!("{phase}  /  End Atlas  /  PgDn Waystones  /  F10 Knowledge"),
-        27.,
-        62.,
-        15.,
-        pigment(r, 0.9),
+    let w = world_hud_width(width);
+    if w < 72. {
+        return;
+    }
+    let x = 15.;
+    let tone = pigment(r, 0.90);
+    let quiet = Color::new(0.73, 0.77, 0.92, 1.);
+    let room = w - 26.;
+    draw_rectangle(x, 16., w, 61., Color::new(0.016, 0.019, 0.043, 0.93));
+    draw_rectangle_lines(x, 16., w, 61., 1., pigment(r, 0.29));
+    draw_rectangle(x, 16., 2., 61., tone);
+    hud_text("AETHERIUM", x + 13., 31., room * 0.55, 13, tone);
+    let phase_width = measure_text(phase, None, 13, 1.).width;
+    if w >= 144. {
+        hud_text(
+            phase,
+            x + w - phase_width - 13.,
+            31.,
+            phase_width,
+            13,
+            quiet,
+        );
+    }
+    hud_text(r.name(), x + 13., 53., room, 23, WHITE);
+    hud_text(
+        if w >= 315. {
+            "End Atlas  /  PgDn Waystones  /  F10 Knowledge"
+        } else {
+            "End Atlas  /  PgDn Waystones"
+        },
+        x + 13.,
+        69.,
+        room,
+        13,
+        quiet,
     );
 }
 
 pub fn field_panel(sample: MotionField, enabled: bool, width: f32) {
     let x = 15.;
-    let w = width.min(430.) - 20.;
+    let w = world_hud_width(width);
+    if w < 72. {
+        return;
+    }
     let panel = if enabled { "ON" } else { "OFF" };
     let label = format!(
-        "Y Fields {panel}   |   Head: shade {:02.0}%   flow {:04.1} u/s",
+        "Y Fields {panel}  |  Shade {:02.0}%  /  Flow {:04.1} u/s",
         sample.shade * 100.,
         sample.flow.length()
     );
-    draw_rectangle(x, 76., w, 31., Color::new(0.013, 0.018, 0.049, 0.85));
-    draw_text(
-        &label,
-        x + 12.,
-        96.,
-        (w / 25.).clamp(7., 15.),
-        Color::new(0.74, 0.78, 0.98, 1.),
-    );
+    let quiet = Color::new(0.76, 0.81, 0.94, 1.);
+    draw_rectangle(x, 77., w, 30., Color::new(0.018, 0.023, 0.047, 0.93));
+    draw_rectangle_lines(x, 77., w, 30., 1., Color::new(0.38, 0.44, 0.62, 0.30));
+    hud_text(&label, x + 13., 96., w - 26., 14, quiet);
 }
 
 pub async fn capture(out: &std::path::Path) {

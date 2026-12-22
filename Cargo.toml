@@ -13,6 +13,7 @@ repository = "https://github.com/ShamelesAbyss/Noema"
 readme = "README.md"
 
 [dependencies]
+eidolith = { version = "=0.3.0", git = "https://github.com/ShamelesAbyss/EIDOLITH", rev = "1d0e71641841c39c2efc0eaaed67ca17fe3d1433" }
 noema-core = { path = "crates/noema-core" }
 macroquad = "0.4"
 cpal = "0.15"

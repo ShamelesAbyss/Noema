@@ -23,6 +23,8 @@ jobs:
           sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update -qq
           sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- install -y -qq pkg-config libasound2-dev
       - uses: Swatinem/rust-cache@v2
+      - name: Preserve the memorial dedication before merge
+        run: python scripts/verify_memorial_dedication.py
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy

@@ -1,6 +1,7 @@
 use crate::aeterna_audio::{Controls as AeternaControls, Soundscape};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample, Stream, StreamConfig};
+use eidolith::resonance_acoustics::AcousticPath;
 use noema_core::aetherium::echo::Strike;
 use noema_core::{Genome, SonicGenome, TimbreFamily};
 use rodio::Source;
@@ -41,6 +42,7 @@ enum AudioEvent {
     },
     Duet([VoiceSignal; 2]),
     Cathedral([Option<VoiceSignal>; 4]),
+    SpatialWaystone([Option<VoiceSignal>; 3], f32),
     ToneExchange([VoiceSignal; 3], Option<[VoiceSignal; 3]>),
     SetDroneMood {
         root_freq: f32,
@@ -313,6 +315,8 @@ struct Voice {
     fm_ratio: f32,
     noise_mix: f32,
     rng_state: u32,
+    lowpass_alpha: f32,
+    lowpass_sample: f32,
 }
 
 impl Default for Voice {
@@ -335,6 +339,8 @@ impl Default for Voice {
             fm_ratio: 2.0,
             noise_mix: 0.0,
             rng_state: 0x9E37_79B9,
+            lowpass_alpha: 1.0,
+            lowpass_sample: 0.0,
         }
     }
 }
@@ -344,6 +350,8 @@ impl Voice {
         let sr = rate as f32;
         self.active = true;
         self.protected_turn = false;
+        self.lowpass_alpha = 1.0;
+        self.lowpass_sample = 0.0;
         // Longest legitimate turn = 368 ms call + 225 ms pause + 368 ms reply.
         // Bound scheduling without collapsing separate notes in a slow answer.
         self.delay_frames = rate.saturating_mul(u32::from(signal.delay_ms.min(1000))) / 1000;
@@ -430,11 +438,22 @@ impl TactileSynthSource {
     }
 
     fn start_transient(&mut self, signal: VoiceSignal) {
+        self.start_filtered_transient(signal, 1.0);
+    }
+
+    fn start_filtered_transient(&mut self, signal: VoiceSignal, brightness: f32) {
         if let Some(i) = (0..self.voices.len())
             .map(|offset| (self.next_voice + offset) % self.voices.len())
             .find(|&i| !self.voices[i].active || !self.voices[i].protected_turn)
         {
             self.voices[i].start(self.sample_rate, signal);
+            if brightness < 1.0 {
+                // Translate the dimensionless RESONANCE brightness into a
+                // sample-rate-independent one-pole cutoff for this voice only.
+                let cutoff_hz = 350.0 + 7_650.0 * brightness * brightness;
+                self.voices[i].lowpass_alpha =
+                    1.0 - (-std::f32::consts::TAU * cutoff_hz / self.sample_rate as f32).exp();
+            }
             self.next_voice = (i + 1) % self.voices.len();
         }
     }
@@ -524,6 +543,11 @@ impl TactileSynthSource {
                     self.start_transient(signal);
                 }
             }
+            AudioEvent::SpatialWaystone(voices, brightness) => {
+                for signal in voices.into_iter().flatten() {
+                    self.start_filtered_transient(signal, brightness);
+                }
+            }
             AudioEvent::ToneExchange(call, reply) => self.start_exchange(call, reply),
             AudioEvent::SetDroneMood {
                 root_freq,
@@ -602,6 +626,12 @@ impl TactileSynthSource {
             let sample = (tone * (1.0 - v.noise_mix * 0.45) + white * v.noise_mix * v.env.powi(2))
                 * v.env
                 * v.amp;
+            let sample = if v.lowpass_alpha < 1.0 {
+                v.lowpass_sample += v.lowpass_alpha * (sample - v.lowpass_sample);
+                v.lowpass_sample
+            } else {
+                sample
+            };
             let angle = (v.pan + 1.0) * 0.25 * std::f32::consts::PI;
             mix_l += sample * angle.cos();
             mix_r += sample * angle.sin();
@@ -947,6 +977,7 @@ impl SoundEngine {
         pitch: usize,
         pan: f32,
         is_return: bool,
+        path: Option<AcousticPath>,
     ) {
         use crate::aetherium::waymarks::Encounter;
         let kind = match experience {
@@ -954,7 +985,14 @@ impl SoundEngine {
             Encounter::Neutral => NodeSoundKind::SpineChamber,
             Encounter::Strain => NodeSoundKind::TentacleBead,
         };
-        self.play_genome_sound(kind, sonic, pitch, pan, if is_return { 0.27 } else { 0.34 });
+        self.play_spatial_waystone(
+            kind,
+            sonic,
+            pitch,
+            pan,
+            if is_return { 0.27 } else { 0.34 },
+            path,
+        );
     }
 
     pub fn play_genome_sound(
@@ -964,6 +1002,18 @@ impl SoundEngine {
         pitch_idx: usize,
         pan: f32,
         intensity: f32,
+    ) {
+        self.play_spatial_waystone(kind, sonic, pitch_idx, pan, intensity, None);
+    }
+
+    pub(crate) fn play_spatial_waystone(
+        &self,
+        kind: NodeSoundKind,
+        sonic: &SonicGenome,
+        pitch_idx: usize,
+        pan: f32,
+        intensity: f32,
+        path: Option<AcousticPath>,
     ) {
         if self.muted || self.master_volume <= 0.001 {
             return;
@@ -1092,7 +1142,7 @@ impl SoundEngine {
         };
 
         if let Some(tx) = &self.tx {
-            let submitted = tx.try_send(AudioEvent::TriggerVoice {
+            let signal = VoiceSignal {
                 freq: f_start,
                 freq_end: f_end,
                 pan,
@@ -1101,7 +1151,22 @@ impl SoundEngine {
                 fm_index: fm_idx,
                 fm_ratio: mod_ratio,
                 noise_mix: noise,
-            });
+                delay_ms: 0,
+            };
+            let event = match path {
+                Some(p) => spatial_waystone_event(signal, p),
+                None => AudioEvent::TriggerVoice {
+                    freq: signal.freq,
+                    freq_end: signal.freq_end,
+                    pan: signal.pan,
+                    amplitude: signal.amplitude,
+                    decay_sec: signal.decay_sec,
+                    fm_index: signal.fm_index,
+                    fm_ratio: signal.fm_ratio,
+                    noise_mix: signal.noise_mix,
+                },
+            };
+            let submitted = tx.try_send(event);
             // Keep the original contact percussion even if the softer pitched voice is dropped.
             if submitted.is_ok() && matches!(kind, NodeSoundKind::Footstep) {
                 let _ = tx.try_send(gait_voice(sonic, pitch_idx, pan, intensity));
@@ -1204,6 +1269,37 @@ impl SoundEngine {
             });
         }
     }
+}
+
+/// Keep the genetic voice's exact pitch, ratios, and direct envelope. The
+/// engine path drives gain, stereo position, a low-pass, and two bounded
+/// early reflections through the existing voice pool (one queue item).
+fn spatial_waystone_event(signal: VoiceSignal, path: AcousticPath) -> AudioEvent {
+    let pan = finite_clamp(path.pan, -1., 1., 0.);
+    let gain = finite_clamp(path.occlusion_gain, 0.04, 1., 1.);
+    let brightness = finite_clamp(path.brightness, 0.08, 1., 1.);
+    let enclosure = finite_clamp(path.enclosure, 0., 1., 0.);
+    let direct = VoiceSignal {
+        pan: (pan * 0.68 + signal.pan * 0.32).clamp(-0.95, 0.95),
+        amplitude: signal.amplitude * gain,
+        ..signal
+    };
+    let mut voices = [Some(direct), None, None];
+    if enclosure > 0.02 {
+        for (dst, offset, delay_ms, weight) in [
+            (1, -0.24, 55 + (enclosure * 32.) as u16, 0.21),
+            (2, 0.24, 113 + (enclosure * 56.) as u16, 0.13),
+        ] {
+            voices[dst] = Some(VoiceSignal {
+                pan: (direct.pan + offset).clamp(-0.95, 0.95),
+                amplitude: direct.amplitude * weight * enclosure,
+                decay_sec: direct.decay_sec * 0.76,
+                delay_ms,
+                ..direct
+            });
+        }
+    }
+    AudioEvent::SpatialWaystone(voices, brightness)
 }
 
 fn cathedral_event(sonic: &SonicGenome, strike: Strike) -> AudioEvent {
@@ -1864,6 +1960,73 @@ mod tests {
         ];
         assert_eq!(seen, expected);
         assert!((0.01..0.48).contains(&room_peak));
+    }
+
+    #[test]
+    fn resonance_waystone_preserves_pitch_and_emits_bounded_native_reflections() {
+        use eidolith::{
+            resonance_acoustics::trace_acoustic_path,
+            worldforge::cosmogenesis::materials::CosmoMatter,
+        };
+        let open = trace_acoustic_path(2, 0, -6, 0, |_, _| CosmoMatter::Air);
+        let canopy = trace_acoustic_path(2, 0, -6, 0, |x, y| {
+            if (0..=3).contains(&x) && (-3..=3).contains(&y) {
+                CosmoMatter::Timber
+            } else {
+                CosmoMatter::Air
+            }
+        });
+        let signal = VoiceSignal {
+            freq: 370.,
+            freq_end: 350.,
+            pan: 0.55,
+            amplitude: 0.11,
+            decay_sec: 0.055,
+            fm_index: 1.4,
+            fm_ratio: 2.0,
+            noise_mix: 0.018,
+            delay_ms: 0,
+        };
+        let dry = spatial_waystone_event(signal, open);
+        let wet = spatial_waystone_event(signal, canopy);
+        let AudioEvent::SpatialWaystone(voices, brightness) = wet else {
+            panic!("expected a spatial waystone packet");
+        };
+        let [Some(direct), Some(first), Some(second)] = voices else {
+            panic!("expected exactly two reflections inside the canopy");
+        };
+        assert_eq!(direct.freq, signal.freq);
+        assert_eq!(direct.freq_end, signal.freq_end);
+        assert_eq!(direct.fm_ratio, signal.fm_ratio);
+        assert!(brightness < 1.);
+        assert!(direct.pan > 0. && direct.amplitude < signal.amplitude);
+        assert!(first.delay_ms > 0 && second.delay_ms > first.delay_ms);
+        assert!(direct.amplitude + first.amplitude + second.amplitude < 0.15);
+
+        let render = |evt| {
+            let (tx, rx) = mpsc::sync_channel(1);
+            let (_mood, moods) = mpsc::sync_channel(1);
+            let mut synth = TactileSynthSource::new(rx, moods, false, 0.78);
+            synth.drone_root = 0.;
+            tx.try_send(evt).expect("empty spatial note queue");
+            let mut onset = 0_f32;
+            let mut reflections = 0_f32;
+            for frame in 0..9_000 {
+                let (l, r) = synth.synthesize_stereo_frame();
+                assert!(l.is_finite() && r.is_finite());
+                let peak = l.abs().max(r.abs());
+                if frame < 2_000 {
+                    onset = onset.max(peak);
+                } else if frame > 3_950 {
+                    reflections = reflections.max(peak);
+                }
+            }
+            (onset, reflections)
+        };
+        let (dry_onset, dry_tail) = render(dry);
+        let (wet_onset, wet_tail) = render(wet);
+        assert!(0. < wet_onset && wet_onset < dry_onset);
+        assert!(wet_tail > dry_tail + 0.000_1);
     }
 
     fn voice_freq(event: AudioEvent) -> f32 {

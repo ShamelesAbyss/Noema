@@ -180,13 +180,10 @@ jobs:
           git fetch origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           test -s ".github/releases/${tag}.md"
+          python scripts/verify_memorial_dedication.py
           python - <<'PY'
-          import hashlib, json, os
+          import json, os
           from pathlib import Path
-          marker = b"## In Loving Memory of Ashlan Haley Rapponotti"
-          readme = Path("README.md").read_bytes()
-          assert readme.count(marker) == 1
-          assert hashlib.sha256(readme[readme.index(marker):]).hexdigest() == "8b08fab48d624cf645e50f0b0608131b971b5297913e2a86d2bc3fb3aaf83869"
           assert json.loads(Path("extension/manifest.json").read_bytes())["version"] == os.environ["RELEASE_TAG"][1:]
           PY
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

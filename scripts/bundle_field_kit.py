@@ -8,6 +8,8 @@ from pathlib import Path, PurePosixPath
 import tarfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from eidolith_attribution import attribution_files
+
 OS_NAMES = ("Linux", "Windows")
 FOLDER = "field-kit"
 SAMPLES = {
@@ -92,7 +94,7 @@ def relative(name):
     return p
 
 
-def windows_bundle(path, payload):
+def windows_bundle(path, payload, attribution):
     tmp = path.with_name(path.name + ".bundling")
     with ZipFile(path) as src, ZipFile(tmp, "w", ZIP_DEFLATED) as dst:
         names = set()
@@ -106,6 +108,9 @@ def windows_bundle(path, payload):
             dst.writestr(name, data)
     with ZipFile(tmp) as check:
         need(check.testzip() is None and check.read("noema.exe") == executable, "Windows integrity")
+        for name, data in attribution.items():
+            need(name in check.namelist() and check.read(name) == data,
+                 f"Windows archive missing exact EIDOLITH attribution: {name}")
         need({n for n in check.namelist() if n.startswith(f"{FOLDER}/")} == set(payload),
              "Incomplete Windows field kit")
         for name, data in payload.items():
@@ -113,7 +118,7 @@ def windows_bundle(path, payload):
     return tmp
 
 
-def linux_bundle(path, payload):
+def linux_bundle(path, payload, attribution):
     tmp = path.with_name(path.name + ".bundling")
     with tarfile.open(path) as src, tmp.open("wb") as file, \
          gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as compressed, \
@@ -141,6 +146,10 @@ def linux_bundle(path, payload):
     with tarfile.open(tmp) as check:
         need(check.getmember(exe.name).mode == exe.mode, "Executable mode changed")
         need(check.extractfile(exe.name).read() == original, "Executable bytes changed")
+        for name, data in attribution.items():
+            need(prefix + name in check.getnames() and
+                 check.extractfile(prefix + name).read() == data,
+                 f"Linux archive missing exact EIDOLITH attribution: {name}")
         need({n for n in check.getnames() if n.startswith(prefix + FOLDER + "/")} ==
              {prefix + n for n in payload}, "Incomplete Linux field kit")
         for name, data in payload.items():
@@ -153,7 +162,11 @@ def main(evidence, dist, version, require_launch):
     payload = collect(evidence, require_launch)
     windows = dist / f"NOEMA-{version}-windows-x64.zip"
     linux = dist / f"NOEMA-{version}-linux-x64.tar.gz"
-    staged = [(windows_bundle(windows, payload), windows), (linux_bundle(linux, payload), linux)]
+    attribution = attribution_files() if require_launch else {}
+    staged = [
+        (windows_bundle(windows, payload, attribution), windows),
+        (linux_bundle(linux, payload, attribution), linux),
+    ]
     for tmp, path in staged:
         tmp.replace(path)
         path.with_name(path.name + ".sha256").write_text(

@@ -7,6 +7,7 @@ mod chart;
 mod chorus_study;
 mod circuit_scope;
 mod creature;
+mod grove_nursery;
 mod individual;
 mod lexicon;
 mod live_frame_study;
@@ -21,6 +22,7 @@ mod refrain;
 mod region_sound;
 mod render;
 mod sound_scope;
+mod terrain_acoustics;
 mod thresholds;
 mod trail;
 mod visual;
@@ -93,6 +95,14 @@ fn window_conf() -> Conf {
 fn main() {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("--licenses") => {
+            print!(
+                "{}{}",
+                include_str!("../third-party/eidolith/ATTRIBUTION.md"),
+                include_str!("../third-party/eidolith/LICENSE"),
+            );
+            return;
+        }
         Some("--verify-waystone-chorus") => {
             let dir =
                 std::path::PathBuf::from(args.next().expect("Supply a new evidence directory"));
@@ -508,6 +518,19 @@ async fn run_desktop() {
         std::fs::create_dir(&out).expect("Create isolated live frame evidence directory");
         (out, population)
     });
+    let nursery_root = if subcommand.as_deref() == Some("--symbiogenesis-nursery") {
+        let path = std::path::PathBuf::from(
+            args.next()
+                .expect("Supply a dedicated directory for the isolated grove nursery"),
+        );
+        assert!(
+            args.next().is_none(),
+            "Supply exactly one nursery directory"
+        );
+        Some(grove_nursery::isolated_root(&path).expect("Open isolated grove nursery data"))
+    } else {
+        None
+    };
     let capture_demo_dir = parse_capture_demo_arg();
     if let Some(dir) = &capture_demo_dir {
         std::fs::create_dir_all(dir).expect("Set up native capture");
@@ -517,6 +540,7 @@ async fn run_desktop() {
         )
         .expect("Record packaged executable version");
     }
+    let nursery_enabled = nursery_root.is_some();
     let store = capture_demo_dir
         .as_ref()
         .map_or_else(PersistenceStore::new, |dir| {
@@ -528,6 +552,7 @@ async fn run_desktop() {
     let store = study_case.as_ref().map_or(store, |(dir, _)| {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
+    let store = nursery_root.map_or(store, PersistenceStore::with_root);
     let study_population = study_case.as_ref().map(|(_, population)| *population);
     let mut live_study =
         study_case.map(|(dir, _)| live_frame_study::Study::new(dir, background_batch_study));
@@ -651,6 +676,7 @@ async fn run_desktop() {
     let mut atlas_recorder = aetherium::history::Recorder::default();
     let mut cathedral_trace: Option<(noema_core::aetherium::echo::Strike, f32)> = None;
     let mut forest = aetherium::forest::Forest::from_trail(aetherium, &trail);
+    let mut nursery = grove_nursery::GroveNursery::default();
     let mut stone_route: Option<(u64, Vec2, f32)> = None;
     let mut stone_press = false;
 
@@ -668,7 +694,11 @@ async fn run_desktop() {
     let mut show_lineage = false;
     let mut show_settings = false;
     let mut thresholds = None::<thresholds::Directory>;
-    let mut toast_message = String::from("Welcome to Aetherium | F10 opens Thresholds");
+    let mut toast_message = String::from(if nursery_enabled {
+        "Grove nursery enabled | Guide two mature companions beneath a Genesis Grove canopy."
+    } else {
+        "Welcome to Aetherium | F10 opens Thresholds"
+    });
     let mut first_launch_frames = 0;
     let mut first_launch_previous_clock = None;
     let mut first_launch_last_dispatch = false;
@@ -678,6 +708,9 @@ async fn run_desktop() {
     macroquad::input::prevent_quit();
 
     loop {
+        if !world_mode || garden.is_some() || memory_room.is_some() {
+            nursery.pause();
+        }
         let closing = macroquad::input::is_quit_requested();
         if closing {
             store.drain_autosave();
@@ -2035,12 +2068,19 @@ async fn run_desktop() {
                     if let Some(c) = crawlers.iter().find(|c| c.voice_id() == id) {
                         let pan = ((site.position.x - cam_target.x) / camera_half_w.max(1.))
                             .clamp(-1., 1.);
-                        audio.play_genome_sound(
+                        let path = terrain_acoustics::waystone_path(
+                            aetherium,
+                            &shelters,
+                            creature::to_core(site.position),
+                            creature::to_core(cam_target),
+                        );
+                        audio.play_spatial_waystone(
                             audio::NodeSoundKind::SpineChamber,
                             &c.genome.sonic,
                             (site.id % 7) as usize,
                             pan,
                             0.34,
+                            path,
                         );
                         last_survey = Some((c.display_name(), site.title.clone()));
                     }
@@ -2103,6 +2143,12 @@ async fn run_desktop() {
                                 (site.id % 7) as usize,
                                 pan,
                                 visits > 1,
+                                terrain_acoustics::waystone_path(
+                                    aetherium,
+                                    &shelters,
+                                    creature::to_core(site.position),
+                                    creature::to_core(cam_target),
+                                ),
                             );
                         }
                         response = Some(format!(
@@ -2142,6 +2188,35 @@ async fn run_desktop() {
             cam_target,
             camera_half_w,
         );
+
+        if nursery_enabled
+            && world_mode
+            && !world_memory.field_disabled
+            && storage_warning.is_none()
+            && world_warning.is_none()
+        {
+            if let Some(child) = nursery.observe(
+                dt,
+                &crawlers,
+                &shelters,
+                settings.max_organisms,
+                &collection,
+            ) {
+                toast_message = format!("{} emerged in the Genesis Groves.", child.display_name());
+                grove_nursery::retain_family(&mut collection, &crawlers, &child);
+                crawlers.push(child);
+                toast_timer = 4.;
+                persist_now(
+                    &store,
+                    &crawlers,
+                    &collection,
+                    &settings,
+                    &mut storage_warning,
+                );
+            }
+        } else {
+            nursery.pause();
+        }
 
         if world_mode && capture_demo_dir.is_none() {
             let alt = is_key_down(KeyCode::LeftAlt) || is_key_down(KeyCode::RightAlt);
@@ -2316,6 +2391,9 @@ async fn run_desktop() {
         }
         if world_mode {
             forest.draw(view, world_memory.clock, &world_memory);
+            if nursery_enabled {
+                nursery.draw();
+            }
             if let Some((strike, age)) = cathedral_trace {
                 aetherium::echo::draw(strike, age);
             }

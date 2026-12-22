@@ -1530,6 +1530,81 @@ mod tests {
     }
 
     #[test]
+    fn legacy_world_autosave_reopens_without_changing_dna_or_garden_preferences() {
+        let (store, dir) = isolated_store("symbiogenesis-legacy-roundtrip");
+        let world_path = dir.join("aetherium-v1.json");
+        let legacy_world =
+            br#"{"schema":1,"seed":37,"clock":17.25,"visited":3,"field_disabled":true}"#;
+        fs::write(&world_path, legacy_world).unwrap();
+
+        let bundle = specimen(0x5359_4d42_494f);
+        let legacy_collection = SavedCollection {
+            specimens: vec![bundle.clone()],
+            active_sanctuary: vec![bundle.clone().into(), bundle.clone().into()],
+        };
+        let legacy_collection_bytes = serde_json::to_vec_pretty(&legacy_collection).unwrap();
+        fs::write(store.collection_path(), &legacy_collection_bytes).unwrap();
+        let export_path = store.export_bundle(&bundle).unwrap();
+        let export_bytes = fs::read(&export_path).unwrap();
+
+        // This synthetic setting changes only local presentation, never a real memorial.
+        let settings = AppSettings {
+            muted: true,
+            garden: crate::aeterna::GardenSettings {
+                reduced_motion: true,
+                weather: crate::aeterna_audio::Weather::Rain,
+                ..Default::default()
+            },
+            ..AppSettings::default()
+        };
+        store.save_settings(&settings).unwrap();
+        let settings_path = dir.join("settings.json");
+        let settings_bytes = fs::read(&settings_path).unwrap();
+
+        let mut world = store.load_aetherium().unwrap();
+        let collection = store.load_collection().unwrap();
+        assert_eq!(fs::read(&world_path).unwrap(), legacy_world);
+        assert_eq!(
+            fs::read(store.collection_path()).unwrap(),
+            legacy_collection_bytes
+        );
+        let ids: Vec<_> = collection
+            .active_sanctuary
+            .iter()
+            .map(|active| active.individual_id.unwrap())
+            .collect();
+        assert_ne!(ids[0], ids[1]);
+
+        world.advance(0.02);
+        assert!(world.record_site(907));
+        assert!(store
+            .try_autosave(Some(&world), || collection, &settings)
+            .unwrap());
+        store.drain_autosave();
+        let receipt = store.poll_autosave().unwrap();
+        assert!(receipt.world_error.is_none() && receipt.storage_result.is_ok());
+
+        let reopened = PersistenceStore::with_root(dir.clone());
+        let reopened_world = reopened.load_aetherium().unwrap();
+        assert_eq!(reopened_world.seed, 37);
+        assert_eq!(reopened_world.clock, world.clock);
+        assert!(reopened_world.field_disabled && reopened_world.has_site(907));
+        assert_eq!(serde_json::to_value(&reopened_world).unwrap()["visited"], 3);
+        assert_eq!(fs::read(reopened.aetherium_backup()).unwrap(), legacy_world);
+        let reopened_collection = reopened.load_collection().unwrap();
+        assert_eq!(reopened_collection.specimens, vec![bundle.clone()]);
+        assert_eq!(reopened_collection.active_sanctuary.len(), 2);
+        for (active, id) in reopened_collection.active_sanctuary.iter().zip(ids) {
+            assert_eq!(active.bundle, bundle);
+            assert_eq!(active.individual_id, Some(id));
+        }
+        assert_eq!(fs::read(&export_path).unwrap(), export_bytes);
+        assert_eq!(fs::read(&settings_path).unwrap(), settings_bytes);
+        assert_eq!(reopened.load_settings(), settings);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn experience_versions_are_read_only_and_do_not_touch_saved_dna() {
         let (store, dir) = isolated_store("experience");
         let g = noema_core::microfauna::Form::Ant.generate(51);

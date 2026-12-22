@@ -4,6 +4,7 @@ precision highp float;
 varying vec2 world;
 uniform vec4 Geography;
 uniform vec4 Lighting;
+uniform sampler2D EngineAtlas;
 
 float hash(vec2 p) {
     p = fract(p * vec2(123.34, 419.87));
@@ -47,28 +48,60 @@ void main() {
                 length(bent-vec2(1320.,1240.)),length(bent-vec2(1450.,-1100.)));
     vec4 w=exp(-.0024*ds);
     w/=dot(w,vec4(1.));
-    vec3 amber=vec3(.49,.27,.14), jade=vec3(.04,.29,.25);
-    vec3 violet=vec3(.26,.14,.34), ruby=vec3(.31,.075,.12);
+    // Chromatic region weights are intentionally shared across detail tiers.
+    // Material, water and atmospheric layers are read-only presentation.
+    vec3 amber=vec3(.65,.34,.15), jade=vec3(.05,.45,.31);
+    vec3 violet=vec3(.40,.20,.55), ruby=vec3(.47,.105,.18);
     vec3 dye=w.x*jade+w.y*violet+w.z*ruby+w.w*amber;
     float ridge=1.0-abs(2.0*fract(n*5.0+n2*.62)-1.0);
-    float relief=.05+.16*n*n+.10*pow(ridge,12.0);
-    vec3 color=vec3(.013,.017,.035)+dye*(relief*(.62+day*.42));
-    float detail=Geography.w > 0.0 ? veins(bent*.021) : 0.0;
-    color+=dye*detail*(.033+.16*w.z)*n2*Geography.w;
+    float strata=pow(ridge,10.0);
+    float relief=.06+.20*n*n+.12*strata;
+    vec3 sky=mix(vec3(.015,.023,.060),vec3(.035,.045,.073),day);
+    vec3 color=sky+dye*(relief*(.64+day*.50));
+    if (Geography.w > 0.0) {
+        float faceting=veins(bent*.021);
+        float crystalline=dot(w,vec4(.044,.24,.125,.21));
+        vec3 facets=mix(dye,vec3(.63,.54,.88),w.y*.42+w.w*.15);
+        color+=facets*faceting*crystalline*(.29+.71*n2);
+        // Bioluminescent islands favor the jade region; no hard region seams.
+        float bloom=smoothstep(.63,.88,n2)*smoothstep(.38,.68,n);
+        color+=vec3(.027,.20,.13)*bloom*w.x*(.70+.30*(1.0-day));
+        color+=hash(floor(p*1.1))*.011;
+    }
     float mist=smoothstep(.40,.91,grain(bent*.002+vec2(z*.012,-z*.009)));
-    color+=mist*dye*(.065+.046*day);
-    float water=1.0-smoothstep(.82,1.07,d+(n2-.5)*.24);
+    vec3 mist_tone=mix(vec3(.071,.109,.20),dye,.47);
+    color+=mist*mist_tone*(.16+.16*day);
+
+    // When a generated EIDOLITH atlas is available, couple dry-surface
+    // illumination and soil moisture to the existing, top-down presentation.
+    // The classic shader remains the fallback; no terrain collisions change.
+    if (Lighting.w > 0.0 && Lighting.z > 0.0) {
+        vec2 atlas_uv=clamp(world/(2.0*Lighting.z)+vec2(0.5),0.0,1.0);
+        vec4 engine=texture2D(EngineAtlas,atlas_uv);
+        float hydrated=clamp(engine.a,0.0,1.0);
+        vec3 surface=engine.rgb*(.21+.15*day+.26*hydrated);
+        surface+=vec3(.014,.038,.063)*mist*hydrated;
+        color=mix(color,surface,.18+.12*hydrated);
+    }
+
+    // Base river position and width still follow the core world model.
+    float bank_distance=d+(n2-.5)*.18;
+    float water=1.0-smoothstep(.82,1.07,bank_distance);
     float ripple=pow(.5+.5*sin(p.x*.037+(p.y-r)*.046-2.4*z+11.0*n),7.);
-    float fine=pow(.5+.5*sin((p.y-r)*.13+7.0*n2-p.x*.024+z*2.3),6.);
-    float streak=pow(grain(vec2(p.x*.03-z*.56,(p.y-r)*.094)),11.);
-    vec3 deep=mix(vec3(.027,.036,.12),vec3(.066,.25,.36),.36+.54*n);
-    vec3 water_color=deep+ripple*vec3(.06,.13,.18)+fine*vec3(.015,.07,.14)
-                     +streak*vec3(.43,.75,.8);
-    color=mix(color,water_color,water*.91);
-    float shore=exp(-24.0*abs(d-.99+(n2-.5)*.18));
-    color+=shore*vec3(.035,.16,.19)*(.3+.7*n2);
+    float fine=0.0, streak=0.0;
+    if (Geography.w > 0.0) {
+        fine=pow(.5+.5*sin((p.y-r)*.13+7.0*n2-p.x*.024+z*2.3),6.);
+        streak=pow(grain(vec2(p.x*.03-z*.56,(p.y-r)*.094)),11.);
+    }
+    vec3 deep=mix(vec3(.012,.029,.092),vec3(.034,.178,.25),.30+.58*n);
+    vec3 water_color=deep+ripple*vec3(.029,.094,.13)+fine*vec3(.012,.079,.096)
+                     +streak*vec3(.27,.58,.61);
+    color=mix(color,water_color,water*.96);
+    float littoral=exp(-13.0*abs(bank_distance-.95));
+    float shore=exp(-29.0*abs(bank_distance-.99));
+    color+=littoral*vec3(.013,.075,.073)*(.34+.66*n);
+    color+=shore*vec3(.028,.105,.11)*(.34+.66*n2);
     float fan=exp(-ds.w*.0015);
-    color+=fan*fan*vec3(.12,.067,.145)*(0.37+.39*n);
-    color+=hash(floor(p*1.1))*.013;
+    color+=fan*fan*vec3(.15,.075,.13)*(.34+.4*n);
     gl_FragColor=vec4(color,1.);
 }
