@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: noema-android-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   package-android:
@@ -95,7 +95,8 @@ jobs:
             --capture-cert > "$out/android-apk-verification.json"
       - name: Launch the shared native core and tap into Aetherium
         if: matrix.abi == 'x86_64'
-        run: bash android/verify-emulator.sh
+        timeout-minutes: 9
+        run: timeout --signal=TERM --kill-after=10s 7m bash android/verify-emulator.sh
       - uses: actions/upload-artifact@v4
         if: matrix.abi == 'arm64-v8a'
         with:

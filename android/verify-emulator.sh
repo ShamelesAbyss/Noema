@@ -9,14 +9,14 @@ sdk="$ANDROID_HOME"
 export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
 logs="$out/emulator.log"
 system_image='system-images;android-35;google_apis;x86_64'
-printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force --name noema-ci --package "$system_image"
+printf 'no\n' | timeout 45 "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force --name noema-ci --package "$system_image"
 emulator -accel-check
 emulator -avd noema-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$logs" 2>&1 &
 emulator_pid=$!
 cleanup() {
-  adb exec-out screencap -p > "$out/last-screen.png" 2>/dev/null || true
-  adb logcat -d -s AndroidRuntime SAPP libc DEBUG > "$out/native-log.txt" 2>&1 || true
-  adb emu kill >/dev/null 2>&1 || true
+  timeout 12 adb exec-out screencap -p > "$out/last-screen.png" 2>/dev/null || true
+  timeout 12 adb logcat -d -s AndroidRuntime SAPP libc DEBUG > "$out/native-log.txt" 2>&1 || true
+  timeout 10 adb emu kill >/dev/null 2>&1 || true
   kill "$emulator_pid" 2>/dev/null || true
 }
 trap cleanup EXIT
