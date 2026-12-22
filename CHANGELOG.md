@@ -2,6 +2,13 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.19.0] — SYMBIOGENESIS · First Canopy
+
+- Pin EIDOLITH v0.3.0 and use its seeded climate atlas for live AETHERIUM terrain shading, richer materials, and twilight lighting.
+- Add three original ambient fauna and route selected waystone notes through terrain-aware acoustics without replacing creature synthesis.
+- Add an opt-in grove nursery with an isolated data directory and persistent family records.
+- Exercise saves, the memorial dedication, the Chromium extension, and native captures in CI; include the engine attribution in desktop packages.
+
 ## [0.18.0] — AETERNA · Waystone Chorus
 
 - Let a favorable return sound a three-note invitation in the visitor’s inherited voice, with the ordinary chamber response and shared turn budget.

@@ -16,9 +16,9 @@ concurrency:
 
 jobs:
   intent:
-    # Permit the reviewed Waystone Chorus merge to create exactly its own tag.
+    # Permit the reviewed First Canopy merge to create exactly its own tag.
     # Later main pushes never publish automatically. Explicit version tags remain supported.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == 'f7c695c1ef30e7b27ab4754c26b75fb9fa47f178')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == '25322f334a014a3678454fb952d89d60fcef7a67')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -32,7 +32,7 @@ jobs:
             test "$GITHUB_REF_NAME" = "$tag"
           else
             test "$GITHUB_REF" = refs/heads/main
-            test "$tag" = v0.18.0
+            test "$tag" = v0.19.0
           fi
           test -s ".github/releases/$tag.md"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
