@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.20.0] — SYMBIOGENESIS · Frontier Atlas
+
+- Move EIDOLITH climate-atlas preparation off the desktop frame thread. Keep one worker and bind only the current world's result.
+- Add an opt-in headless Frontier survey that exports a deterministic synthetic world's terrain, habitat districts, borders, and provenance.
+- Verify the actual Windows and Linux executables produce repeatable output, refuse existing directories, and leave app profile data untouched.
+
 ## [0.19.0] — SYMBIOGENESIS · First Canopy
 
 - Pin EIDOLITH v0.3.0 and use its seeded climate atlas for live AETHERIUM terrain shading, richer materials, and twilight lighting.
