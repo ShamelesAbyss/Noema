@@ -51,7 +51,7 @@ def point(receipt, name):
 
 def verify_capture(capture, network=False):
     stem = "frontier-network" if network else "frontier"
-    schema = "noema.frontier.network.play.v1" if network else "noema.frontier.play.v1"
+    schema = "noema.frontier.network.play.v2" if network else "noema.frontier.play.v1"
     receipt = json.loads((capture / f"{stem}.json").read_bytes())
     require(receipt["schema"] == schema and receipt["seed"] == 41,
             "Unexpected Frontier route or nonstandard fixture seed")
@@ -68,15 +68,43 @@ def verify_capture(capture, network=False):
 
     if network:
         crossings, settled = receipt["world_crossings"], receipt["settled_world_id"]
-        require(type(crossings) is int and crossings == 2 and type(settled) is int and settled == 0,
+        require(type(crossings) is int and crossings == 4 and type(settled) is int and settled == 0,
                 "Frontier network did not complete a round trip")
         require(receipt["home_topology_restored"] is True and
                 receipt["district_isolation_verified"] is True,
                 "Frontier network did not preserve each world's topology and districts")
-        before, returned, away = (receipt[name] for name in
-                                  ("home_districts_before", "home_districts_return", "away_districts"))
-        require(all(type(n) is int and n > 0 for n in (before, returned, away)) and before == returned,
-                "World crossing lost the home district ledger")
+        legs = receipt["legs"]
+        require(isinstance(legs, list) and len(legs) == crossings,
+                "Frontier round trip lacks individual crossing evidence")
+        expected = ((0, 1), (1, 2), (2, 1), (1, 0))
+        saved = [set(), set(), set()]
+        for index, (leg, (source, destination)) in enumerate(zip(legs, expected)):
+            require((leg["from"], leg["to"]) == (source, destination),
+                    f"Unexpected Frontier crossing at leg {index + 1}")
+            start = point(leg, "approach_start")
+            departure = point(leg, "departure")
+            arrival = point(leg, "arrival")
+            reciprocal = point(leg, "reciprocal_gate")
+            require(arrival == reciprocal, f"Leg {index + 1} missed the reciprocal gate")
+            if index in (0, 1, 3):
+                minimum = 32 if index == 0 else 640
+                require(math.dist(start, departure) > minimum,
+                        f"Leg {index + 1} lacked a substantial scout approach")
+            require(leg["material_extent"] == list(atlas) and
+                    type(leg["material_distinct_count"]) is int and
+                    1 < leg["material_distinct_count"] <= atlas[0] * atlas[1],
+                    f"Leg {index + 1} lacks a detailed world atlas")
+            accounted = []
+            for name in ("departed_districts", "arrived_districts"):
+                values = leg[name]
+                require(isinstance(values, list) and
+                        all(type(n) is int and 0 < n <= 64 * 48 for n in values) and
+                        values == sorted(set(values)), f"Invalid world district ledger for {name}")
+                accounted.append(set(values))
+            departed, arrived = accounted
+            require(departed and saved[source] <= departed and arrived == saved[destination],
+                    f"World crossing lost or mixed a district ledger on leg {index + 1}")
+            saved[source] = departed
     else:
         require(receipt["fixed_ticks"] == 360, "Frontier fixture did not finish all simulation ticks")
         start, end = point(receipt, "start"), point(receipt, "end")
@@ -91,6 +119,42 @@ def verify_capture(capture, network=False):
     width, height = png_extent(png)
     require(width >= 480 and height >= 320 and [width, height] == [receipt["width"], receipt["height"]],
             "Frontier image does not match the reported desktop viewport")
+    return png, {**receipt, "png_sha256": hashlib.sha256(png).hexdigest()}
+
+
+def verify_life_capture(capture):
+    receipt = json.loads((capture / "frontier-life.json").read_bytes())
+    require(receipt["schema"] == "noema.frontier.life.play.v1" and
+            receipt["seed"] == 41 and receipt["fixed_ticks"] == 360,
+            "Unexpected Frontier life fixture")
+    require(receipt["network_disabled"] is True and receipt["normal_store_opened"] is False and
+            receipt["audio_device_opened"] is False and
+            type(receipt["audio_callback_count"]) is int and receipt["audio_callback_count"] == 0,
+            "Life fixture must stay offline, isolated and silent")
+    def bounded(key, lo, hi):
+        value = receipt[key]
+        require(type(value) is int and lo <= value <= hi, f"Invalid life fixture {key}")
+        return value
+    require(receipt["resident_cap"] == 8 and receipt["plot_cap"] == 9,
+            "Unexpected Frontier life resource bounds")
+    count = bounded("resident_count", 4, 8)
+    bounded("cached_plots", 1, 9)
+    bounded("district", 1, 64 * 48)
+    require(receipt["terrain_anchor_verified"] is True and
+            isinstance(receipt["habitat"], str) and bool(receipt["habitat"]),
+            "Resident positions were not tied to actual terrain")
+    drawn = bounded("rendered_markers", 4, count)
+    bounded("descendants", 1, count - 3)
+    selected = bounded("inspected", 4, count)
+    parents = receipt["inspected_parents"]
+    require(isinstance(parents, list) and len(parents) == 2 and parents[0] != parents[1] and
+            all(type(p) is int and 1 <= p < selected for p in parents),
+            "No valid distinct ancestors for the selected resident")
+    png = (capture / "frontier-life.png").read_bytes()
+    width, height = png_extent(png)
+    require(width >= 480 and height >= 320 and [width, height] == [receipt["width"], receipt["height"]],
+            "Life image does not match the reported desktop viewport")
+    bounded("marker_pixels", drawn, width * height)
     return png, {**receipt, "png_sha256": hashlib.sha256(png).hexdigest()}
 
 
@@ -109,20 +173,21 @@ def main(executable, output):
             if not env.get("DISPLAY"):
                 command = ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24"]
         results = {}
-        for stem in ("frontier", "frontier-network"):
+        for stem in ("frontier", "frontier-network", "frontier-life"):
             capture = root / stem
             subprocess.run(
                 [*command, str(executable), f"--verify-{stem}-v1", str(capture)],
-                check=True, timeout=90, cwd=root, env=env,
+                check=True, timeout=150 if stem == "frontier-network" else 90, cwd=root, env=env,
             )
             for path in ("APPDATA/NOEMA", "XDG_DATA_HOME/noema", "HOME/.local/share/noema", ".noema_data"):
                 require(not (root / path).exists(), f"Unexpected baseline profile path: {path}")
-            results[stem] = verify_capture(capture, network=stem == "frontier-network")
+            results[stem] = (verify_life_capture(capture) if stem == "frontier-life"
+                             else verify_capture(capture, network=stem == "frontier-network"))
         output.mkdir()
         for stem, (png, receipt) in results.items():
             (output / f"{stem}.png").write_bytes(png)
             (output / f"{stem}.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-    print("PASS: Native Frontier traversal and world round trip rendered with no synthetic audio output.")
+    print("PASS: Native Frontier traversal, world round trip and ecology observation rendered with no synthetic audio output.")
 
 
 if __name__ == "__main__":

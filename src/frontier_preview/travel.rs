@@ -59,6 +59,10 @@ impl Network {
         self.visits[self.active].len()
     }
 
+    pub(crate) fn local_districts(&self) -> &BTreeSet<u16> {
+        &self.visits[self.active]
+    }
+
     pub(crate) fn gates(&self) -> impl Iterator<Item = Gate> {
         let x = SIZE[0] as f32 * PITCH;
         let y = SIZE[1] as f32 * PITCH * 0.5;

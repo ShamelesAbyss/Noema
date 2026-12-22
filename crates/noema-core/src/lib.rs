@@ -9,6 +9,7 @@ pub mod ear_field;
 pub mod experience;
 pub mod expression;
 pub mod fm_assay;
+pub mod frontier_ecology;
 mod gait;
 pub mod genome;
 pub mod group_lab;

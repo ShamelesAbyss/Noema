@@ -8,8 +8,10 @@ mod chorus_study;
 mod circuit_scope;
 mod creature;
 mod frontier_art;
+mod frontier_life;
 mod frontier_play;
 mod frontier_preview;
+mod frontier_resident_art;
 mod frontier_sound;
 mod grove_nursery;
 mod individual;
@@ -150,6 +152,17 @@ fn main() {
             frontier_preview::travel::write_network_preview(&dir, 41)
                 .expect("Create isolated Frontier bridge evidence");
             macroquad::Window::from_config(window_conf(), frontier_play::verify_network(41, dir));
+            return;
+        }
+        Some("--verify-frontier-life-v1") => {
+            let dir =
+                std::path::PathBuf::from(args.next().expect("Supply a new evidence directory"));
+            assert!(
+                args.next().is_none(),
+                "Supply exactly one evidence directory"
+            );
+            std::fs::create_dir(&dir).expect("Create isolated Frontier life evidence");
+            macroquad::Window::from_config(window_conf(), frontier_play::verify_life(41, dir));
             return;
         }
         Some("--verify-frontier-v1") => {

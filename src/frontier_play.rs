@@ -3,9 +3,10 @@ use crate::{
     audio::SoundEngine,
     creature::Crawler,
     frontier_art::{draw_hud, FrontierArt},
+    frontier_life::FrontierLife,
     frontier_preview::{
         surface::{Surface, PITCH, SIZE},
-        travel::Network,
+        travel::{Gate, Network},
     },
     frontier_sound::FrontierSound,
     lexicon::LexiconEngine,
@@ -29,45 +30,91 @@ fn top_down_camera(center: Vec2, scale: f32, sw: f32, sh: f32) -> Camera2D {
 }
 
 pub(crate) async fn run(seed: u64, evidence: Option<PathBuf>) {
-    run_mode(seed, evidence, None, false).await;
+    run_mode(seed, evidence, None, false, false).await;
 }
 
 pub(crate) async fn run_network(seed: u64) {
-    run_mode(seed, None, Some(Network::new(seed)), false).await;
+    run_mode(seed, None, Some(Network::new(seed)), false, false).await;
 }
 
 pub(crate) async fn verify_network(seed: u64, evidence: PathBuf) {
-    run_mode(seed, Some(evidence), Some(Network::new(seed)), true).await;
+    run_mode(seed, Some(evidence), Some(Network::new(seed)), true, false).await;
+}
+
+pub(crate) async fn verify_life(seed: u64, evidence: PathBuf) {
+    run_mode(seed, Some(evidence), None, false, true).await;
+}
+
+const FIXTURE_WORLDS: [usize; 5] = [0, 1, 2, 1, 0];
+
+#[derive(serde::Serialize)]
+struct CrossingLeg {
+    from: usize,
+    to: usize,
+    approach_start: [f32; 2],
+    departure: [f32; 2],
+    arrival: [f32; 2],
+    reciprocal_gate: [f32; 2],
+    material_extent: [u16; 2],
+    material_distinct_count: usize,
+    departed_districts: Vec<u16>,
+    arrived_districts: Vec<u16>,
 }
 
 struct CrossingProof {
-    original: Surface,
-    crossings: u8,
-    home_before: usize,
-    home_return: usize,
-    away: usize,
+    topologies: [Option<Surface>; 3],
+    ledgers: [BTreeSet<u16>; 3],
+    legs: Vec<CrossingLeg>,
+    approach_start: Vec2,
 }
 
 impl CrossingProof {
-    fn crossed(&mut self, from: usize, visits: usize, network: &Network, surface: &Surface) {
-        self.crossings += 1;
-        assert!(visits > 0);
-        match self.crossings {
-            1 => {
-                assert_eq!((from, network.index()), (0, 1));
-                self.home_before = visits;
-                assert_eq!(network.local_count(), 0);
-                assert!(!surface.same_topology(&self.original));
-            }
-            2 => {
-                assert_eq!((from, network.index()), (1, 0));
-                self.away = visits;
-                self.home_return = network.local_count();
-                assert_eq!(self.home_before, self.home_return);
-                assert!(surface.same_topology(&self.original));
-            }
-            _ => unreachable!("unexpected third synthetic crossing"),
+    fn target(&self, network: &Network) -> Option<Gate> {
+        let to = *FIXTURE_WORLDS.get(self.legs.len() + 1)?;
+        assert_eq!(network.index(), FIXTURE_WORLDS[self.legs.len()]);
+        Some(
+            network
+                .gates()
+                .find(|gate| gate.to == to)
+                .expect("fixture destination must be adjacent"),
+        )
+    }
+
+    fn crossed(&mut self, leg: CrossingLeg, surface: &Surface) {
+        let index = self.legs.len();
+        assert_eq!([leg.from, leg.to], FIXTURE_WORLDS[index..index + 2]);
+        assert_eq!(leg.arrival, leg.reciprocal_gate);
+        let distance =
+            Vec2::from_array(leg.departure).distance(Vec2::from_array(leg.approach_start));
+        if index == 0 {
+            assert!(distance > PITCH / 2.);
         }
+        if index == 1 || index == 3 {
+            assert!(distance > PITCH * 10.);
+        }
+        assert_eq!(leg.material_extent, [768, 576]);
+        assert!(leg.material_distinct_count > 1);
+        let departed: BTreeSet<_> = leg.departed_districts.iter().copied().collect();
+        assert!(!departed.is_empty());
+        assert!(self.ledgers[leg.from].is_subset(&departed));
+        self.ledgers[leg.from] = departed;
+        assert_eq!(
+            leg.arrived_districts,
+            self.ledgers[leg.to].iter().copied().collect::<Vec<_>>(),
+            "arrival must preserve the exact destination ledger before sampling"
+        );
+
+        if let Some(prior) = self.topologies[leg.to].as_ref() {
+            assert!(surface.same_topology(prior));
+        } else {
+            assert!(self
+                .topologies
+                .iter()
+                .flatten()
+                .all(|prior| !surface.same_topology(prior)));
+            self.topologies[leg.to] = Some(surface.clone());
+        }
+        self.legs.push(leg);
     }
 }
 
@@ -76,11 +123,12 @@ async fn run_mode(
     evidence: Option<PathBuf>,
     mut network: Option<Network>,
     verify_travel: bool,
+    verify_life: bool,
 ) {
     let mut surface = Surface::new(seed);
     let mut art = FrontierArt::new(&surface, seed);
     let bounds = vec2(SIZE[0] as f32, SIZE[1] as f32) * PITCH;
-    let hydraulic = if evidence.is_some() && !verify_travel {
+    let hydraulic = if evidence.is_some() && !verify_travel && !verify_life {
         Some(
             surface
                 .fixture_route()
@@ -89,17 +137,16 @@ async fn run_mode(
     } else {
         None
     };
-    let mut proof = verify_travel.then(|| CrossingProof {
-        original: surface.clone(),
-        crossings: 0,
-        home_before: 0,
-        home_return: 0,
-        away: 0,
-    });
     let start = if let Some((p, _)) = hydraulic {
         Vec2::from_array(p)
     } else if verify_travel {
-        let [x, y] = network.as_ref().unwrap().gates().next().unwrap().position;
+        let [x, y] = network
+            .as_ref()
+            .unwrap()
+            .gates()
+            .find(|gate| gate.to == FIXTURE_WORLDS[1])
+            .expect("initial fixture destination")
+            .position;
         // Start outside the interaction radius; genuine steering must approach.
         vec2(x - PITCH * 2.2, y)
     } else {
@@ -121,6 +168,12 @@ async fn run_mode(
     let mut nonzero_current_ticks = 0;
     let mut scout = Crawler::from_microfauna(Form::Moth, seed ^ 0x451d_931f, center);
     let fixture_start = scout.head_pos();
+    let mut proof = verify_travel.then(|| CrossingProof {
+        topologies: [Some(surface.clone()), None, None],
+        ledgers: std::array::from_fn(|_| BTreeSet::new()),
+        legs: Vec::with_capacity(FIXTURE_WORLDS.len() - 1),
+        approach_start: fixture_start,
+    });
     if verify_travel {
         assert!(network
             .as_ref()
@@ -136,6 +189,8 @@ async fn run_mode(
     let audio = SoundEngine::disconnected(0., true);
     let mut frontier_audio = FrontierSound::new(evidence.is_none());
     let mut art_phase = 0.;
+    let mut life = FrontierLife::default();
+    let mut life_enabled = verify_life;
     let mut scale: f32 = 0.95;
     loop {
         if is_key_pressed(KeyCode::Escape) {
@@ -144,27 +199,70 @@ async fn run_mode(
         if is_key_pressed(KeyCode::M) {
             frontier_audio.toggle();
         }
+        if evidence.is_none() && is_key_pressed(KeyCode::L) {
+            life_enabled = !life_enabled;
+            life.clear_view();
+        }
+        if evidence.is_none() && life_enabled && is_key_pressed(KeyCode::I) {
+            life.next();
+        }
         let detailed_now = art.refresh();
-        let synthetic_cross = proof.as_ref().is_some_and(|proof| proof.crossings < 2)
-            && detailed_now
-            && network.as_ref().is_some_and(|state| {
-                state.local_count() > 0 && state.reachable(scout.head_pos().to_array()).is_some()
-            });
+        let synthetic_cross = detailed_now
+            && proof
+                .as_ref()
+                .zip(network.as_ref())
+                .is_some_and(|(proof, state)| {
+                    proof.target(state).is_some_and(|target| {
+                        state.local_count() > 0
+                            && state
+                                .reachable(scout.head_pos().to_array())
+                                .is_some_and(|gate| gate.to == target.to)
+                    })
+                });
         if synthetic_cross || (evidence.is_none() && is_key_pressed(KeyCode::E)) {
             if let Some(network) = network.as_mut() {
-                let (from, visits) = (network.index(), network.local_count());
+                let from = network.index();
                 let departure = scout.head_pos();
+                let departed = proof.as_ref().map(|_| {
+                    (
+                        network.local_districts().iter().copied().collect(),
+                        art.detailed_extent().expect("departing atlas not detailed"),
+                        surface.material_count(),
+                    )
+                });
                 if let Some(arrival) = network.cross(departure.to_array()) {
-                    if proof.as_ref().is_some_and(|p| p.crossings == 0) {
-                        assert!(departure.distance(fixture_start) > PITCH / 2.);
-                    }
                     surface = Surface::new(network.seed());
                     art.replace(&surface, network.seed());
-                    if let Some(record) = proof.as_mut() {
-                        record.crossed(from, visits, network, &surface);
-                    }
                     center = Vec2::from_array(arrival);
                     scout = Crawler::from_microfauna(Form::Moth, seed ^ 0x451d_931f, center);
+                    if let (Some(record), Some((districts, extent, distinct))) =
+                        (proof.as_mut(), departed)
+                    {
+                        let reverse = network
+                            .gates()
+                            .find(|gate| gate.to == from)
+                            .expect("crossing must arrive at reciprocal gate");
+                        record.crossed(
+                            CrossingLeg {
+                                from,
+                                to: network.index(),
+                                approach_start: record.approach_start.to_array(),
+                                departure: departure.to_array(),
+                                arrival,
+                                reciprocal_gate: reverse.position,
+                                material_extent: extent,
+                                material_distinct_count: distinct,
+                                departed_districts: districts,
+                                arrived_districts: network
+                                    .local_districts()
+                                    .iter()
+                                    .copied()
+                                    .collect(),
+                            },
+                            &surface,
+                        );
+                        record.approach_start = scout.head_pos();
+                    }
                 }
             }
         }
@@ -191,8 +289,7 @@ async fn run_mode(
         if let Some((_, goal)) = hydraulic {
             scout.guide_to(Vec2::from_array(goal));
         } else if let Some(proof) = proof.as_ref() {
-            if proof.crossings < 2 {
-                let gate = network.as_ref().unwrap().gates().next().unwrap();
+            if let Some(gate) = proof.target(network.as_ref().unwrap()) {
                 scout.guide_to(Vec2::from_array(gate.position));
             }
         } else if is_mouse_button_down(MouseButton::Left)
@@ -201,6 +298,19 @@ async fn run_mode(
             scout.guide_to(target);
         }
         let p = scout.head_pos();
+        let current_seed = network.as_ref().map_or(seed, Network::seed);
+        if life_enabled {
+            // Hold the synthetic observation over the actual generated spawn cell.
+            life.survey(
+                &surface,
+                current_seed,
+                if verify_life { start } else { p },
+                dt,
+            );
+            if verify_life && fixed_ticks == 300 {
+                assert!(life.inspect_first_descendant(), "no descendant to inspect");
+            }
+        }
         let sample = surface.sample(p.x, p.y);
         let edge = p.clamp(Vec2::splat(60.), bounds - Vec2::splat(60.)) - p;
         let mut field = MotionField::open(noema_core::Vec2::new(edge.x * 4., edge.y * 4.));
@@ -255,8 +365,18 @@ async fn run_mode(
                 draw_text(Network::gate_name(gate), x - 44., y - 52., 19., WHITE);
             }
         }
+        let life_markers = if life_enabled {
+            life.draw_world(view, art_phase)
+        } else {
+            0
+        };
         draw_crawler_view(&scout, &web, &settings, true, Some(view));
         set_default_camera();
+        if life_enabled {
+            life.draw_hud(sw, sh);
+        } else if evidence.is_none() && sw >= 390. && sh >= 330. {
+            draw_text("L: observe ecology", sw - 181., 111., 16., WHITE);
+        }
         draw_hud(
             sw,
             sh,
@@ -294,11 +414,30 @@ async fn run_mode(
         if let Some(out) = evidence.as_ref() {
             fixed_ticks += 1;
             assert!(
-                wall_start.elapsed().as_secs() < 70,
+                wall_start.elapsed().as_secs() < if verify_travel { 125 } else { 70 },
                 "Frontier fixture did not settle"
             );
-            let network_completed =
-                proof.as_ref().is_some_and(|p| p.crossings == 2) && art.detailed_extent().is_some();
+            if verify_life && fixed_ticks == VERIFY_TICKS {
+                assert_eq!(frontier_audio.callbacks(), 0);
+                assert!(!frontier_audio.device_opened());
+                assert!(art.detailed_extent().is_some(), "missing material atlas");
+                let frame = get_screen_data();
+                let mut report = life.proof(&surface, &frame, life_markers);
+                report["width"] = frame.width.into();
+                report["height"] = frame.height.into();
+                report["fixed_ticks"] = fixed_ticks.into();
+                report["audio_device_opened"] = false.into();
+                report["audio_callback_count"] = 0.into();
+                let path = out.join("frontier-life.png");
+                frame.export_png(path.to_str().expect("evidence path must be UTF-8"));
+                std::fs::write(out.join("frontier-life.json"), report.to_string())
+                    .expect("write Frontier life receipt");
+                break;
+            }
+            let network_completed = proof
+                .as_ref()
+                .is_some_and(|p| p.legs.len() + 1 == FIXTURE_WORLDS.len())
+                && art.detailed_extent().is_some();
             let hydraulic_completed = hydraulic.is_some() && fixed_ticks == VERIFY_TICKS;
             if network_completed || hydraulic_completed {
                 assert_eq!(frontier_audio.callbacks(), 0);
@@ -314,17 +453,15 @@ async fn run_mode(
                     (
                         "frontier-network",
                         serde_json::json!({
-                            "schema": "noema.frontier.network.play.v1",
+                            "schema": "noema.frontier.network.play.v2",
                             "seed": seed,
                             "width": width,
                             "height": height,
-                            "world_crossings": p.crossings,
+                            "world_crossings": p.legs.len(),
                             "settled_world_id": 0,
                             "home_topology_restored": true,
                             "district_isolation_verified": true,
-                            "home_districts_before": p.home_before,
-                            "home_districts_return": p.home_return,
-                            "away_districts": p.away,
+                            "legs": p.legs,
                             "material_atlas_width": atlas_w,
                             "material_atlas_height": atlas_h,
                             "material_distinct_count": surface.material_count(),

@@ -360,6 +360,7 @@ pub(crate) mod surface {
     pub struct Sample {
         pub district: u16,
         pub name: &'static str,
+        pub habitat: noema_core::frontier_ecology::Habitat,
         pub flow: [f32; 2],
         pub shade: f32,
     }
@@ -420,6 +421,14 @@ pub(crate) mod surface {
             Some(Sample {
                 district: c.district,
                 name: c.zone.style().0,
+                habitat: match c.zone {
+                    Zone::Wetwood => noema_core::frontier_ecology::Habitat::Canopy,
+                    Zone::Floodplain => noema_core::frontier_ecology::Habitat::Channel,
+                    Zone::Ocean | Zone::Lake => noema_core::frontier_ecology::Habitat::DeepWater,
+                    Zone::Crystal => noema_core::frontier_ecology::Habitat::Crystal,
+                    Zone::Thermal => noema_core::frontier_ecology::Habitat::Thermal,
+                    _ => noema_core::frontier_ecology::Habitat::Open,
+                },
                 flow,
                 shade,
             })
