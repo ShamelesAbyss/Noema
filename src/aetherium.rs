@@ -857,6 +857,31 @@ pub async fn capture(out: &std::path::Path) {
         terrain.shader_ready(),
         "AETHERIUM terrain shader could not compile"
     );
+    // Exercise the production draw/upload path before collecting evidence.
+    // The normal app may draw the classic fallback while an atlas is prepared;
+    // a screenshot claiming the engine atlas must wait for the matching seed.
+    let camera = Camera2D {
+        target: Vec2::ZERO,
+        zoom: vec2(0.00027, 0.00027 * screen_width() / screen_height()),
+        ..Default::default()
+    };
+    let started = std::time::Instant::now();
+    loop {
+        clear_background(BLACK);
+        set_camera(&camera);
+        let view = View::camera(&camera, screen_width(), screen_height());
+        terrain.draw(world, &shelters, view, 25., true);
+        set_default_camera();
+        if terrain.atlas_seed.get() == Some(world.seed) {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "AETHERIUM engine atlas was not uploaded for the capture seed"
+        );
+        next_frame().await;
+    }
+    next_frame().await;
     let mut lexicon = crate::lexicon::LexiconEngine::new();
     let web = KnowledgeWeb::new(&mut lexicon);
     let settings = AppSettings::default();
@@ -964,26 +989,11 @@ pub async fn capture(out: &std::path::Path) {
             echo::draw(strike, 0.12);
         }
         set_default_camera();
-        let caption = if i == 0 {
-            "AETHERIUM / RIVERGLASS"
-        } else if name == "vesper-echo" {
-            "VESPER ECHO"
-        } else {
-            region(world, center).name()
-        };
-        draw_rectangle(31., 34., 465., 89., Color::new(0.019, 0.026, 0.056, 0.88));
-        draw_line(32., 35., 496., 35., 1.4, Color::new(0.47, 0.86, 0.94, 0.9));
-        draw_text(caption, 49., 77., 31., Color::new(0.92, 0.94, 1., 1.));
-        draw_text(
-            if name == "vesper-echo" {
-                "RESONANCE CATHEDRAL   /   REFLECTION PATHS"
-            } else {
-                "NOEMA   /   NATIVE HABITAT OBSERVATORY"
-            },
-            49.,
-            103.,
-            16.,
-            Color::new(0.61, 0.73, 0.87, 1.),
+        hud(world, center, time, width);
+        field_panel(
+            environment(world, &shelters, specimens[0].head_pos(), time, true),
+            true,
+            width,
         );
         if name == "glass-index" {
             grove.card(vec2(width, height), &memory, None);
@@ -1033,6 +1043,13 @@ pub async fn capture(out: &std::path::Path) {
     let reflections: Vec<_> = strike.taps.into_iter().flatten().map(|tap|
         serde_json::json!({"delay_ms":tap.delay_ms,"gain":tap.gain,"pan":tap.pan,"via":[tap.wall.x,tap.wall.y],"path_units":tap.path_units})).collect();
     let report = serde_json::json!({"schema":"noema.aetherium.atlas-of-stays.v1","atlas":{"capture":"atlas-of-stays","fixture":"staged specimen positions; not autonomous travel","stays":stays},"cathedral_strike":{"sample_rate":44100,"dry_onset_frame":11025,"taps":reflections,"fixture":"matched native mixer with and without Cathedral taps"},"matched_rig":{"units":"x displacement in simulation units over 1 second","columns":["fields_on","fields_off"],"grove":matched[0],"open_ground":matched[1],"river":matched[2]},"seed":world.seed,"captures":evidence,"render":"native software-or-hardware OpenGL","territories_simulated":false,"forest_sites":"illustrative waystones only; no user cache loaded"});
+    let mut report = report;
+    report["symbiogenesis_capture"] = serde_json::json!({
+        "seed_matches_uploaded_atlas": terrain.atlas_seed.get() == Some(world.seed),
+        "terrain_shader_ready": terrain.shader_ready(),
+        "frame_route": "native production terrain and Aetherium HUD; staged companions",
+        "profile": "synthetic",
+    });
     std::fs::write(
         out.join("aetherium.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

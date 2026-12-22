@@ -78,7 +78,11 @@ mod tests {
         assert_eq!(first.len(), usize::from(SIDE).pow(2) * 4);
         assert_eq!(first, raster(u64::MAX));
         assert_ne!(first, raster(u64::MAX - 1));
-        assert!(first.chunks_exact(4).any(|pixel| pixel[..3] != [0, 0, 0]));
+        assert!(first
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[..3] != [0, 0, 0]));
     }
 
     #[test]
@@ -97,7 +101,9 @@ mod tests {
             .skip(1)
             .any(|row| row != &pixels[..side * 4]));
         assert!(pixels[..side * 4]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .skip(1)
             .any(|pixel| pixel != &pixels[..4]));
     }
