@@ -1,7 +1,6 @@
-# Frontier expedition journal prototype
+# Frontier Wayledger
 
-An isolated experimental desktop mode based on NOEMA v0.23.0
-(`e59385f9230af89f57625d8bdbfc5cee3a1a7397`). It does not change existing
+An optional desktop mode available from NOEMA v0.24.0. It does not change existing
 Frontier commands, migration, normal-profile I/O, or network behavior.
 Reserve a dedicated directory inside a trusted location outside normal NOEMA data.
 
@@ -39,9 +38,8 @@ Night/weather/creature runtime is still the same synthetic network experience.
   malformed slots, gaps, and full journals fail without altering prior slots.
   Unix attempts both directory and parent sync; failure, and all current Windows
   saves, return `FileOnly` (a successful publication whose directory-link power
-  loss durability is not confirmed). No physical power-cut or Windows test was
-  performed in the isolated prototype. The native CI command below qualifies
-  ordinary save and fresh-process reopen on Windows/Linux, not power-cut durability.
+  loss durability is not confirmed). The native CI command below qualifies
+  ordinary save and fresh-process reopen on Windows and Linux, not power-cut durability.
 - Existing directory symlinks, Windows ancestor reparse points and symlink slots
   are rejected; publication never follows the target name or opens an existing
   temp. This is standard filesystem I/O in a trusted parent directory, not

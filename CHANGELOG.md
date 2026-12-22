@@ -2,6 +2,12 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.24.0] — SYMBIOGENESIS · Frontier Wayledger
+
+- Add opt-in desktop journal create and open commands in a dedicated local folder. F5 saves the settled world and exact surveyed district IDs for all three Frontier worlds.
+- Preserve prior journal records and reject wrong seeds, invalid or interrupted records, and duplicate creation. Keep the normal profile and existing Frontier commands unchanged.
+- Verify native Linux and Windows fresh-process reopen against independently decoded disk records and rendered captures.
+
 ## [0.23.0] — SYMBIOGENESIS · Frontier Inheritance
 
 - Add a local, opt-in observer for terrain-anchored digital families. Inspect a resident's locomotion, generation, parents and modeled preferences.
