@@ -11,6 +11,7 @@ use noema_core::frontier_ecology::{
 
 const CACHE: usize = 9;
 const OBSERVATION_SECONDS: f32 = 0.5;
+const ART_SCALE: f32 = 0.34;
 const MARK: [u8; 4] = [122, 226, 173, 255];
 
 struct Plot {
@@ -117,7 +118,7 @@ impl FrontierLife {
         let mut drawn = 0;
         if let Some(p) = self.active.and_then(|i| self.plots.get(i)) {
             for (i, at) in p.positions().enumerate() {
-                if !view.around(at, 13.) {
+                if !view.around(at, 12. + frontier_resident_art::RADIUS * ART_SCALE) {
                     continue;
                 }
                 let vis = Color::from_rgba(MARK[0], MARK[1], MARK[2], MARK[3]);
@@ -138,7 +139,7 @@ impl FrontierLife {
                         at - vec2(0., 11.),
                         seed,
                         (art_phase * 1000.) as u64,
-                        0.34,
+                        ART_SCALE,
                     );
                 }
                 drawn += 1;
@@ -216,7 +217,13 @@ impl FrontierLife {
                 .sample(v.x, v.y)
                 .is_some_and(|s| s.district == p.key.district && s.habitat == p.key.habitat)
         }));
-        let marker_pixels = frame.bytes.chunks_exact(4).filter(|p| *p == MARK).count();
+        let marker_pixels = frame
+            .bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| **p == MARK)
+            .count();
         assert!(
             marker_pixels >= drawn,
             "no resident marks in captured frame"
