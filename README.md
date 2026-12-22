@@ -30,6 +30,12 @@ AETHERIUM is home: a connected landscape where a creature can drift with a river
 
 ## Enter the world
 
+**Frontier Wayledger** lets you return to the last world you saved without losing the districts you mapped. Start with `noema --create-frontier-journal-v1 41 ./wayledger-41` in a new local directory, then use `--open-frontier-journal-v1` with the same seed and folder. **F5** saves, up to 31 times. [Launch instructions and limits](docs/frontier-expedition-journal-prototype.md).
+
+![The Frontier scout reopened in Far Reach, with one district surveyed and visible gates to Origin and Outer Reach](assets/screenshots/v0.24.0-frontier-wayledger.png)
+
+*Native Linux capture of a fresh seed-41 reopen from [Windows and Linux qualification](https://github.com/ShamelesAbyss/Noema/actions/runs/51134806820).*
+
 **Frontier Inheritance** lets you observe small digital families in the terrain your scout is actually exploring. In an isolated Frontier expedition, press **L** to open ecology and **I** to inspect a resident’s generation, parents, and modeled habitat preferences. The anchored canopy and shore figures mark residents; they are not freely roaming actors. The observer starts off, runs locally, and keeps families only in this session. [Observer controls and limits](docs/frontier-life-observer.md).
 
 ![A geometric scout and an eight-resident digital group, with the selected descendant and its parents shown in the observer panel](assets/screenshots/v0.23.0-frontier-inheritance.png)

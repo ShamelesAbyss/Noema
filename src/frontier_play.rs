@@ -19,6 +19,8 @@ use macroquad::prelude::*;
 use noema_core::{aetherium::shelter::MotionField, microfauna::Form};
 use std::{collections::BTreeSet, path::PathBuf};
 
+pub(crate) mod journal;
+
 const VERIFY_TICKS: u32 = 360;
 
 fn top_down_camera(center: Vec2, scale: f32, sw: f32, sh: f32) -> Camera2D {
@@ -30,19 +32,27 @@ fn top_down_camera(center: Vec2, scale: f32, sw: f32, sh: f32) -> Camera2D {
 }
 
 pub(crate) async fn run(seed: u64, evidence: Option<PathBuf>) {
-    run_mode(seed, evidence, None, false, false).await;
+    run_mode(seed, evidence, None, false, false, None).await;
 }
 
 pub(crate) async fn run_network(seed: u64) {
-    run_mode(seed, None, Some(Network::new(seed)), false, false).await;
+    run_mode(seed, None, Some(Network::new(seed)), false, false, None).await;
 }
 
 pub(crate) async fn verify_network(seed: u64, evidence: PathBuf) {
-    run_mode(seed, Some(evidence), Some(Network::new(seed)), true, false).await;
+    run_mode(
+        seed,
+        Some(evidence),
+        Some(Network::new(seed)),
+        true,
+        false,
+        None,
+    )
+    .await;
 }
 
 pub(crate) async fn verify_life(seed: u64, evidence: PathBuf) {
-    run_mode(seed, Some(evidence), None, false, true).await;
+    run_mode(seed, Some(evidence), None, false, true, None).await;
 }
 
 const FIXTURE_WORLDS: [usize; 5] = [0, 1, 2, 1, 0];
@@ -124,22 +134,28 @@ async fn run_mode(
     mut network: Option<Network>,
     verify_travel: bool,
     verify_life: bool,
+    mut journal: Option<journal::Session>,
 ) {
-    let mut surface = Surface::new(seed);
-    let mut art = FrontierArt::new(&surface, seed);
+    let journal_fixture = journal.as_ref().and_then(|j| j.native_fixture);
+    let fixture_creates = journal_fixture == Some(journal::Phase::Create);
+    let fixture_reopens = journal_fixture == Some(journal::Phase::Reopen);
+    let initial_seed = network.as_ref().map_or(seed, Network::seed);
+    let mut surface = Surface::new(initial_seed);
+    let mut art = FrontierArt::new(&surface, initial_seed);
     let bounds = vec2(SIZE[0] as f32, SIZE[1] as f32) * PITCH;
-    let hydraulic = if evidence.is_some() && !verify_travel && !verify_life {
-        Some(
-            surface
-                .fixture_route()
-                .expect("fixture must cross a real hydraulic boundary"),
-        )
-    } else {
-        None
-    };
+    let hydraulic =
+        if evidence.is_some() && !verify_travel && !verify_life && journal_fixture.is_none() {
+            Some(
+                surface
+                    .fixture_route()
+                    .expect("fixture must cross a real hydraulic boundary"),
+            )
+        } else {
+            None
+        };
     let start = if let Some((p, _)) = hydraulic {
         Vec2::from_array(p)
-    } else if verify_travel {
+    } else if verify_travel || fixture_creates {
         let [x, y] = network
             .as_ref()
             .unwrap()
@@ -168,13 +184,13 @@ async fn run_mode(
     let mut nonzero_current_ticks = 0;
     let mut scout = Crawler::from_microfauna(Form::Moth, seed ^ 0x451d_931f, center);
     let fixture_start = scout.head_pos();
-    let mut proof = verify_travel.then(|| CrossingProof {
+    let mut proof = (verify_travel || fixture_creates).then(|| CrossingProof {
         topologies: [Some(surface.clone()), None, None],
         ledgers: std::array::from_fn(|_| BTreeSet::new()),
         legs: Vec::with_capacity(FIXTURE_WORLDS.len() - 1),
         approach_start: fixture_start,
     });
-    if verify_travel {
+    if verify_travel || fixture_creates {
         assert!(network
             .as_ref()
             .unwrap()
@@ -208,6 +224,7 @@ async fn run_mode(
         }
         let detailed_now = art.refresh();
         let synthetic_cross = detailed_now
+            && (!fixture_creates || network.as_ref().is_some_and(|n| n.index() == 0))
             && proof
                 .as_ref()
                 .zip(network.as_ref())
@@ -316,7 +333,9 @@ async fn run_mode(
         let mut field = MotionField::open(noema_core::Vec2::new(edge.x * 4., edge.y * 4.));
         if let Some(s) = sample {
             if let Some(network) = network.as_mut() {
-                network.visit(s.district);
+                if !fixture_reopens {
+                    network.visit(s.district);
+                }
             } else {
                 visited.insert(s.district);
             }
@@ -411,8 +430,73 @@ async fn run_mode(
                 Color::from_rgba(215, 181, 255, 255),
             );
         }
+        if evidence.is_none() {
+            if let (Some(journal), Some(network)) = (journal.as_mut(), network.as_ref()) {
+                if is_key_pressed(KeyCode::F5) {
+                    if let Err(error) = journal.save(network) {
+                        eprintln!("Frontier journal is read-only: {error}");
+                    }
+                }
+                draw_text(journal.status, 23., sh - 22., 16., WHITE);
+            }
+        }
         if let Some(out) = evidence.as_ref() {
             fixed_ticks += 1;
+            if let Some(phase) = journal_fixture {
+                let network = network.as_ref().expect("fixture requires Frontier network");
+                let ready = network.index() == 1
+                    && !network.ledgers()[0].is_empty()
+                    && !network.ledgers()[1].is_empty()
+                    && art.detailed_extent().is_some();
+                if ready {
+                    assert!(network.ledgers()[2].is_empty());
+                    assert!(!frontier_audio.device_opened());
+                    assert_eq!(frontier_audio.callbacks(), 0);
+                    let durability = if fixture_creates {
+                        if let Some(p) = proof.as_ref() {
+                            assert_eq!(p.legs.len(), 1);
+                        }
+                        match journal
+                            .as_mut()
+                            .expect("fixture requires journal")
+                            .save(network)
+                            .expect("explicitly save synthetic expedition")
+                        {
+                            crate::frontier_expedition_journal::Durability::Confirmed => {
+                                "confirmed"
+                            }
+                            crate::frontier_expedition_journal::Durability::FileOnly => "file-only",
+                        }
+                    } else {
+                        assert_eq!(
+                            fixed_ticks, 1,
+                            "fresh fixture must restore before any ledger update"
+                        );
+                        "read-only"
+                    };
+                    let frame = get_screen_data();
+                    let path = out.join("frontier-journal.png");
+                    frame.export_png(path.to_str().expect("evidence path must be UTF-8"));
+                    let receipt = serde_json::json!({
+                        "schema": "noema.frontier.journal.play.v1",
+                        "phase": phase.label(),
+                        "seed": seed,
+                        "generation": crate::frontier_expedition_journal::GENERATION,
+                        "settled_world_id": network.index(),
+                        "district_ledgers": network.ledgers(),
+                        "width": frame.width,
+                        "height": frame.height,
+                        "durability": durability,
+                        "normal_store_opened": false,
+                        "network_disabled": true,
+                        "audio_device_opened": frontier_audio.device_opened(),
+                        "audio_callback_count": frontier_audio.callbacks()
+                    });
+                    std::fs::write(out.join("frontier-journal.json"), receipt.to_string())
+                        .expect("write Frontier journal receipt");
+                    break;
+                }
+            }
             assert!(
                 wall_start.elapsed().as_secs() < if verify_travel { 125 } else { 70 },
                 "Frontier fixture did not settle"

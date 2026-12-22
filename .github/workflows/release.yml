@@ -18,7 +18,7 @@ jobs:
   intent:
     # Permit the reviewed Frontier Expedition merge to create exactly its own tag.
     # Later main pushes never publish automatically. Explicit version tags remain supported.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == 'b2b6c20ca720c56338fc932adea306224b0ef359')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == 'e59385f9230af89f57625d8bdbfc5cee3a1a7397')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -32,7 +32,7 @@ jobs:
             test "$GITHUB_REF_NAME" = "$tag"
           else
             test "$GITHUB_REF" = refs/heads/main
-            test "$tag" = v0.23.0
+            test "$tag" = v0.24.0
           fi
           test -s ".github/releases/$tag.md"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -138,6 +138,19 @@ jobs:
         with:
           name: frontier-${{ runner.os }}
           path: frontier-evidence/
+          if-no-files-found: error
+
+      - name: Exercise isolated Frontier journal create and independent reopen
+        shell: bash
+        run: |
+          binary=target/release/noema
+          if [ "$RUNNER_OS" = Windows ]; then binary=native-smoke/noema.exe; fi
+          python scripts/test_verify_frontier_journal.py
+          python scripts/verify_frontier_journal.py "$binary" frontier-journal-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontier-journal-${{ runner.os }}
+          path: frontier-journal-evidence/
           if-no-files-found: error
 
       - name: Capture actual garden and production audio

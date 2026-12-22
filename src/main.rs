@@ -8,6 +8,7 @@ mod chorus_study;
 mod circuit_scope;
 mod creature;
 mod frontier_art;
+mod frontier_expedition_journal;
 mod frontier_life;
 mod frontier_play;
 mod frontier_preview;
@@ -140,6 +141,73 @@ fn main() {
             frontier_preview::travel::write_network_preview(&dir, seed)
                 .expect("Write isolated network surveys");
             macroquad::Window::from_config(window_conf(), frontier_play::run_network(seed));
+            return;
+        }
+        Some(
+            command @ ("--create-frontier-journal-v1"
+            | "--open-frontier-journal-v1"
+            | "--verify-frontier-journal-v1"),
+        ) => {
+            use frontier_play::journal::{Phase, Session};
+            let fixture = command == "--verify-frontier-journal-v1";
+            let (seed, phase) = if fixture {
+                let value = args.next();
+                let phase = match value.as_deref().and_then(std::ffi::OsStr::to_str) {
+                    Some("create") => Phase::Create,
+                    Some("reopen") => Phase::Reopen,
+                    _ => panic!("Supply create or reopen for Frontier journal verification"),
+                };
+                (41, phase)
+            } else {
+                let seed = args
+                    .next()
+                    .and_then(|arg| arg.to_str()?.parse::<u64>().ok())
+                    .expect("Supply a decimal u64 seed");
+                let phase = if command == "--create-frontier-journal-v1" {
+                    Phase::Create
+                } else {
+                    Phase::Reopen
+                };
+                (seed, phase)
+            };
+            let dir = std::path::PathBuf::from(
+                args.next()
+                    .expect("Supply a dedicated Frontier journal directory"),
+            );
+            let evidence = fixture.then(|| {
+                std::path::PathBuf::from(
+                    args.next()
+                        .expect("Supply a new isolated evidence directory"),
+                )
+            });
+            assert!(
+                args.next().is_none(),
+                "Unexpected Frontier journal arguments"
+            );
+            if let Some(out) = evidence.as_ref() {
+                use frontier_play::journal::{overlaps, require_separate_profile};
+                let out = require_separate_profile(out)
+                    .expect("Unsafe Frontier journal evidence directory");
+                let dir = require_separate_profile(&dir)
+                    .unwrap_or_else(|err| panic!("{}: {err}", phase.prefix()));
+                assert!(
+                    !overlaps(&dir, &out),
+                    "Evidence and journal directories must be independent"
+                );
+                assert!(
+                    !out.exists(),
+                    "Frontier journal evidence directory already exists"
+                );
+            }
+            let (journal, network) = Session::start(seed, &dir, phase, fixture)
+                .unwrap_or_else(|err| panic!("{}: {err}", phase.prefix()));
+            if let Some(out) = evidence.as_ref() {
+                std::fs::create_dir(out).expect("Create isolated Frontier journal evidence");
+            }
+            macroquad::Window::from_config(
+                window_conf(),
+                frontier_play::journal::launch(seed, evidence, network, journal),
+            );
             return;
         }
         Some("--verify-frontier-network-v1") => {
