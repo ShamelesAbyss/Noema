@@ -776,6 +776,8 @@ fn native_stream<T: SizedSample + FromSample<f32>>(
                 audition = rate;
             }
             let closed = probe.frontier_output_closed.load(Ordering::Acquire);
+            #[cfg(target_os = "android")]
+            let closed = closed || !crate::android_host::foreground();
             let peak = write_frontier_guarded_frames(output, channels, closed, || {
                 let (left, right) = synth.synthesize_stereo_frame();
                 if audition == 0 {

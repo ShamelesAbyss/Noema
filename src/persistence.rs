@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -924,6 +925,12 @@ fn resolve_data_dir() -> PathBuf {
     default_data_dir()
 }
 
+#[cfg(target_os = "android")]
+pub(crate) fn default_data_dir() -> PathBuf {
+    crate::android_host::files_root().join("noema-desktop")
+}
+
+#[cfg(not(target_os = "android"))]
 pub(crate) fn default_data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     if let Ok(appdata) = std::env::var("APPDATA") {
@@ -946,6 +953,11 @@ pub(crate) fn default_data_dir() -> PathBuf {
 }
 
 pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        macroquad::miniquad::window::clipboard_set(text);
+        Ok(())
+    }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -970,7 +982,7 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let tools: [(&str, &[&str]); 4] = [
             ("wl-copy", &[]),
@@ -993,6 +1005,13 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
 }
 
 pub fn read_from_clipboard() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        macroquad::miniquad::window::clipboard_get()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Clipboard empty".into())
+    }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -1009,7 +1028,7 @@ pub fn read_from_clipboard() -> Result<String, String> {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let tools: [(&str, &[&str]); 4] = [
             ("wl-paste", &[]),

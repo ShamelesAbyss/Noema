@@ -1,0 +1,62 @@
+name: NOEMA Android Test
+
+on:
+  pull_request:
+    paths:
+      - android/**
+      - src/**
+      - crates/noema-core/**
+      - Cargo.toml
+      - Cargo.lock
+      - scripts/verify_android_apk.py
+      - scripts/test_verify_android_apk.py
+      - third-party/**
+      - .github/workflows/android-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: noema-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-android:
+    name: Package isolated ARM64 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install pinned Android toolchain
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Cross-build and verify APK structure
+        run: bash android/build-test.sh
+      - name: Independently verify exact signed ARM64 artifact
+        run: |
+          python scripts/test_verify_android_apk.py
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          out=android/app/build/verified
+          python scripts/verify_android_apk.py "$out/NOEMA-0.24.0-android-test-arm64.apk" \
+            --package com.shamelesabyss.noema.android \
+            --apksigner "$tools/apksigner" --aapt2 "$tools/aapt2" --zipalign "$tools/zipalign" \
+            --capture-cert > "$out/android-apk-verification.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NOEMA-Android-Test-ARM64
+          path: android/app/build/verified/
+          if-no-files-found: error
+          retention-days: 14

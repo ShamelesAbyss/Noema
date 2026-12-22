@@ -1,0 +1,113 @@
+use jni::{
+    objects::{GlobalRef, JObject, JString},
+    sys::{jboolean, JNI_FALSE, JNI_TRUE},
+    JNIEnv, JavaVM,
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
+};
+
+struct AndroidHost {
+    files: PathBuf,
+    application: GlobalRef,
+    vm: JavaVM,
+}
+
+static HOST: OnceLock<AndroidHost> = OnceLock::new();
+static FOREGROUND: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn foreground() -> bool {
+    FOREGROUND.load(Ordering::Acquire)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shamelesabyss_noema_android_MainActivity_setNativeForeground(
+    _env: JNIEnv<'_>,
+    _activity: JObject<'_>,
+    foreground: jboolean,
+) {
+    FOREGROUND.store(foreground == JNI_TRUE, Ordering::Release);
+}
+
+pub(crate) fn try_files_root() -> Option<&'static Path> {
+    HOST.get().map(|host| host.files.as_path())
+}
+
+pub(crate) fn files_root() -> &'static Path {
+    try_files_root().expect("Android host must configure before launch")
+}
+
+pub(crate) fn app_context() -> (&'static JavaVM, &'static GlobalRef) {
+    let host = HOST
+        .get()
+        .expect("Android host must configure before launch");
+    (&host.vm, &host.application)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shamelesabyss_noema_android_MainActivity_configureNative(
+    mut env: JNIEnv<'_>,
+    activity: JObject<'_>,
+    path: JString<'_>,
+) -> jboolean {
+    let Ok(value) = env.get_string(&path) else {
+        return JNI_FALSE;
+    };
+    let files = PathBuf::from(String::from(value));
+    let Ok(files) = files.canonicalize() else {
+        return JNI_FALSE;
+    };
+    if !files.is_absolute() || !files.is_dir() {
+        return JNI_FALSE;
+    }
+    if let Some(host) = HOST.get() {
+        return if host.files == files {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        };
+    }
+    let Ok(app) = env
+        .call_method(
+            &activity,
+            "getApplicationContext",
+            "()Landroid/content/Context;",
+            &[],
+        )
+        .and_then(|v| v.l())
+    else {
+        return JNI_FALSE;
+    };
+    if app.is_null() {
+        return JNI_FALSE;
+    }
+    let Ok(application) = env.new_global_ref(app) else {
+        return JNI_FALSE;
+    };
+    let Ok(vm) = env.get_java_vm() else {
+        return JNI_FALSE;
+    };
+    let app_ptr = application.as_obj().as_raw();
+    let vm_ptr = vm.get_java_vm_pointer();
+    if HOST
+        .set(AndroidHost {
+            files,
+            application,
+            vm,
+        })
+        .is_err()
+    {
+        return JNI_FALSE;
+    }
+
+    // The Activity calls from its UI thread before the Miniquad render thread
+    // starts. HOST owns the application GlobalRef for the process lifetime.
+    unsafe {
+        ndk_context::initialize_android_context(vm_ptr.cast(), app_ptr.cast());
+    }
+    JNI_TRUE
+}

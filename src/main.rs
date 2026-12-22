@@ -280,6 +280,9 @@ fn main() {
     macroquad::Window::from_config(window_conf(), run_desktop());
 }
 
+#[cfg(target_os = "android")]
+mod android_controls;
+
 async fn run_desktop() {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
@@ -848,10 +851,48 @@ async fn run_desktop() {
     let mut autosave_timer: f32 = 0.0;
     macroquad::input::prevent_quit();
 
+    #[cfg(target_os = "android")]
+    let mut mobile_palette = android_controls::Palette::new();
+
     loop {
         if !world_mode || garden.is_some() || memory_room.is_some() {
             nursery.pause();
         }
+        #[cfg(target_os = "android")]
+        let touch_frame = {
+            use android_controls::Mode;
+            let mode = if modal != ModalInput::None {
+                Mode::Text
+            } else if memory_room.is_some() || scope.is_some() || thresholds.is_some() || show_chart
+            {
+                Mode::BackOnly
+            } else if garden.is_some() {
+                Mode::Garden
+            } else if show_settings {
+                Mode::Settings
+            } else if show_world_map {
+                Mode::Atlas
+            } else if show_gallery {
+                Mode::Gallery
+            } else if show_lineage {
+                Mode::Lineage
+            } else if show_inspector {
+                Mode::Inspector
+            } else {
+                Mode::World
+            };
+            mobile_palette.begin(mode)
+        };
+        #[cfg(target_os = "android")]
+        let is_key_pressed = |code| touch_frame.pressed(code);
+        #[cfg(target_os = "android")]
+        let is_mouse_button_pressed = |button| {
+            !touch_frame.captures_pointer && macroquad::input::is_mouse_button_pressed(button)
+        };
+        #[cfg(target_os = "android")]
+        let is_mouse_button_down = |button| {
+            !touch_frame.captures_pointer && macroquad::input::is_mouse_button_down(button)
+        };
         let closing = macroquad::input::is_quit_requested();
         if closing {
             store.drain_autosave();
@@ -866,6 +907,29 @@ async fn run_desktop() {
                 world_warning = Some(error);
             }
             record_persist_result(receipt.storage_result, &mut storage_warning);
+        }
+        #[cfg(target_os = "android")]
+        if touch_frame.return_to_hub {
+            // Commit the current local session before releasing the native world.
+            // A storage error keeps the session open for retry and inspection.
+            store.drain_autosave();
+            let save = store
+                .save_collection(&collection_with_active(&collection, &crawlers))
+                .and_then(|()| store.save_settings(&settings))
+                .and_then(|()| {
+                    if world_mode {
+                        store.save_aetherium(&world_memory)
+                    } else {
+                        Ok(())
+                    }
+                });
+            match save {
+                Ok(()) => return,
+                Err(error) => {
+                    toast_message = format!("Could not return to hub: {error}");
+                    toast_timer = 6.;
+                }
+            }
         }
         if closing {
             if let Some(out_dir) = &first_launch_probe {
@@ -962,14 +1026,23 @@ async fn run_desktop() {
         if let Some(view) = &mut garden {
             if let Some(room) = &mut memory_room {
                 view.draw(Vec2::new(sw, sh), settings.garden, audio.aeterna_level());
-                if room.frame(Vec2::new(sw, sh)) {
+                #[cfg(target_os = "android")]
+                let close_memory_room =
+                    touch_frame.captures_pointer && is_key_pressed(KeyCode::Escape);
+                #[cfg(not(target_os = "android"))]
+                let close_memory_room = false;
+                if close_memory_room || room.frame(Vec2::new(sw, sh)) {
                     memory_room = None;
                 }
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
             if !garden_listening && is_key_pressed(KeyCode::I) {
                 memory_room = Some(memory_room::Room::open());
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
@@ -988,6 +1061,8 @@ async fn run_desktop() {
                     return_transition = Some(aeterna::Dissolve::new());
                 }
                 last_mouse_screen = Vec2::from(mouse_position());
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
@@ -1051,6 +1126,8 @@ async fn run_desktop() {
                 aeterna::listening_hint(viewport);
             }
             aeterna::veil(viewport, garden_transition.veil());
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -1079,12 +1156,22 @@ async fn run_desktop() {
             if is_key_pressed(KeyCode::Escape) || world_shortcut {
                 thresholds = None;
                 last_mouse_screen = Vec2::from(mouse_position());
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
-            destination = directory.input(viewport, scale);
+            #[cfg(target_os = "android")]
+            let allow_directory_input = !touch_frame.captures_pointer;
+            #[cfg(not(target_os = "android"))]
+            let allow_directory_input = true;
+            if allow_directory_input {
+                destination = directory.input(viewport, scale);
+            }
             if destination.is_none() {
                 directory.draw(viewport, current_place);
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
@@ -1096,6 +1183,8 @@ async fn run_desktop() {
                 let directory = thresholds::Directory::default();
                 directory.draw(Vec2::new(sw, sh) / settings.ui_scale, current_place);
                 thresholds = Some(directory);
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
@@ -1142,6 +1231,8 @@ async fn run_desktop() {
         if destination.is_some_and(|p| p != Place::Garden) {
             // The click or Enter belongs to the directory, not the chosen habitat.
             last_mouse_screen = Vec2::from(mouse_position());
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -1159,6 +1250,8 @@ async fn run_desktop() {
             view.draw(viewport, settings.garden, 0.);
             aeterna::veil(viewport, garden_transition.veil());
             garden = Some(view);
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -1176,10 +1269,18 @@ async fn run_desktop() {
                 scope = None;
                 last_mouse_screen = Vec2::from(mouse_position());
             } else {
-                view.input(&mut crawlers[focal_idx], viewport, dt, &audio, &store);
+                #[cfg(target_os = "android")]
+                let allow_scope_input = !touch_frame.captures_pointer;
+                #[cfg(not(target_os = "android"))]
+                let allow_scope_input = true;
+                if allow_scope_input {
+                    view.input(&mut crawlers[focal_idx], viewport, dt, &audio, &store);
+                }
                 view.draw(&crawlers[focal_idx], &web, &settings, viewport);
             }
             frame_meter.draw(viewport.x);
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -1197,6 +1298,8 @@ async fn run_desktop() {
             );
             view.draw(&crawlers[focal_idx], &web, &settings, viewport);
             scope = Some(view);
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -3092,6 +3195,8 @@ async fn run_desktop() {
                 toast_timer = 4.0;
             }
         }
+        #[cfg(target_os = "android")]
+        mobile_palette.draw();
         next_frame().await;
     }
 }

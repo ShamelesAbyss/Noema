@@ -242,7 +242,7 @@ pub(crate) fn draw_hud(width: f32, height: f32, zone: &str, visits: usize, notic
     let quiet = Color::new(0.70, 0.78, 0.89, 1.);
     let mint = Color::new(0.47, 0.86, 0.84, 1.);
     let title = zone.replace('-', " ");
-    let (panel_height, commands) = if w < 300. {
+    let (panel_height, desktop_commands) = if w < 300. {
         (
             if notice.is_some() { 110. } else { 94. },
             "Click guide · WASD pan",
@@ -252,6 +252,11 @@ pub(crate) fn draw_hud(width: f32, height: f32, zone: &str, visits: usize, notic
             if notice.is_some() { 98. } else { 80. },
             "Click guide  ·  WASD pan  ·  Wheel zoom  ·  F follow  ·  Esc",
         )
+    };
+    let commands = if cfg!(target_os = "android") {
+        "Tap to guide · Two fingers to pan and zoom"
+    } else {
+        desktop_commands
     };
     let compact_height = y + panel_height > height - 5.;
     let panel_height = if compact_height { 62. } else { panel_height };
@@ -279,7 +284,7 @@ pub(crate) fn draw_hud(width: f32, height: f32, zone: &str, visits: usize, notic
         return;
     }
     fit_text(commands, x + 12., y + 72., w - 24., 14, quiet);
-    if w < 300. {
+    if w < 300. && cfg!(not(target_os = "android")) {
         fit_text(
             "Wheel zoom · F follow · Esc",
             x + 12.,
