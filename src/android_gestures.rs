@@ -205,6 +205,7 @@ mod tests {
         );
         let pinch = frame.camera.unwrap();
         assert_eq!(pinch.pan, vec2(2.5, 10.));
+        assert_eq!(pinch.midpoint, vec2(77.5, 60.));
         assert!((pinch.zoom - 1.3).abs() < 0.001);
         assert!(step(
             &mut g,
