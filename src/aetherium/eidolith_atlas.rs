@@ -4,6 +4,8 @@
 //! Two orthogonal seeded profiles project LUMEN climate into a bounded texture;
 //! this is a visual field, not another authoritative world or persistence store.
 
+use std::{sync::mpsc, thread};
+
 use eidolith::{
     genesis::Size,
     lumen_atmosphere::BiomeAtmosphereWeights,
@@ -68,9 +70,103 @@ pub(super) fn raster(seed: u64) -> Vec<u8> {
     pixels
 }
 
+// Render thread never waits for atlas planning; rapid world changes still
+// allow only one concurrent worker and cannot show a stale world's atlas.
+#[derive(Default)]
+pub(super) struct Preparation {
+    pending: Option<(u64, mpsc::Receiver<Vec<u8>>)>,
+    failed_seed: Option<u64>,
+}
+
+impl Preparation {
+    pub(super) fn poll(&mut self, desired_seed: u64) -> Option<Vec<u8>> {
+        if self.failed_seed.is_some_and(|seed| seed != desired_seed) {
+            self.failed_seed = None;
+        }
+        if let Some((seed, ready)) = &self.pending {
+            let seed = *seed;
+            match ready.try_recv() {
+                Ok(raster) => {
+                    self.pending = None;
+                    if seed == desired_seed {
+                        return Some(raster);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    self.failed_seed = Some(seed);
+                }
+            }
+        }
+        if self.failed_seed == Some(desired_seed) {
+            return None;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        match thread::Builder::new()
+            .name("noema-eidolith-atlas".into())
+            .spawn(move || {
+                let _ = tx.send(raster(desired_seed));
+            }) {
+            Ok(_) => self.pending = Some((desired_seed, rx)),
+            Err(error) => {
+                eprintln!("AETHERIUM engine atlas worker: {error}");
+                self.failed_seed = Some(desired_seed);
+            }
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{combine, profile, raster, ROW_SEED_SALT, SIDE};
+
+    #[test]
+    fn only_the_requested_seed_is_published_and_work_is_single_flight() {
+        use std::{
+            sync::mpsc,
+            thread,
+            time::{Duration, Instant},
+        };
+        let (send, receive) = mpsc::sync_channel(1);
+        let mut prep = super::Preparation {
+            pending: Some((41, receive)),
+            failed_seed: None,
+        };
+        assert_eq!(prep.poll(247), None);
+        assert_eq!(prep.pending.as_ref().unwrap().0, 41);
+        send.send(vec![255; 16]).unwrap();
+        assert_eq!(prep.poll(247), None);
+        assert_eq!(prep.pending.as_ref().unwrap().0, 247);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let ready = loop {
+            if let Some(raster) = prep.poll(247) {
+                break raster;
+            }
+            assert!(Instant::now() < deadline, "atlas worker did not deliver");
+            thread::yield_now();
+        };
+        assert_eq!(ready, raster(247));
+        assert!(prep.pending.is_none());
+    }
+
+    #[test]
+    fn disconnected_worker_does_not_spin_restarting_the_same_seed() {
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let mut prep = super::Preparation {
+            pending: Some((41, receive)),
+            failed_seed: None,
+        };
+        drop(send);
+        for _ in 0..10 {
+            assert_eq!(prep.poll(41), None);
+            assert_eq!(prep.failed_seed, Some(41));
+            assert!(prep.pending.is_none());
+        }
+        assert_eq!(prep.poll(247), None);
+        assert_eq!(prep.pending.as_ref().unwrap().0, 247);
+    }
 
     #[test]
     fn stable_for_same_seed_and_distinct_for_other_worlds() {

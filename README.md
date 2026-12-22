@@ -30,6 +30,9 @@ AETHERIUM is home: a connected landscape where a creature can drift with a river
 
 ## Enter the world
 
+**Frontier Atlas** moves AETHERIUM's seeded atlas preparation off the rendering thread. The optional [Frontier survey](docs/noema-frontier-v1.md) generates an SVG map and a district-and-border catalog from a seed, without opening existing worlds or saves. It is a headless planning tool, not a new playable world.
+
+
 **Stillwater** moves routine desktop autosaves off the animation thread. Manual saves still wait for older work, and normal window close finishes any save already underway. [What changed and how it was tested](.github/releases/v0.14.2.md).
 
 **Riverglass** makes Aetherium's river-width shader agree with the simulation on both sides of its wave. It keeps the fine terrain detail and adds a native rendering check. [Riverglass notes](.github/releases/v0.14.3.md).

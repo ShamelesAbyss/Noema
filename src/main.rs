@@ -7,6 +7,7 @@ mod chart;
 mod chorus_study;
 mod circuit_scope;
 mod creature;
+mod frontier_preview;
 mod grove_nursery;
 mod individual;
 mod lexicon;
@@ -101,6 +102,19 @@ fn main() {
                 include_str!("../third-party/eidolith/ATTRIBUTION.md"),
                 include_str!("../third-party/eidolith/LICENSE"),
             );
+            return;
+        }
+        Some("--preview-frontier-v1") => {
+            let seed = args
+                .next()
+                .and_then(|arg| arg.to_str()?.parse::<u64>().ok())
+                .expect("Supply a decimal u64 seed");
+            let dir = std::path::PathBuf::from(args.next().expect("Supply a new output directory"));
+            assert!(
+                args.next().is_none(),
+                "Supply exactly a seed and a directory"
+            );
+            frontier_preview::write_preview(&dir, seed).expect("Write isolated world-plan preview");
             return;
         }
         Some("--verify-waystone-chorus") => {

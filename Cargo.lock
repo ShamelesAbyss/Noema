@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "noema"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "cpal",
  "eidolith",
@@ -774,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "noema-core"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "serde",
  "serde_json",

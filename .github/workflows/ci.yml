@@ -76,6 +76,9 @@ jobs:
       - name: Build release executable
         run: cargo build --locked --release
 
+      - name: Verify the headless Frontier survey using the desktop executable
+        run: python scripts/verify_frontier_preview.py
+
       - name: Install native software-renderer smoke dependencies
         if: runner.os == 'Linux'
         run: |
