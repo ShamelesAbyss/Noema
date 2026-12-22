@@ -854,7 +854,7 @@ pub async fn capture(out: &std::path::Path) {
     let shelters = Shelters::new(world);
     let terrain = Terrain::new();
     assert!(
-        terrain.0.is_some(),
+        terrain.shader_ready(),
         "AETHERIUM terrain shader could not compile"
     );
     let mut lexicon = crate::lexicon::LexiconEngine::new();

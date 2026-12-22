@@ -1471,7 +1471,7 @@ pub(crate) fn capture_aftertones(path: &Path) -> io::Result<()> {
             _ => None,
         };
         if let Some(experience) = experience {
-            engine.play_waymark(experience, &genome.sonic, 2, 0., true);
+            engine.play_waymark(experience, &genome.sonic, 2, 0., true, None);
         }
         Ok(())
     })

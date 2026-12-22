@@ -27,7 +27,7 @@ pub async fn run(path: &Path) -> io::Result<()> {
     let world = World::new(DEFAULT_SEED);
     let shelters = Shelters::new(world);
     let terrain = Terrain::new();
-    if terrain.0.is_none() {
+    if !terrain.shader_ready() {
         return Err(io::Error::other("AETHERIUM shader could not compile"));
     }
     let web = KnowledgeWeb::new(&mut crate::lexicon::LexiconEngine::new());
