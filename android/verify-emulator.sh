@@ -2,7 +2,7 @@
 # Synthetic x86_64 hosted smoke only. No ADB or USB debugging on user devices.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pkg=com.shamelesabyss.noema.android.biosphere
+pkg=com.shamelesabyss.noema.android.wild
 out=android/app/build/emulator-evidence
 mkdir -p "$out"
 sdk="${ANDROID_HOME:?Set ANDROID_HOME to the tested SDK}"
@@ -55,6 +55,18 @@ if [[ "$powered" != 1 ]]; then
   exit 1
 fi
 adb shell input keyevent 82
+# Scope: the hosted emulator, never the user's phone. Keep ADB on the host
+# while the emulated app runs with both virtual network radios disabled.
+adb shell svc wifi disable
+adb shell svc data disable
+for n in {1..20}; do
+  wifi="$(adb shell settings get global wifi_on | tr -d '\r')"
+  mobile="$(adb shell settings get global mobile_data | tr -d '\r')"
+  [[ "$wifi" == 0 && "$mobile" == 0 ]] && break
+  sleep 1
+done
+printf 'wifi_on=%s mobile_data=%s\n' "$wifi" "$mobile" | tee "$out/network-state.txt"
+[[ "$wifi" == 0 && "$mobile" == 0 ]]
 adb install -t android/app/build/verified/NOEMA-0.24.0-android-test-x86_64.apk
 adb shell "run-as $pkg mkdir -p files"
 adb shell "run-as $pkg touch files/noema-native-smoke-enabled"
@@ -116,16 +128,26 @@ adb shell input motionevent UP "$((x + ox))" "$((y + oy))"
 read -r rendered cx cy distance < <(wait_for_marker aetherium-rendered | tee "$out/native-render.txt")
 [[ "$rendered" == aetherium-rendered && "$cx" =~ ^[0-9]+$ && "$cy" =~ ^[0-9]+$ && "$distance" =~ ^[0-9]+$ ]]
 adb exec-out screencap -p > "$out/aetherium.png"
-# Observation has its own evidence and must be allowed to complete without input.
+# Stop treating camera-local sightings/chorus as evidence of an ecosystem.
+# Native autosaves publish atomically every 12 simulated seconds; use two
+# consecutive checkpoints produced while the UI sits untouched.
 failed=0
-jar_evidence=
-for i in {1..55}; do
-  jar_evidence="$(adb shell "run-as $pkg cat files/noema-native-smoke-jar" 2>/dev/null | tr -d '\r' || true)"
-  [[ "$jar_evidence" == fed=* ]] && break
+world=
+for i in {1..70}; do
+  world="$(timeout 5 adb shell "run-as $pkg find files -name biosphere-v1.previous.json -type f" |
+    tr -d '\r' || true)"
+  [[ "$world" =~ ^files/[A-Za-z0-9_./-]+/biosphere-v1[.]previous[.]json$ ]] && break
   sleep 1
 done
-printf '%s\n' "$jar_evidence" | tee "$out/living-jar.txt"
-if ! grep -Eq '^fed=[1-9][0-9]* chorus=[1-9][0-9]* residents=[6-8]$' "$out/living-jar.txt"; then
+if [[ "$world" =~ ^files/[A-Za-z0-9_./-]+/biosphere-v1[.]previous[.]json$ ]]; then
+  if ! { timeout 8 adb exec-out run-as "$pkg" cat "$world" > "$out/wilds-early.json" &&
+         timeout 8 adb exec-out run-as "$pkg" cat "${world%/*}/biosphere-v1.json" > "$out/wilds-late.json" &&
+         python3 android/verify-wilds-progress.py "$out/wilds-early.json" "$out/wilds-late.json" |
+           tee "$out/wilds-progress.json"; }; then
+    failed=1
+  fi
+else
+  printf 'No second native autosave appeared during offline observation.\n' >&2
   failed=1
 fi
 adb exec-out screencap -p > "$out/living-jar.png"

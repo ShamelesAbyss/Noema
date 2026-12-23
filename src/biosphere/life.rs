@@ -1,6 +1,10 @@
 //! Bounded life history for the opt-in, synthetic Biosphere.
 use macroquad::prelude::Vec2;
-use noema_core::{genome::GenomeOrigin, Genome, OrganismProfile, SpecimenBundle, SplitMix64};
+use noema_core::{
+    genome::GenomeOrigin,
+    temperament::{InstinctReadout, InstinctSenses, TinyBrain},
+    Genome, OrganismProfile, SpecimenBundle, SplitMix64,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -160,6 +164,7 @@ pub(crate) struct Life {
     events: Vec<Event>,
     index: BTreeMap<u64, usize>,
     alive: Vec<usize>,
+    instincts: BTreeMap<u64, Mind>,
 }
 
 fn point_ok(p: [f32; 2]) -> bool {
@@ -194,6 +199,7 @@ impl Life {
             events: Vec::with_capacity(capacity),
             index: BTreeMap::new(),
             alive: Vec::with_capacity(capacity),
+            instincts: BTreeMap::new(),
         }
     }
 
@@ -407,6 +413,7 @@ impl Life {
             state,
             index,
             alive,
+            instincts: BTreeMap::new(),
         })
     }
 
@@ -464,6 +471,11 @@ impl Life {
         }
         self.alive
             .retain(|&i| self.state.records[i].death.is_none());
+        for event in &self.events {
+            if let Event::Died { id, .. } = event {
+                self.instincts.remove(id);
+            }
+        }
         self.breed(dt, &fresh);
     }
 
@@ -486,6 +498,12 @@ impl Life {
                     && r.shelter >= 0.28
                     && now >= r.next_breed_at
                     && observations.contains_key(&r.id)
+                    && self.tactic(r.id).is_none_or(|t| {
+                        !matches!(
+                            t.mode,
+                            TacticMode::Flee | TacticMode::Pursue | TacticMode::Stalk
+                        )
+                    })
             })
             .collect::<Vec<_>>();
         if adults.len() < 2 {
@@ -524,7 +542,13 @@ impl Life {
                         }
                         let y = &self.state.records[adults[j]];
                         let dist = x_pos.distance(Vec2::from_array(y.position));
-                        if dist > BREED_RADIUS || related(x, y) {
+                        let focused_on =
+                            |from, to| self.tactic(from).is_some_and(|t| t.target == Some(to));
+                        if dist > BREED_RADIUS
+                            || related(x, y)
+                            || focused_on(x.id, y.id)
+                            || focused_on(y.id, x.id)
+                        {
                             continue;
                         }
                         let rank = dist
@@ -604,6 +628,276 @@ fn related(a: &Record, b: &Record) -> bool {
         || a.parents
             .zip(b.parents)
             .is_some_and(|(x, y)| x.iter().any(|id| y.contains(id)))
+}
+
+/// A simultaneous snapshot, independent of whether a resident has a rendered rig.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TrophicSample {
+    pub(crate) id: u64,
+    pub(crate) position: Vec2,
+    pub(crate) cover: f32,
+    pub(crate) water: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TacticMode {
+    Scout,
+    Stalk,
+    Pursue,
+    Flee,
+    Hiding,
+    Recover,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Tactic {
+    pub(crate) mode: TacticMode,
+    pub(crate) goal: Option<Vec2>,
+    pub(crate) speed: f32,
+    pub(crate) target: Option<u64>,
+    pub(crate) readout: InstinctReadout,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Catch {
+    pub(crate) hunter: u64,
+    pub(crate) prey: u64,
+    pub(crate) energy: f32,
+}
+
+struct Mind {
+    brain: TinyBrain,
+    alarm: f32,
+    contact: f32,
+    cooldown: f32,
+    tactic: Option<Tactic>,
+}
+
+const REFUGE: f32 = 0.64;
+const SIGHT: f32 = 230.;
+const CONTACT: f32 = 32.;
+const ESCAPE_DIRECTIONS: [(f32, f32); 5] = [(1., 0.), (0.7, 0.7), (0.7, -0.7), (0., 1.), (0., -1.)];
+
+fn cover01(x: f32) -> f32 {
+    if x.is_finite() {
+        x.clamp(0., 1.)
+    } else {
+        // Missing data cannot make a contact attack legal.
+        1.
+    }
+}
+
+impl Life {
+    pub(crate) fn tactic(&self, id: u64) -> Option<Tactic> {
+        self.instincts.get(&id)?.tactic
+    }
+
+    /// Update everyone perceptually before applying a single strike per victim.
+    /// No new fields enter the checkpoint: an opened world cannot resume an old
+    /// attack mid-strike, and its existing genomes are not regenerated.
+    pub(crate) fn advance_trophic(
+        &mut self,
+        dt: f32,
+        samples: &[TrophicSample],
+        mut refuge: impl FnMut(Vec2) -> Option<f32>,
+    ) -> Vec<Catch> {
+        if !dt.is_finite() || dt <= 0. {
+            return Vec::new();
+        }
+        let dt = dt.min(0.25);
+        let sensed: BTreeMap<_, _> = samples
+            .iter()
+            .take(self.capacity())
+            .filter(|s| point_ok(s.position.to_array()))
+            .filter_map(|s| {
+                let i = *self.index.get(&s.id)?;
+                let r = &self.state.records[i];
+                (r.death.is_none() && r.energy > 0.).then_some((s.id, (i, *s, Role::of(&r.genome))))
+            })
+            .collect();
+        // A withheld/invalid sample revokes its old steering and contact.
+        for (id, mind) in &mut self.instincts {
+            if !sensed.contains_key(id) {
+                mind.tactic = None;
+                mind.contact = 0.;
+                mind.alarm = (mind.alarm - dt * 0.18).max(0.);
+                mind.cooldown = (mind.cooldown - dt).max(0.);
+            }
+        }
+        let mut queued = Vec::new();
+        for (&id, &(i, me, role)) in &sensed {
+            let record = &self.state.records[i];
+            let hunger = (1. - record.energy).clamp(0., 1.);
+            let mine_cover = cover01(me.cover);
+            let mind = self.instincts.entry(id).or_insert_with(|| Mind {
+                brain: TinyBrain::from_genome(&record.genome),
+                alarm: 0.,
+                contact: 0.,
+                cooldown: 0.,
+                tactic: None,
+            });
+            mind.cooldown = (mind.cooldown - dt).max(0.);
+            let prev = mind.tactic;
+            if role == Role::Scavenger {
+                mind.tactic = None;
+                continue;
+            }
+            let mut nearest: Option<(TrophicSample, f32, f32)> = None;
+            for &(j, other, other_role) in sensed.values() {
+                let other_record = &self.state.records[j];
+                let squared = me.position.distance_squared(other.position);
+                if squared > SIGHT * SIGHT
+                    || ((other_role == Role::Predator) == (role == Role::Predator))
+                {
+                    continue;
+                }
+                let dist = squared.sqrt();
+                let rank = if role == Role::Predator {
+                    if other_role != Role::Grazer || other.water || cover01(other.cover) >= REFUGE {
+                        continue;
+                    }
+                    dist + cover01(other.cover) * 83.
+                        - (1. - other_record.energy) * 33.
+                        - if prev.is_some_and(|p| p.target == Some(other.id)) {
+                            24.
+                        } else {
+                            0.
+                        }
+                } else {
+                    if other.water
+                        || other_record.energy > 0.89
+                        || other_record.stage() == Stage::Juvenile
+                    {
+                        continue;
+                    }
+                    dist + other_record.energy * 36.
+                };
+                if nearest.is_none_or(|(_, _, r)| rank < r) {
+                    nearest = Some((other, dist, rank));
+                }
+            }
+            let proximity = |distance: f32| (1. - distance / SIGHT).clamp(0., 1.);
+            let nearby = nearest.map_or(0., |(_, d, _)| proximity(d));
+            let threat = if role == Role::Grazer { nearby } else { 0. };
+            mind.alarm = threat.max((mind.alarm - dt * 0.17).max(0.));
+            let output = mind.brain.instinct(InstinctSenses {
+                hunger,
+                threat,
+                quarry: if role == Role::Predator { nearby } else { 0. },
+                refuge: mine_cover,
+                alarm_memory: mind.alarm,
+            });
+            let mut tactic = Tactic {
+                mode: TacticMode::Scout,
+                goal: None,
+                speed: 1.,
+                target: None,
+                readout: output,
+            };
+            if role == Role::Predator {
+                if mind.cooldown > 0. {
+                    tactic.mode = TacticMode::Recover;
+                    tactic.speed = 0.67;
+                    mind.contact = 0.;
+                } else if let Some((prey, dist, _)) = nearest
+                    .filter(|_| !me.water && hunger > 0.19 && record.stage() != Stage::Juvenile)
+                {
+                    tactic.target = Some(prey.id);
+                    let chase = dist < 74. + output.drive * 73.;
+                    tactic.mode = if chase {
+                        TacticMode::Pursue
+                    } else {
+                        TacticMode::Stalk
+                    };
+                    tactic.speed = if chase {
+                        1.14 + output.drive * 0.34
+                    } else {
+                        0.75
+                    };
+                    let approach = (prey.position - me.position).normalize_or_zero();
+                    let towards = if chase {
+                        prey.position
+                    } else {
+                        prey.position - approach * 27.
+                    };
+                    tactic.goal = refuge(towards).map(|_| towards);
+                    let still_on_target = prev.is_some_and(|p| p.target == Some(prey.id));
+                    if still_on_target
+                        && dist <= CONTACT
+                        && tactic.goal.is_some()
+                        && refuge(me.position.lerp(prey.position, 0.5))
+                            .is_some_and(|c| cover01(c) < REFUGE)
+                    {
+                        mind.contact += dt;
+                        if mind.contact >= 0.22 + (1. - output.drive) * 0.45 {
+                            queued.push((id, prey.id, dist, 0.085 + output.drive * 0.06));
+                            mind.contact = 0.;
+                            mind.cooldown = 1.8 + (1. - output.drive) * 1.4;
+                        }
+                    } else {
+                        mind.contact = 0.;
+                    }
+                } else {
+                    mind.contact = 0.;
+                }
+            } else if let Some((hunter, dist, _)) = nearest
+                .filter(|_| threat * (0.80 + output.vigilance * 0.52) + mind.alarm * 0.28 > 0.27)
+            {
+                tactic.target = Some(hunter.id);
+                if !me.water && mine_cover >= REFUGE && dist > CONTACT {
+                    tactic.mode = TacticMode::Hiding;
+                    tactic.speed = 0.26;
+                    tactic.goal = Some(me.position);
+                } else {
+                    tactic.mode = TacticMode::Flee;
+                    tactic.speed = 1.15 + output.vigilance * 0.48;
+                    let offset = me.position - hunter.position;
+                    let away = if offset.length_squared() < 0.001 {
+                        Vec2::from_angle((id % 1024) as f32 * (std::f32::consts::TAU / 1024.))
+                    } else {
+                        offset.normalize()
+                    };
+                    let side = Vec2::new(-away.y, away.x);
+                    let mut best: Option<(f32, Vec2)> = None;
+                    for (forward, across) in ESCAPE_DIRECTIONS {
+                        let target = me.position + (away * forward + side * across) * 94.;
+                        let Some(cover) = refuge(target) else {
+                            continue;
+                        };
+                        if refuge(me.position.lerp(target, 0.60)).is_none() && !me.water {
+                            continue;
+                        }
+                        let distance_gain = (target.distance(hunter.position) - dist) / 94.;
+                        let score = distance_gain + cover01(cover) * (0.6 + output.cover_bias);
+                        if best.is_none_or(|(rank, _)| score > rank) {
+                            best = Some((score, target));
+                        }
+                    }
+                    tactic.goal = best.map(|(_, p)| p);
+                }
+            } else if !me.water && mine_cover >= REFUGE && mind.alarm > 0.3 {
+                tactic.mode = TacticMode::Hiding;
+                tactic.goal = Some(me.position);
+                tactic.speed = 0.3;
+            }
+            mind.tactic = Some(tactic);
+        }
+        queued.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)).then(a.0.cmp(&b.0)));
+        queued.dedup_by_key(|r| r.1);
+        let mut events = Vec::with_capacity(queued.len());
+        for (hunter, prey, _, amount) in queued {
+            let energy = -self.adjust_energy(prey, -amount).unwrap_or(0.);
+            if energy > 0. {
+                self.adjust_energy(hunter, energy * 0.70);
+                events.push(Catch {
+                    hunter,
+                    prey,
+                    energy,
+                });
+            }
+        }
+        events
+    }
 }
 
 #[cfg(test)]
@@ -846,6 +1140,163 @@ mod tests {
                 *samples.last().unwrap() as f64 / 1000.
             );
         }
+    }
+
+    fn habitat_sample(id: u64, x: f32, cover: f32, water: bool) -> TrophicSample {
+        TrophicSample {
+            id,
+            position: Vec2::new(x, 0.),
+            cover,
+            water,
+        }
+    }
+
+    fn food_chain() -> Life {
+        let mut life = Life::new(51);
+        life.register(1, Form::Mantis.generate(1)).unwrap();
+        life.register(2, Form::Moth.generate(2)).unwrap();
+        life.adjust_energy(1, -0.25);
+        life
+    }
+
+    #[test]
+    fn observations_drive_stalking_evasion_and_contact_before_energy_moves() {
+        let mut life = food_chain();
+        let previous = life.to_json().unwrap();
+        let far = [
+            habitat_sample(2, 182., 0., false),
+            habitat_sample(1, 0., 0., false),
+        ];
+        assert!(life.advance_trophic(0.2, &far, |_| Some(0.)).is_empty());
+        let hunter = life.tactic(1).unwrap();
+        assert_eq!(hunter.mode, TacticMode::Stalk);
+        assert_eq!(hunter.target, Some(2));
+        assert_eq!(hunter.goal, Some(Vec2::new(155., 0.)));
+        assert!(hunter.readout.activation.iter().any(|v| v.abs() > 0.001));
+        assert!(hunter.speed < 1.);
+        assert_eq!(life.to_json().unwrap(), previous);
+        let close = [
+            habitat_sample(1, 0., 0., false),
+            habitat_sample(2, 26., 0., false),
+        ];
+        assert!(life.advance_trophic(0.2, &close, |_| Some(0.)).is_empty());
+        assert_eq!(life.tactic(1).unwrap().mode, TacticMode::Pursue);
+        let moth = life.tactic(2).unwrap();
+        assert_eq!(moth.mode, TacticMode::Flee);
+        assert!(moth.goal.unwrap().x > 26.);
+        assert!(moth.speed > 1.);
+        let mut caught = Vec::new();
+        for _ in 0..6 {
+            caught.extend(life.advance_trophic(0.2, &close, |_| Some(0.)));
+        }
+        assert_eq!(caught.len(), 1);
+        let [catch] = caught.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!((catch.hunter, catch.prey), (1, 2));
+        assert!((life.record(2).unwrap().energy - (0.82 - catch.energy)).abs() < 0.00001);
+        assert!((life.record(1).unwrap().energy - (0.57 + catch.energy * 0.70)).abs() < 0.00001);
+        assert_eq!(life.tactic(1).unwrap().mode, TacticMode::Recover);
+    }
+
+    #[test]
+    fn dry_refuges_and_water_block_strikes_and_stale_senses_reset_contact() {
+        let mut life = food_chain();
+        let exposed = [
+            habitat_sample(1, 0., 0., false),
+            habitat_sample(2, 23., 0., false),
+        ];
+        let protected = [exposed[0], habitat_sample(2, 39., 0.92, false)];
+        let watery = [exposed[0], habitat_sample(2, 17., 0., true)];
+        assert!(life.advance_trophic(0.2, &exposed, |_| Some(0.)).is_empty());
+        assert!(life
+            .advance_trophic(0.2, &protected, |_| Some(0.92))
+            .is_empty());
+        assert_eq!(life.tactic(2).unwrap().mode, TacticMode::Hiding);
+        assert_eq!(life.tactic(1).unwrap().target, None);
+        for _ in 0..8 {
+            assert!(life.advance_trophic(0.2, &watery, |_| None).is_empty());
+        }
+        for _ in 0..8 {
+            assert!(life
+                .advance_trophic(0.2, &exposed, |_| Some(0.92))
+                .is_empty());
+        }
+        let saved = life.to_json().unwrap();
+        let mut restored = Life::from_json(&saved).unwrap();
+        assert!(restored.tactic(1).is_none());
+        assert_eq!(restored.to_json().unwrap(), saved);
+        assert!(life.advance_trophic(0.2, &[], |_| None).is_empty());
+        assert!(life.tactic(1).is_none());
+        assert!(life.advance_trophic(0.2, &exposed, |_| Some(0.)).is_empty());
+        assert_eq!(life.record(2).unwrap().energy, 0.82);
+    }
+
+    #[test]
+    fn active_hunt_interrupts_mating_but_pair_can_resume_in_quiet_habitat() {
+        let mut life = Life::new(198);
+        for id in 1..=2 {
+            life.register(id, Form::Moth.generate(id)).unwrap();
+        }
+        life.register(3, Form::Mantis.generate(3)).unwrap();
+        life.adjust_energy(3, -0.25);
+        let watched = [
+            habitat_sample(1, 0., 0.48, false),
+            habitat_sample(2, 20., 0.48, false),
+            habitat_sample(3, 72., 0.48, false),
+        ];
+        let mut observations = [
+            location(1, 0., 0.018, 0.48),
+            location(2, 20., 0.018, 0.48),
+            location(3, 72., 0., 0.48),
+        ];
+        for _ in 0..34 {
+            assert!(life
+                .advance_trophic(0.1, &watched, |_| Some(0.48))
+                .is_empty());
+            life.tick(0.1, &observations);
+        }
+        assert_eq!(life.records().len(), 3);
+        assert!(life.state.mating.is_empty());
+        let quiet = [watched[0], watched[1], habitat_sample(3, 720., 0.48, false)];
+        observations[2] = location(3, 720., 0., 0.48);
+        for _ in 0..31 {
+            life.advance_trophic(0.1, &quiet, |_| Some(0.48));
+            life.tick(0.1, &observations);
+        }
+        assert_eq!(life.records().len(), 4);
+        assert_eq!(life.records()[3].parents, Some([1, 2]));
+        Life::from_json(&life.to_json().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn simultaneous_hunters_have_stable_priority_and_cannot_double_strike() {
+        let mut a = food_chain();
+        a.register(3, Form::Mantis.generate(3)).unwrap();
+        a.adjust_energy(3, -0.25);
+        let mut b = Life::from_json(&a.to_json().unwrap()).unwrap();
+        let scene = [
+            habitat_sample(1, 0., 0., false),
+            habitat_sample(2, 20., 0., false),
+            habitat_sample(3, 41., 0., false),
+        ];
+        let a_events = a.advance_trophic(0.2, &scene, |_| Some(0.));
+        let reverse = [scene[2], scene[1], scene[0]];
+        assert!(a_events.is_empty());
+        assert!(b.advance_trophic(0.2, &reverse, |_| Some(0.)).is_empty());
+        // Force both into the same contact step independent of neural weights.
+        for life in [&mut a, &mut b] {
+            for hunter in [1, 3] {
+                life.instincts.get_mut(&hunter).unwrap().contact = 1.;
+            }
+        }
+        let a_events = a.advance_trophic(0.2, &scene, |_| Some(0.));
+        let b_events = b.advance_trophic(0.2, &reverse, |_| Some(0.));
+        assert_eq!(a_events.len(), 1);
+        assert_eq!(b_events.len(), 1);
+        assert_eq!(a_events[0].hunter, 1);
+        assert_eq!(b_events[0].hunter, 1);
+        assert_eq!(a.to_json().unwrap(), b.to_json().unwrap());
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub(crate) enum Mode {
     World,
     Garden,
     BackOnly,
+    Journal,
     Chart,
     Settings,
     Atlas,
@@ -214,7 +215,12 @@ fn groups(mode: Mode) -> &'static [Group] {
         Mode::Atlas => ATLAS,
         Mode::Chart => CHART,
         Mode::Inspector => INSPECTOR,
-        Mode::Garden | Mode::BackOnly | Mode::Gallery | Mode::Lineage | Mode::Text => &[],
+        Mode::Garden
+        | Mode::BackOnly
+        | Mode::Journal
+        | Mode::Gallery
+        | Mode::Lineage
+        | Mode::Text => &[],
     }
 }
 
@@ -405,7 +411,7 @@ impl Palette {
             .count();
         // Track presses only on the world: commands retain their existing
         // pointer path, including outside-to-dismiss and keyboard controls.
-        let accepts_gestures = matches!(mode, Mode::World | Mode::Inspector);
+        let accepts_gestures = matches!(mode, Mode::World | Mode::Inspector | Mode::Journal);
         let world = self.gestures.step_android(
             &points,
             vec2(screen_width(), screen_height()),

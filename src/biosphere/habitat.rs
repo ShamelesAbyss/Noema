@@ -3,6 +3,10 @@
 //! Rain supplies water, local fertility supplies nutrients, and producer turnover
 //! recycles into decomposing litter. This is not a biological or energy model.
 
+use noema_core::{
+    aetherium::{Region, World, RADIUS},
+    Vec2,
+};
 use serde::{Deserialize, Serialize};
 
 pub const SIDE: usize = 32;
@@ -123,6 +127,111 @@ impl Habitat {
             tick: 0,
             sites,
         }
+    }
+
+    pub(super) fn world_founder_sites(&self, count: usize, world: World) -> Vec<Vec2> {
+        let anchor = world.landmark(Region::Grove);
+        let home = (
+            anchor.x / (2. * RADIUS) + 0.5,
+            anchor.y / (2. * RADIUS) + 0.5,
+        );
+        self.founder_sites(count, home, |x, y| {
+            let at = world_point(x, y);
+            let banks = world.water_ratio(at);
+            if banks < 1. {
+                return None;
+            }
+            // Shore colonies get access to the watershed without hatching
+            // underwater. The rest are balanced across their real regions.
+            let region = if banks <= 1.34 {
+                Region::River
+            } else {
+                world.region(at)
+            };
+            Region::ALL
+                .iter()
+                .position(|&candidate| candidate == region)
+        })
+        .into_iter()
+        .map(|(x, y)| world_point(x, y))
+        .collect()
+    }
+
+    /// Pick separated, traversable colonies from real geography and local
+    /// producer stocks. Small groups start within interaction range, but only
+    /// one is placed near the opening camera; other groups must be discovered.
+    /// This is used for fresh hatches only, not for checkpoint restoration.
+    fn founder_sites(
+        &self,
+        count: usize,
+        home: (f32, f32),
+        mut habitat_at: impl FnMut(f32, f32) -> Option<usize>,
+    ) -> Vec<(f32, f32)> {
+        const REGIONS: usize = 5;
+        const GROUP: usize = 3;
+        let mut region_counts = [0usize; REGIONS];
+        let mut candidates = Vec::with_capacity(SIDE * SIDE);
+        for (i, site) in self.sites.iter().enumerate() {
+            let x = (i % SIDE) as f32 + 0.5;
+            let y = (i / SIDE) as f32 + 0.5;
+            let center = (x / SIDE as f32, y / SIDE as f32);
+            let Some(region) = habitat_at(center.0, center.1).filter(|&r| r < REGIONS) else {
+                continue;
+            };
+            let sign = if variation(self.seed, i as u64, 6, 2) == 0 {
+                -1.
+            } else {
+                1.
+            };
+            let positions = [(-0.16, -0.10), (0.16, -0.10), (0., 0.21)]
+                .map(|(dx, dy)| ((x + dx * sign) / SIDE as f32, (y + dy * sign) / SIDE as f32));
+            if positions.iter().any(|&(x, y)| habitat_at(x, y).is_none()) {
+                continue;
+            }
+            let quality = i32::from(site.producer)
+                + i32::from(site.nutrients) / 3
+                + i32::from(variation(self.seed, i as u64, 7, 90));
+            let home_dist = distance_squared(center, home);
+            candidates.push((region, center, positions, quality, home_dist));
+        }
+        let mut centers = Vec::with_capacity(count.div_ceil(GROUP));
+        let mut positions = Vec::with_capacity(count);
+        while positions.len() < count {
+            let best = candidates
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (region, center, _, quality, home_dist))| {
+                    let clearance = centers
+                        .iter()
+                        .map(|&other| distance_squared(*center, other))
+                        .fold(2., f32::min);
+                    // Keep colonies at least three stock cells apart, including
+                    // across region boundaries.
+                    let group_gap = 3. / SIDE as f32;
+                    if clearance < group_gap * group_gap {
+                        return None;
+                    }
+                    let score = if centers.is_empty() {
+                        (0, (home_dist * 1_000_000.) as i32)
+                    } else {
+                        (
+                            region_counts[*region],
+                            -quality - (clearance.min(0.032) * 18_000.) as i32,
+                        )
+                    };
+                    Some((score, index))
+                })
+                .min();
+            let Some((_, index)) = best else {
+                break;
+            };
+            let (region, center, group, _, _) = candidates.swap_remove(index);
+            region_counts[region] += 1;
+            centers.push(center);
+            let remaining = count - positions.len();
+            positions.extend(group.into_iter().take(remaining));
+        }
+        positions
     }
 
     pub fn to_json(&self) -> Result<String, String> {
@@ -246,6 +355,14 @@ impl Habitat {
     }
 }
 
+fn world_point(x: f32, y: f32) -> Vec2 {
+    Vec2::new((x - 0.5) * 2. * RADIUS, (y - 0.5) * 2. * RADIUS)
+}
+
+fn distance_squared(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)
+}
+
 fn axis(value: f32) -> usize {
     let value = if value.is_finite() {
         value.clamp(0.0, 1.0)
@@ -315,6 +432,71 @@ fn evolve(site: &mut Site, rain: u16, evaporation: u16, growth: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn living_world_founders_never_spawn_submerged_and_start_near_camera() {
+        for seed in (0..96).chain([713, 123_456_789, u64::MAX]) {
+            let world = World::living(seed);
+            let sites = Habitat::new(seed).world_founder_sites(32, world);
+            assert_eq!(sites.len(), 32, "seed {seed}");
+            assert!(
+                sites.iter().all(|&p| world.water_ratio(p) >= 1.),
+                "seed {seed}"
+            );
+            let camera = world.landmark(Region::Grove);
+            assert!(
+                sites[..3].iter().all(|&p| (p - camera).length() < 410.),
+                "seed {seed}"
+            );
+            let mut regions = [false; 5];
+            for &site in &sites {
+                let region = if world.water_ratio(site) <= 1.4 {
+                    Region::River
+                } else {
+                    world.region(site)
+                };
+                regions[Region::ALL.iter().position(|&k| k == region).unwrap()] = true;
+            }
+            assert!(
+                regions.into_iter().filter(|&present| present).count() >= 4,
+                "seed {seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn founder_colonies_are_reproducible_separated_and_dry() {
+        let classify =
+            |x: f32, y: f32| (!(0.42..0.53).contains(&y)).then_some(((x * 5.) as usize).min(4));
+        let home = (0.28, 0.71);
+        let h = Habitat::new(73);
+        let sites = h.founder_sites(32, home, classify);
+        assert_eq!(sites, h.founder_sites(32, home, classify));
+        assert_ne!(sites, Habitat::new(74).founder_sites(32, home, classify));
+        assert_eq!(sites.len(), 32);
+        assert!(sites.iter().all(|&(x, y)| classify(x, y).is_some()));
+        assert!(sites[..3]
+            .iter()
+            .all(|&p| distance_squared(p, home) < 0.04_f32.powi(2)));
+        for colony in sites.chunks(3) {
+            for &p in colony.iter().skip(1) {
+                assert!((0.008_f32.powi(2)..0.013_f32.powi(2))
+                    .contains(&distance_squared(p, colony[0])));
+            }
+        }
+        for (i, &p) in sites.iter().enumerate() {
+            for (j, &other) in sites.iter().enumerate().skip(i + 1) {
+                if i / 3 != j / 3 {
+                    assert!(distance_squared(p, other) > 0.08_f32.powi(2));
+                }
+            }
+        }
+        let mut regions = [false; 5];
+        for &(x, y) in &sites {
+            regions[classify(x, y).unwrap()] = true;
+        }
+        assert!(regions.into_iter().all(|present| present));
+    }
 
     #[test]
     fn deterministic_ticks_and_seed_change() {

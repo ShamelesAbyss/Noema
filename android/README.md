@@ -1,4 +1,4 @@
-# NOEMA Biosphere · Android Test
+# NOEMA Wilds · Android Test
 
 This is a separately installable ARM64 Android build of the shared native
 NOEMA code, not the Chromium extension in a wrapper. It uses Miniquad's Android
@@ -15,9 +15,9 @@ and SHA-256. Java bridge source is fetched from an exact Miniquad 0.4.11 commit,
 verified before substitution, and accompanied by upstream MIT and Apache notices.
 Package verification is not Android launch or feature-parity proof.
 
-The Living Worlds test uses its own app ID, `com.shamelesabyss.noema.android.biosphere`,
+The Wilds test uses its own app ID, `com.shamelesabyss.noema.android.wild`,
 so it installs alongside earlier Android tests without touching their
-data. Open **NOEMA Biosphere** from the launcher.
+data. Open **NOEMA Wilds** from the launcher.
 
 This build uses a test-only debug certificate. A fresh CI runner can use a new
 certificate, so do not remove a working installation just to upgrade: a signed
@@ -43,15 +43,13 @@ not imply stream suspension or power-loss durability.
 
 ## Watch the grove
 
-Six seeded NOEMA founders draw different morphologies, sonic traits, and behavioral weights from native genomes. A shared seeded geography controls waterways, landmarks, current, and the EIDOLITH-backed terrain presentation. The existing neural controller, hunger, crowding and encounter memories influence movement, choosing food and returning to familiar residents.
+Seeded NOEMA founders draw different morphologies, sonic traits, and behavioral weights from native genomes. A shared seeded geography controls waterways, landmarks, current, and the EIDOLITH-backed terrain presentation. The existing neural controller, hunger, crowding and encounter memories influence movement, choosing food and returning to familiar residents.
 Eating dims a bed, which grows back. Nearby companions exchange an audible
 call and a visual trace; a field note names the individuals when it happens. Feeding notes use EIDOLITH RESONANCE to sample the same water and shelter geography.
 The environment still drives the original current, locomotion, nursery and sound
 systems. You can watch, pan away, or inspect a creature. The Biosphere checkpoint saves food stocks, season, learned watch memories, life state, genealogy, and resident profiles. The app does not simulate continuously in the background.
 
-Jar data lives under a separate app-private, seed-specific directory. Its saved
-creatures and existing world records can reopen; food levels and recent
-encounters are session-only. This is an Android test, not a migration or a
+Wilds data lives under a separate app-private, seed-specific directory. The Biosphere checkpoint restores creature and resource state. This is an Android test, not a migration or a
 claim of full Windows parity. On desktop development builds the same route is
 available as `noema --living-jar SEED NEW_DIRECTORY`.
 
@@ -63,7 +61,7 @@ and Android-native document import/export still need device verification.
 **DNA documents:** Open the Controls palette, choose **Export DNA**, then choose a location in the Android picker. A private copy is saved first. **Import DNA** reads only the chosen JSON file and uses the normal conflict rules; incompatible copies never replace existing specimens. Snapshot directories and full desktop profile migration are separate and are not imported here.
 
 
-## Biosphere experimental build
+## Wilds experimental build
 
 Thirty-two founders share each new world, with room for up to 64 live residents as families grow. Up to eight near the camera use full native rigs and neural watch behavior. Distant residents are individually tracked and use a coarser environment/energy model, not background rigs or audio. The headless model can simulate up to 512; this build does not claim 512 visible or GPU-rendered organisms.
 
@@ -72,3 +70,27 @@ Lakes, islands, and waterways affect the terrain shader and native physical flow
 Use Controls → Biosphere for ecology pause/speed and the World Journal. The microscope shows full body, neural activity and organ excitation layers. In wide view the microscope sits beside the world. The World Library reopens local worlds by their own seeds. A recovered checkpoint is intentionally read-only. The separate Android package does not migrate previous tester stores or access the desktop memorial.
 
 Known scope: the optional capped offline preview estimates climate and soil changes only, never moves or ages creatures, no sweeping claim of Android performance, and no Vulkan renderer switch. Deep distant behavior is coarser than the near simulation and the journal does not yet graph all history.
+
+### NOEMA Wilds tester
+
+A fresh hatch places 32 unique founders in resource-aware colonies: 19 grazers,
+8 scavengers, and 5 hunters before any user-supplied specimens. Terrain and
+water influence placement, safe cover, and the paths creatures take. Hunters
+stalk and pursue; threatened grazers can flee or hide after sensing danger.
+These choices use inherited TinyBrain weights and short-lived alarm memory,
+not an external model. Calm, sufficiently fed adults can produce offspring;
+death returns organic matter to the habitat. Creatures outside the view still
+take part in the ecosystem with cheaper movement, but do not use full rigs or
+emit offscreen audio.
+
+Open **Controls → Biosphere → World Journal** and tap a populated habitat to
+find its residents. **Latest activity** goes to a recorded event when
+available. Tap a creature to see its life stage, energy, and current instinct
+in the microscope. Not every hunt ends in a catch and not every world remains
+populated indefinitely.
+
+Wilds installs alongside Biosphere under its own Android application ID.
+Neither existing tester saves nor desktop installations are migrated or
+overwritten. The app works locally; it does not simulate indefinitely in the
+background. Hosted packaging and emulator results do not establish Fold
+thermals, hardware volume, GPU timing, or panel frame rate.

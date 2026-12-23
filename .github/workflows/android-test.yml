@@ -86,14 +86,23 @@ jobs:
       - name: Independently verify exact signed ARM64 artifact
         if: matrix.abi == 'arm64-v8a'
         run: |
+          set -euo pipefail
           python scripts/test_verify_android_apk.py
           tools="$ANDROID_HOME/build-tools/35.0.0"
           out=android/app/build/verified
           python scripts/verify_android_apk.py "$out/NOEMA-0.24.0-android-test-arm64.apk" \
-            --package com.shamelesabyss.noema.android.biosphere \
+            --package com.shamelesabyss.noema.android.wild \
             --apksigner "$tools/apksigner" --aapt2 "$tools/aapt2" --zipalign "$tools/zipalign" \
             --capture-cert > "$out/android-apk-verification.json"
-      - name: Launch the Living Jar and observe autonomous ecology
+          python - "$out/android-apk-verification.json" "$(git rev-parse --short=8 HEAD)" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as report:
+              evidence = json.load(report)
+          assert evidence["version_code"] == 24006
+          assert evidence["version_name"] == f"0.24.0-wilds.{sys.argv[2]}"
+          PY
+          (cd "$out" && sha256sum --check SHA256SUMS.txt)
+      - name: Observe sustained offline Wilds ecology and touch
         if: matrix.abi == 'x86_64'
         timeout-minutes: 9
         run: timeout --signal=TERM --kill-after=10s 7m bash android/verify-emulator.sh

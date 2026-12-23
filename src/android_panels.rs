@@ -1,6 +1,7 @@
 //! Readable native Android surfaces. The world continues behind the specimen view.
 use crate::{audio::SoundEngine, creature::Crawler, persistence::AppSettings};
 use macroquad::prelude::*;
+use noema_core::aetherium::{Region, World};
 
 const INK: Color = Color::new(0.94, 0.96, 1., 1.);
 const QUIET: Color = Color::new(0.67, 0.77, 0.87, 1.);
@@ -12,9 +13,13 @@ fn text_fit(text: &str, x: f32, y: f32, width: f32, size: u16, color: Color) {
     draw_text(text, x, y, size as f32 * scale, color);
 }
 
-fn surface(view: Vec2) -> Rect {
+fn surface_bounds(view: Vec2) -> Rect {
     let w = (view.x - 20.).clamp(1., 800.);
-    let r = Rect::new((view.x - w) * 0.5, 10., w, (view.y - 80.).max(1.));
+    Rect::new((view.x - w) * 0.5, 10., w, (view.y - 80.).max(1.))
+}
+
+fn surface(view: Vec2) -> Rect {
+    let r = surface_bounds(view);
     draw_rectangle(
         0.,
         0.,
@@ -77,7 +82,13 @@ pub(crate) fn inspect(
                 crate::biosphere::life::Role::Scavenger => "Scavenger",
             };
             text_fit(
-                &format!("{role} · {stage} · metabolic reserve {:.0}%", energy * 100.),
+                &format!(
+                    "{role} · {stage} · {} · {:.0}% reserve",
+                    biosphere
+                        .and_then(|bio| bio.instinct_label(crawler.genome.seed))
+                        .unwrap_or("Foraging"),
+                    energy * 100.,
+                ),
                 x,
                 r.y + 81.,
                 w,
@@ -140,24 +151,242 @@ pub(crate) fn habitat(
     text_fit(&local, 21., y + 19., w - 18., 16, EDGE);
 }
 
-pub(crate) fn journal(state: &crate::biosphere::runtime::Runtime, view: Vec2) {
-    let r = surface(view);
-    let x = r.x + 14.;
-    let w = r.w - 28.;
-    text_fit("WORLD JOURNAL", x, r.y + 34., w, 25, EDGE);
-    let rows = ((r.h - 69.) / 26.).max(1.) as usize;
+/// Paint and input share this model so panels stay usable on both Fold screens.
+struct JournalLayout {
+    panel: Rect,
+    cards: [Rect; 6],
+    notes_start: f32,
+    note_count: usize,
+}
+
+impl JournalLayout {
+    fn new(panel: Rect) -> Self {
+        // Six equal cards: five habitat surveys and the latest activity.
+        // Three columns fit landscape; narrower portrait uses two.
+        let columns = if panel.w >= 485. || panel.h < 245. {
+            3
+        } else {
+            2
+        };
+        let rows = 6 / columns;
+        let gap = 6.;
+        let inner = (panel.w - 24.).max(1.);
+        let card_w = ((inner - gap * (columns - 1) as f32) / columns as f32).max(1.);
+        let top = if panel.h >= 220. { 52. } else { 34. };
+        let card_h = ((panel.h - top - 27. - gap * (rows - 1) as f32) / rows as f32).clamp(1., 46.);
+        let cards = std::array::from_fn(|i| {
+            Rect::new(
+                panel.x + 12. + (i % columns) as f32 * (card_w + gap),
+                panel.y + top + (i / columns) as f32 * (card_h + gap),
+                card_w,
+                card_h,
+            )
+        });
+        let notes_start = cards[5].bottom() + 18.;
+        let note_count = ((panel.bottom() - notes_start - 7.) / 23.).floor().max(0.) as usize;
+        Self {
+            panel,
+            cards,
+            notes_start,
+            note_count,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct HabitatCard {
+    count: usize,
+    target: Option<Vec2>,
+    distance: f32,
+}
+
+fn survey(world: World, residents: impl Iterator<Item = Vec2>) -> [HabitatCard; 5] {
+    let mut census = [HabitatCard {
+        count: 0,
+        target: None,
+        distance: f32::INFINITY,
+    }; 5];
+    for at in residents {
+        if !at.is_finite() {
+            continue;
+        }
+        let core = noema_core::Vec2::new(at.x, at.y);
+        let region = if world.water_ratio(core) <= 1.34 {
+            Region::River
+        } else {
+            world.region(core)
+        };
+        let index = match region {
+            Region::Forest => 0,
+            Region::River => 1,
+            Region::Grove => 2,
+            Region::Expanse => 3,
+            Region::Cathedral => 4,
+        };
+        let anchor = world.landmark(region);
+        let distance = at.distance_squared(vec2(anchor.x, anchor.y));
+        let entry = &mut census[index];
+        entry.count += 1;
+        if distance < entry.distance {
+            entry.distance = distance;
+            entry.target = Some(at);
+        }
+    }
+    census
+}
+
+/// A blank region or absent activity cannot move the camera. Activity jumps
+/// are to recorded coordinates, not to an assumed current location.
+pub(crate) fn journal_target(
+    state: &crate::biosphere::runtime::Runtime,
+    view: Vec2,
+    world: World,
+    point: Vec2,
+) -> Option<Vec2> {
+    let layout = JournalLayout::new(surface_bounds(view));
+    let index = layout.cards.iter().position(|card| card.contains(point))?;
+    if index == 5 {
+        state.activity_focus().filter(|at| at.is_finite())
+    } else {
+        survey(world, state.resident_positions())[index].target
+    }
+}
+
+pub(crate) fn journal(state: &crate::biosphere::runtime::Runtime, view: Vec2, world: World) {
+    let layout = JournalLayout::new(surface(view));
+    let r = layout.panel;
+    let x = r.x + 12.;
+    let w = (r.w - 24.).max(1.);
+    let subtitle = r.h >= 220.;
+    text_fit("WORLD JOURNAL", x, r.y + 24., w, 23, EDGE);
+    if subtitle {
+        text_fit(
+            "Habitat census · Tap a populated habitat to watch",
+            x,
+            r.y + 43.,
+            w,
+            15,
+            QUIET,
+        );
+    }
+    let census = survey(world, state.resident_positions());
+    let action = state.activity_focus().is_some_and(|at| at.is_finite());
+    for (i, card) in layout.cards.into_iter().enumerate() {
+        let (title, enabled) = match Region::ALL.get(i) {
+            Some(region) => (region.name(), census[i].target.is_some()),
+            None => ("Latest activity", action),
+        };
+        let color = if enabled { EDGE } else { QUIET };
+        let bg = if enabled {
+            Color::from_rgba(23, 45, 55, 255)
+        } else {
+            Color::from_rgba(20, 27, 43, 255)
+        };
+        draw_rectangle(card.x, card.y, card.w, card.h, bg);
+        draw_rectangle_lines(card.x, card.y, card.w, card.h, 1., color);
+        if card.h >= 22. {
+            let size = (card.h * 0.39).min(16.) as u16;
+            let width = (card.w - 12.).max(1.);
+            text_fit(title, card.x + 6., card.y + card.h * 0.40, width, size, INK);
+            if let Some(entry) = census.get(i) {
+                text_fit(
+                    &format!("{} alive", entry.count),
+                    card.x + 6.,
+                    card.y + card.h * 0.84,
+                    width,
+                    size,
+                    color,
+                );
+            } else {
+                text_fit(
+                    if action {
+                        "Visit event site"
+                    } else {
+                        "None this visit"
+                    },
+                    card.x + 6.,
+                    card.y + card.h * 0.84,
+                    width,
+                    size,
+                    color,
+                );
+            }
+        }
+    }
+    if layout.note_count == 0 {
+        return;
+    }
+    text_fit("RECENT OBSERVATIONS", x, layout.notes_start, w, 14, EDGE);
     if state.notes().is_empty() {
         text_fit(
             "No major ecological events recorded yet.",
             x,
-            r.y + 69.,
+            layout.notes_start + 23.,
+            w,
+            17,
+            QUIET,
+        );
+    }
+    for (i, note) in state
+        .notes()
+        .iter()
+        .rev()
+        .take(layout.note_count)
+        .enumerate()
+    {
+        text_fit(
+            note,
+            x,
+            layout.notes_start + 23. * (i + 1) as f32,
             w,
             17,
             INK,
         );
     }
-    for (i, note) in state.notes().iter().rev().take(rows).enumerate() {
-        text_fit(note, x, r.y + 68. + i as f32 * 26., w, 17, INK);
+}
+
+#[cfg(test)]
+mod journal_tests {
+    use super::*;
+
+    #[test]
+    fn fold_and_phone_journal_tiles_fit_the_panel_and_do_not_overlap() {
+        for view in [
+            vec2(320., 600.),
+            vec2(680., 310.),
+            vec2(740., 740.),
+            vec2(1200., 840.),
+        ] {
+            let bounds = surface_bounds(view);
+            let layout = JournalLayout::new(bounds);
+            for (i, tile) in layout.cards.iter().enumerate() {
+                assert!(tile.h >= 44., "short hit target {tile:?} at {view:?}");
+                assert!(tile.x >= bounds.x && tile.y >= bounds.y);
+                assert!(tile.x + tile.w <= bounds.x + bounds.w + 0.01);
+                assert!(tile.bottom() <= bounds.bottom() + 0.01);
+                assert_eq!(
+                    layout.cards.iter().position(|r| r.contains(tile.center())),
+                    Some(i)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn census_counts_only_observed_positions_and_selects_a_real_resident() {
+        let world = World::living(41);
+        let a = world.landmark(Region::Grove);
+        let near = vec2(a.x, a.y);
+        assert_eq!(world.region(a), Region::Grove);
+        let b = world.landmark(Region::Forest);
+        let other = vec2(b.x, b.y);
+        assert_eq!(world.region(b), Region::Forest);
+        let invalid = vec2(f32::NAN, 0.);
+        let census = survey(world, [near, other, invalid].into_iter());
+        assert_eq!(census.iter().map(|row| row.count).sum::<usize>(), 2);
+        assert_eq!(census[2].target, Some(near));
+        assert_eq!(census[0].target, Some(other));
+        assert_eq!(census[1].target, None);
     }
 }
 

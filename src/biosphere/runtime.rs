@@ -1,8 +1,8 @@
 //! Android Biosphere wires the real NOEMA rigs to one survival/carrion/climate state.
 use super::{
     habitat::{Habitat, HabitatSample, STOCK_MAX},
-    life::{Event as LifeEvent, Life, Observation, Role},
-    save,
+    life::{Event as LifeEvent, Life, Observation, Role, Tactic, TacticMode, TrophicSample},
+    refuge, save,
 };
 use crate::{
     aetherium::watch_ecology::{EventKind, Memory, WatchEcology},
@@ -12,6 +12,7 @@ use crate::{
 use macroquad::prelude::*;
 use noema_core::{
     aetherium::{shelter::Shelters, World, RADIUS},
+    microfauna::Form,
     profile::OrganismProfile,
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,25 @@ const NORMAL_LIFE: usize = 8;
 const FOUNDERS: usize = 32;
 const POPULATION: usize = 64;
 const FOOD_PORTION: u16 = 235;
+
+// 19 grazers, 8 scavengers and 5 hunters in a standard new world. Separate
+// hunters into neighboring-prey colonies; the opening Grove colony is peaceful.
+const FOUNDER_ROLES: [Role; FOUNDERS] = {
+    use Role::{Grazer as G, Predator as P, Scavenger as S};
+    [
+        G, G, S, G, G, P, G, S, S, G, G, P, G, G, S, G, G, P, G, S, S, G, G, P, G, G, S, G, G, P,
+        G, S,
+    ]
+};
+
+fn founder_form(role: Role, entropy: u64) -> Form {
+    let forms: &[Form] = match role {
+        Role::Grazer => &[Form::Moth, Form::Gnat],
+        Role::Scavenger => &[Form::Ant, Form::Beetle],
+        Role::Predator => &[Form::Spider, Form::Mantis, Form::Centipede, Form::Dragonfly],
+    };
+    forms[(entropy % forms.len() as u64) as usize]
+}
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
@@ -50,18 +70,13 @@ pub(crate) struct Runtime {
     last_checkpoint: f64,
     pub(crate) world_clock: f32,
     offline_seconds: u64,
+    activity_focus: Option<(Vec2, f64)>,
+    tactic_revision: u64,
 }
 
 fn xy(pos: Vec2) -> (f32, f32) {
     let normalized = (pos / (2. * RADIUS) + 0.5).clamp(Vec2::ZERO, Vec2::ONE);
     (normalized.x, normalized.y)
-}
-
-fn label(crawlers: &[Crawler], id: u64) -> String {
-    crawlers.iter().find(|c| c.genome.seed == id).map_or_else(
-        || format!("Resident {:04X}", (id & 0xffff)),
-        |c| c.display_name().to_owned(),
-    )
 }
 
 impl Runtime {
@@ -77,9 +92,6 @@ impl Runtime {
         let (life, habitat, notes, world_clock, distant, last_unix) = match opened {
             save::Open::Fresh => {
                 let mut life = Life::with_capacity(seed, POPULATION);
-                for c in candidates.iter() {
-                    life.register_at(c.genome.seed, c.genome.clone(), c.head_pos())?;
-                }
                 let habitat = Habitat::with_hydrology(seed, |x, y| {
                     let px = (x - 0.5) * 2. * RADIUS;
                     let py = (y - 0.5) * 2. * RADIUS;
@@ -87,20 +99,24 @@ impl Runtime {
                     ((1. - (banks - 0.65).max(0.) * 0.54).clamp(0., 1.) * f32::from(STOCK_MAX))
                         as u16
                 });
+                let sites = habitat.world_founder_sites(FOUNDERS.max(candidates.len()), world);
+                if sites.len() != FOUNDERS.max(candidates.len()) {
+                    return Err("Could not find enough dry habitat for fresh founders".into());
+                }
                 let mut distant = Vec::with_capacity(POPULATION);
-                // Seed genuine individuals in other habitats without allocating
-                // a render rig, audio nodes, or a world-sized visible scene.
+                let mut profiles = candidates.drain(..).map(|c| c.to_active());
                 let mut rng = noema_core::SplitMix64::new(seed ^ 0x4f55_544c_414e_4453);
-                for i in candidates.len()..FOUNDERS {
-                    let form = noema_core::microfauna::Form::PRISM[i % 8];
-                    let generated = rng.next_u64();
-                    let genome = form.generate(generated);
-                    let region = noema_core::aetherium::Region::ALL[i % 5];
-                    let anchor = world.landmark(region);
-                    let at = vec2(
-                        anchor.x + rng.range_f32(-320., 320.),
-                        anchor.y + rng.range_f32(-260., 260.),
-                    );
+                for (i, at) in sites.into_iter().enumerate() {
+                    let at = vec2(at.x, at.y);
+                    if let Some(existing) = profiles.next() {
+                        let genome = &existing.bundle.genome;
+                        life.register_at(genome.seed, genome.clone(), at)?;
+                        distant.push(existing);
+                        continue;
+                    }
+                    let role = FOUNDER_ROLES[i % FOUNDERS];
+                    let form = founder_form(role, rng.next_u64());
+                    let genome = form.generate(rng.next_u64());
                     life.register_at(genome.seed, genome.clone(), at)?;
                     let profile = OrganismProfile::new_for_genome(&genome, 0);
                     let genome_seed = genome.seed;
@@ -164,6 +180,8 @@ impl Runtime {
             read_only: recovered,
             distant,
             last_checkpoint,
+            activity_focus: None,
+            tactic_revision: 0,
             world_clock,
             offline_seconds: if recovered || last_unix == 0 {
                 0
@@ -209,8 +227,59 @@ impl Runtime {
         Ok(())
     }
 
+    fn resident_name(&self, crawlers: &[Crawler], id: u64) -> String {
+        if let Some(crawler) = crawlers.iter().find(|c| c.genome.seed == id) {
+            return crawler.display_name().to_owned();
+        }
+        if let Some(specimen) = self.distant.iter().find(|p| p.bundle.genome.seed == id) {
+            return specimen
+                .bundle
+                .profile
+                .display_name(&specimen.bundle.genome)
+                .to_owned();
+        }
+        format!("Resident {:04X}", id & 0xffff)
+    }
+
+    pub(crate) fn instinct_label(&self, id: u64) -> Option<&'static str> {
+        Some(match self.life.tactic(id)?.mode {
+            TacticMode::Scout => "Surveying",
+            TacticMode::Stalk => "Stalking",
+            TacticMode::Pursue => "Pursuing",
+            TacticMode::Flee => "Evading",
+            TacticMode::Hiding => "Taking cover",
+            TacticMode::Recover => "Recovering",
+        })
+    }
+
     pub(crate) fn population(&self) -> usize {
         self.life.alive_count()
+    }
+
+    pub(crate) fn resident_positions(&self) -> impl Iterator<Item = Vec2> + '_ {
+        self.life
+            .records()
+            .iter()
+            .filter(|record| record.death.is_none())
+            .map(|record| Vec2::from_array(record.position))
+    }
+
+    pub(crate) fn activity_focus(&self) -> Option<Vec2> {
+        self.activity_focus
+            .filter(|(_, at)| self.life.elapsed() - *at <= 120.)
+            .map(|(position, _)| position)
+    }
+
+    fn mark_activity(&mut self, at: Vec2) {
+        self.activity_focus = Some((at, self.life.elapsed()));
+    }
+
+    pub(crate) fn tactic_revision(&self) -> u64 {
+        self.tactic_revision
+    }
+
+    pub(crate) fn tactic(&self, id: u64) -> Option<Tactic> {
+        self.life.tactic(id)
     }
 
     pub(crate) fn visible(&mut self, visible: &mut Vec<Crawler>, camera: Vec2) {
@@ -334,20 +403,7 @@ impl Runtime {
         }
         let head = c.head_pos();
         match self.life.role(me.id)? {
-            Role::Grazer => None,
-            Role::Predator => self
-                .life
-                .records()
-                .iter()
-                .filter(|r| {
-                    r.death.is_none() && r.id != me.id && self.life.role(r.id) == Some(Role::Grazer)
-                })
-                .map(|r| Vec2::from_array(r.position))
-                .filter(|p| p.distance_squared(head) <= 420_f32.powi(2))
-                .min_by(|a, b| {
-                    a.distance_squared(head)
-                        .total_cmp(&b.distance_squared(head))
-                }),
+            Role::Grazer | Role::Predator => None,
             Role::Scavenger => {
                 let here = self.climate(head);
                 if here.detritus >= 90 {
@@ -400,8 +456,11 @@ impl Runtime {
             if self.ticks.is_multiple_of(10) {
                 self.habitat.advance(1);
             }
+            if self.ticks.is_multiple_of(4) {
+                self.advance_trophic(crawlers, world, shelters);
+            }
             if self.ticks.is_multiple_of(20) {
-                self.food_web(crawlers, world, shelters);
+                self.feed_scavengers(crawlers);
             }
             let mut observations = crawlers
                 .iter()
@@ -416,7 +475,11 @@ impl Runtime {
                             .filter(|(id, _)| *id == c.genome.seed)
                             .map(|(_, food)| food)
                             .sum(),
-                        shelter: shelters.cover(noema_core::Vec2::new(head.x, head.y)),
+                        shelter: refuge::shelter(
+                            world,
+                            shelters,
+                            noema_core::Vec2::new(head.x, head.y),
+                        ),
                     }
                 })
                 .collect::<Vec<_>>();
@@ -434,9 +497,10 @@ impl Runtime {
                 let axis = Vec2::from_angle(rng.range_f32(0., std::f32::consts::TAU));
                 let neighbors = [at, at + axis * 122., at - axis * 122.];
                 let role = self.life.role(id).unwrap_or(Role::Grazer);
-                let at_best = neighbors
+                let forage_goal = neighbors
                     .into_iter()
                     .filter(|p| p.abs().max_element() < RADIUS)
+                    .filter(|p| world.water_ratio(to_core(*p)) >= 1. || *p == at)
                     .max_by_key(|p| {
                         let h = self.climate(*p);
                         if role == Role::Scavenger {
@@ -446,16 +510,20 @@ impl Runtime {
                         }
                     })
                     .unwrap_or(at);
-                if at_best != at {
-                    at += (at_best - at).normalize_or_zero() * STEP * 15.;
-                }
+                let tactic = self.life.tactic(id);
+                let goal = tactic.and_then(|plan| plan.goal).unwrap_or(forage_goal);
+                at += (goal - at).normalize_or_zero()
+                    * STEP
+                    * 15.
+                    * tactic.map_or(1., |plan| plan.speed);
+
                 let current = world.flow(to_core(at), self.life.elapsed() as f32);
                 at = (at + vec2(current.x, current.y) * STEP)
                     .clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS));
                 let (x, y) = xy(at);
-                let food = if self.ticks.is_multiple_of(20) && r.energy < 0.84 {
+                let food = if self.ticks.wrapping_add(id).is_multiple_of(20) && r.energy < 0.84 {
                     match role {
-                        Role::Grazer => f32::from(self.habitat.graze(x, y, 95)) / 95. * 0.025,
+                        Role::Grazer => f32::from(self.habitat.graze(x, y, 38)) / 38. * 0.018,
                         Role::Scavenger => f32::from(self.habitat.scavenge(x, y, 75)) / 75. * 0.11,
                         Role::Predator => 0.,
                     }
@@ -466,7 +534,7 @@ impl Runtime {
                     id,
                     position: at,
                     food,
-                    shelter: shelters.cover(to_core(at)),
+                    shelter: refuge::shelter(world, shelters, to_core(at)),
                 });
             }
             self.harvested.clear();
@@ -485,8 +553,8 @@ impl Runtime {
                         position,
                     } => {
                         let genome = *genome;
-                        let a = label(crawlers, parents[0]);
-                        let b = label(crawlers, parents[1]);
+                        let a = self.resident_name(crawlers, parents[0]);
+                        let b = self.resident_name(crawlers, parents[1]);
                         let mut profile = OrganismProfile::new_for_genome(&genome, 0);
                         profile.growth_stage = self.life.growth(id).unwrap_or(1.);
                         let name = profile.display_name(&genome).to_owned();
@@ -497,14 +565,15 @@ impl Runtime {
                             Default::default(),
                             Default::default(),
                         ));
-                        let _ = position;
+                        self.mark_activity(position);
                     }
                     LifeEvent::Died { id, position } => {
                         let (x, y) = xy(position);
                         self.habitat.deposit(x, y, 760);
+                        self.mark_activity(position);
                         self.note(format!(
                             "{} died; remains enrich the soil",
-                            label(crawlers, id)
+                            self.resident_name(crawlers, id)
                         ));
                         crawlers.retain(|c| c.genome.seed != id);
                         self.distant.retain(|p| p.bundle.genome.seed != id);
@@ -514,64 +583,66 @@ impl Runtime {
         }
     }
 
-    fn food_web(&mut self, crawlers: &[Crawler], world: World, shelters: &Shelters) {
+    fn advance_trophic(&mut self, crawlers: &[Crawler], world: World, shelters: &Shelters) {
+        let to_core = |p: Vec2| noema_core::Vec2::new(p.x, p.y);
+        let mut samples = Vec::with_capacity(POPULATION);
+        // Near and distant residents take part in the same hunt. Full motion
+        // rigs only supply fresher positions for the currently visible subset.
+        for record in self
+            .life
+            .records()
+            .iter()
+            .filter(|record| record.death.is_none())
+        {
+            let position = crawlers
+                .iter()
+                .find(|c| c.genome.seed == record.id)
+                .map_or(Vec2::from_array(record.position), Crawler::head_pos);
+            samples.push(TrophicSample {
+                id: record.id,
+                position,
+                cover: refuge::shelter(world, shelters, to_core(position)),
+                water: world.water_ratio(to_core(position)) < 1.,
+            });
+        }
+        self.tactic_revision = self.tactic_revision.wrapping_add(1);
+        for caught in self.life.advance_trophic(4. * STEP, &samples, |candidate| {
+            let p = to_core(candidate);
+            (candidate.is_finite()
+                && candidate.abs().max_element() < RADIUS
+                && world.water_ratio(p) >= 1.)
+                .then(|| refuge::shelter(world, shelters, p))
+        }) {
+            if let Some(prey) = samples.iter().find(|entry| entry.id == caught.prey) {
+                self.mark_activity(prey.position);
+            }
+            self.note(format!(
+                "{} caught {} ({}% energy)",
+                self.resident_name(crawlers, caught.hunter),
+                self.resident_name(crawlers, caught.prey),
+                (caught.energy * 100.).round() as u32,
+            ));
+        }
+    }
+
+    fn feed_scavengers(&mut self, crawlers: &[Crawler]) {
         for me in crawlers {
             let id = me.genome.seed;
-            let head = me.head_pos();
-            let (x, y) = xy(head);
-            if self
-                .life
-                .record(id)
-                .is_none_or(|r| r.energy < 0.08 || r.energy > 0.82)
+            if self.life.role(id) != Some(Role::Scavenger)
+                || self
+                    .life
+                    .record(id)
+                    .is_none_or(|r| r.energy < 0.08 || r.energy > 0.82)
             {
                 continue;
             }
-            match self.life.role(id) {
-                Some(Role::Predator) => {
-                    let prey = crawlers
-                        .iter()
-                        .filter(|c| {
-                            c.genome.seed != id
-                                && self.life.role(c.genome.seed) == Some(Role::Grazer)
-                        })
-                        .filter(|c| c.head_pos().distance_squared(head) < 52_f32.powi(2))
-                        .min_by(|a, b| {
-                            a.head_pos()
-                                .distance_squared(head)
-                                .total_cmp(&b.head_pos().distance_squared(head))
-                        });
-                    if let Some(prey) = prey {
-                        let p = prey.head_pos();
-                        let roof = shelters.cover(noema_core::Vec2::new(p.x, p.y));
-                        let water = world.water_ratio(noema_core::Vec2::new(p.x, p.y)) < 1.;
-                        let transferred = if roof < 0.58 && !water {
-                            -self
-                                .life
-                                .adjust_energy(prey.genome.seed, -0.11)
-                                .unwrap_or(0.)
-                        } else {
-                            0.
-                        };
-                        if transferred > 0. {
-                            self.life.adjust_energy(id, transferred * 0.68);
-                            self.note(format!(
-                                "{} caught {}",
-                                me.display_name(),
-                                prey.display_name()
-                            ));
-                        } else {
-                            self.life.adjust_energy(id, -0.022);
-                        }
-                    }
-                }
-                Some(Role::Scavenger) => {
-                    let taken = self.habitat.scavenge(x, y, 155);
-                    if taken > 0 {
-                        self.life.adjust_energy(id, f32::from(taken) / 155. * 0.16);
-                        self.note(format!("{} scavenged remains", me.display_name()));
-                    }
-                }
-                _ => (),
+            let head = me.head_pos();
+            let (x, y) = xy(head);
+            let taken = self.habitat.scavenge(x, y, 155);
+            if taken > 0 {
+                self.life.adjust_energy(id, f32::from(taken) / 155. * 0.16);
+                self.mark_activity(head);
+                self.note(format!("{} scavenged remains", me.display_name()));
             }
         }
     }

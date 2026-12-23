@@ -1,5 +1,7 @@
 mod habitat;
 pub(crate) mod life;
+#[cfg(any(target_os = "android", test))]
+mod refuge;
 #[cfg(target_os = "android")]
 pub(crate) mod runtime;
 mod save;

@@ -797,6 +797,10 @@ async fn run_application(
                 Crawler::from_active(active.clone(), start)
             })
             .collect()
+    } else if cfg!(target_os = "android") && living_jar {
+        // Native Biosphere creates its own balanced, distributed founders.
+        // The branch above still preserves explicitly carried specimens.
+        Vec::new()
     } else if let Some(seed) = jar_seed {
         aetherium::watch_session::population(noema_core::aetherium::World::living(seed))
     } else if capture_demo_dir.is_some() {
@@ -932,6 +936,8 @@ async fn run_application(
     let mut biosphere_speed = 1.;
     #[cfg(target_os = "android")]
     let mut biosphere_journal = false;
+    #[cfg(target_os = "android")]
+    let mut shown_tactic_revision = None;
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = world_mode.then(aetherium::Terrain::new);
     let atlas = aetherium::Atlas::new(aetherium);
@@ -981,8 +987,6 @@ async fn run_application(
     let mut android_first_frame = true;
     #[cfg(target_os = "android")]
     let mut android_document = None::<u64>;
-    #[cfg(target_os = "android")]
-    let mut watch_proof = [0_u32; 2];
 
     loop {
         if !world_mode || garden.is_some() || memory_room.is_some() {
@@ -995,11 +999,9 @@ async fn run_application(
                 Mode::Text
             } else if show_chart {
                 Mode::Chart
-            } else if biosphere_journal
-                || memory_room.is_some()
-                || scope.is_some()
-                || thresholds.is_some()
-            {
+            } else if biosphere_journal {
+                Mode::Journal
+            } else if memory_room.is_some() || scope.is_some() || thresholds.is_some() {
                 Mode::BackOnly
             } else if garden.is_some() {
                 Mode::Garden
@@ -2306,6 +2308,21 @@ async fn run_application(
             world_memory.advance(dt);
         }
         let mouse_screen = Vec2::from(mouse_position());
+        #[cfg(target_os = "android")]
+        let journal_was_open = biosphere_journal;
+        #[cfg(not(target_os = "android"))]
+        let journal_was_open = false;
+        #[cfg(target_os = "android")]
+        if journal_was_open {
+            if let Some(at) = touch_frame.world_tap.and_then(|tap| {
+                biosphere.as_ref().and_then(|state| {
+                    android_panels::journal_target(state, vec2(sw, sh), aetherium, tap)
+                })
+            }) {
+                navigation.center_observation(at);
+                biosphere_journal = false;
+            }
+        }
         let map_was_open = show_world_map;
         if show_world_map
             && modal == ModalInput::None
@@ -2440,6 +2457,7 @@ async fn run_application(
             && modal == ModalInput::None
             && !show_chart
             && !map_was_open
+            && !journal_was_open
             && !show_settings
             && (world_tap.is_none() || (!show_inspector && !show_gallery && !show_lineage))
             && (!living_jar || click_screen.y > 90. * settings.ui_scale)
@@ -2546,24 +2564,6 @@ async fn run_application(
                     camera_half_w,
                     (aetherium, &shelters),
                 );
-                #[cfg(target_os = "android")]
-                if watch_proof != [u32::MAX; 2] {
-                    use aetherium::watch_ecology::EventKind;
-                    let index = match event.kind {
-                        EventKind::Fed => 0,
-                        EventKind::Chorus => 1,
-                    };
-                    watch_proof[index] += 1;
-                    if watch_proof.iter().all(|count| *count > 0) {
-                        crate::android_host::smoke_mark_jar(&format!(
-                            "fed={} chorus={} residents={}",
-                            watch_proof[0],
-                            watch_proof[1],
-                            positions.len()
-                        ));
-                        watch_proof = [u32::MAX; 2];
-                    }
-                }
             }
         }
 
@@ -2646,6 +2646,13 @@ async fn run_application(
         } else {
             chorus = aetherium::chorus::Chorus::default();
         }
+        #[cfg(target_os = "android")]
+        let refresh_instinct = {
+            let revision = biosphere.as_ref().map(|state| state.tactic_revision());
+            let changed = shown_tactic_revision != revision;
+            shown_tactic_revision = revision;
+            changed
+        };
         for (i, crawler) in crawlers.iter_mut().enumerate() {
             if capture_demo_dir.is_some() && show_lineage {
                 crawler.guide_to(Vec2::new(
@@ -2711,10 +2718,31 @@ async fn run_application(
                 .flatten();
             if let Some(ecology) = watch.as_ref().filter(|_| world_mode) {
                 #[cfg(target_os = "android")]
-                if let Some(target) = biosphere.as_ref().and_then(|state| state.target(crawler)) {
-                    crawler.ecology_waypoint(target, noema_core::behavior::Intent::Revisit, dt);
-                } else {
-                    aetherium::watch_session::apply_intent(ecology, crawler, dt);
+                {
+                    let tactic = biosphere
+                        .as_ref()
+                        .and_then(|state| state.tactic(crawler.genome.seed));
+                    crawler.set_biosphere_pace(tactic.map(|plan| plan.speed));
+                    if refresh_instinct {
+                        if let Some(plan) = tactic {
+                            crawler.express_biosphere_instinct(plan.readout);
+                        }
+                    }
+                    let survival_goal = tactic.and_then(|plan| plan.goal);
+                    crawler.biosphere_waypoint(survival_goal);
+                    if survival_goal.is_none() {
+                        if let Some(target) =
+                            biosphere.as_ref().and_then(|state| state.target(crawler))
+                        {
+                            crawler.ecology_waypoint(
+                                target,
+                                noema_core::behavior::Intent::Revisit,
+                                dt,
+                            );
+                        } else {
+                            aetherium::watch_session::apply_intent(ecology, crawler, dt);
+                        }
+                    }
                 }
                 #[cfg(not(target_os = "android"))]
                 aetherium::watch_session::apply_intent(ecology, crawler, dt);
@@ -3410,7 +3438,7 @@ async fn run_application(
         #[cfg(target_os = "android")]
         if biosphere_journal {
             if let Some(state) = biosphere.as_ref() {
-                android_panels::journal(state, Vec2::new(sw, sh));
+                android_panels::journal(state, Vec2::new(sw, sh), aetherium);
             }
         }
         if show_chart {

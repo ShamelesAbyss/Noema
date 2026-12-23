@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Summarize native NOEMA checkpoints captured from a synthetic Wilds QA world.
+
+This is a read-only observation tool, not a save importer. Raw checkpoint contents,
+resident identities and genomes are not copied to stdout. Reported sectors are
+900-unit map bins, not geography-defined habitats or proof of off-screen rendering.
+"""
+import argparse
+from collections import Counter
+import json
+import math
+from pathlib import Path
+import statistics
+import sys
+
+MAX_BYTES = 4 * 1024 * 1024
+MAX_RECORDS = 4096
+RADIUS = 3600.0
+
+
+def expect(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def integer(value):
+    return type(value) is int and value >= 0
+
+
+def cell(position):
+    return tuple(math.floor((v + RADIUS) / 900.0) for v in position)
+
+
+def read_checkpoint(path):
+    with path.open("rb") as file:
+        raw = file.read(MAX_BYTES + 1)
+    expect(len(raw) <= MAX_BYTES, "checkpoint exceeds native byte limit")
+    envelope = json.loads(raw)
+    expect(envelope["schema"] == envelope["generator"] == 1, "unknown checkpoint format")
+    seed = envelope["seed"]
+    expect(integer(seed) and seed < 2**64, "invalid world seed")
+    state = envelope["state"]
+    life = json.loads(state["life"])
+    habitat = json.loads(state["habitat"])
+    expect(life["schema"] == habitat["version"] == 1, "unknown subsystem format")
+    expect(life["world_seed"] == habitat["seed"] == seed, "checkpoint seed mismatch")
+    time = life["elapsed"]
+    tick = habitat["tick"]
+    expect(number(time) and time >= 0 and integer(tick), "invalid simulation clocks")
+    records = life["records"]
+    expect(isinstance(records, list) and len(records) <= MAX_RECORDS, "invalid record bound")
+    generations = {}
+    living = {}
+    founders = []
+    births = deaths = 0
+    for r in records:
+        ident = r["id"]
+        expect(integer(ident) and ident not in generations, "invalid or duplicate resident ID")
+        parents = r["parents"]
+        if parents is None:
+            founders.append(r["position"])
+            generations[ident] = 0
+        else:
+            expect(
+                isinstance(parents, list) and len(parents) == 2
+                and all(integer(k) and k in generations for k in parents)
+                and parents[0] != parents[1],
+                "unknown or duplicate parents",
+            )
+            births += 1
+            generations[ident] = 1 + max(generations[k] for k in parents)
+        pos = r["position"]
+        expect(
+            isinstance(pos, list) and len(pos) == 2
+            and all(number(x) and abs(x) <= 1_000_000 for x in pos),
+            "invalid resident position",
+        )
+        if r["death"] is None:
+            living[ident] = pos
+        else:
+            expect(number(r["death"]) and 0 <= r["death"] <= time, "invalid death time")
+            deaths += 1
+    capacity = life["capacity"]
+    expect(integer(capacity) and 1 <= capacity <= 512, "invalid population capacity")
+    expect(len(living) <= capacity and life["next_birth"] == births, "population bounds disagree")
+    sites = habitat["sites"]
+    expect(isinstance(sites, list) and len(sites) == 32 * 32, "invalid habitat grid")
+    producer = [site["producer"] for site in sites]
+    expect(all(integer(x) and x <= 4096 for x in producer), "invalid producer stock")
+    expect(
+        sorted(s["genome"]["seed"] for s in state["profiles"]) == sorted(living),
+        "active profile roster and resident roster disagree",
+    )
+    sector_sizes = Counter(cell(pos) for pos in living.values())
+    notes = state["notes"]
+    expect(isinstance(notes, list) and all(isinstance(x, str) for x in notes), "invalid journal")
+    return seed, living, producer, {
+        "simulation_seconds": round(time, 3),
+        "habitat_tick": tick,
+        "living": len(living),
+        "founders_in_history": len(founders),
+        "founder_sectors": len(set(map(cell, founders))),
+        "occupied_sectors": len(sector_sizes),
+        "largest_sector_living": max(sector_sizes.values(), default=0),
+        "deepest_living_generation": max((generations[k] for k in living), default=0),
+        "deepest_historical_generation": max(generations.values(), default=0),
+        "lineage_births": births,
+        "deaths": deaths,
+        "median_producer_stock": statistics.median(producer),
+        "depleted_producer_cells": producer.count(0),
+        "catches_in_recent_journal": sum(
+            " caught " in note and "% energy)" in note for note in notes
+        ),
+    }
+
+
+def summarize(paths, require_progress=False, require_founders_dispersed=False):
+    readings = [read_checkpoint(path) for path in paths]
+    expect(bool(readings), "no checkpoints supplied")
+    seed = readings[0][0]
+    expect(all(r[0] == seed for r in readings), "different worlds in one observation")
+    metrics = [r[3] for r in readings]
+    for previous, current in zip(metrics, metrics[1:]):
+        expect(
+            all(
+                current[key] >= previous[key]
+                for key in ("simulation_seconds", "habitat_tick", "lineage_births", "deaths")
+            ),
+            "checkpoints must follow a single forward-playing world timeline",
+        )
+    start, end = metrics[0], metrics[-1]
+    deltas = {
+        "simulation_seconds": round(end["simulation_seconds"] - start["simulation_seconds"], 3),
+        "habitat_ticks": end["habitat_tick"] - start["habitat_tick"],
+        "births": end["lineage_births"] - start["lineage_births"],
+        "deaths": end["deaths"] - start["deaths"],
+        "producer_cells_changed": sum(a != b for a, b in zip(readings[0][2], readings[-1][2])),
+        "residents_moved": sum(
+            math.dist(pos, readings[-1][1][ident]) > 1.0
+            for ident, pos in readings[0][1].items() if ident in readings[-1][1]
+        ),
+    }
+    if require_progress:
+        expect(
+            deltas["simulation_seconds"] >= 10 and deltas["habitat_ticks"] >= 10
+            and deltas["residents_moved"] > 0 and deltas["producer_cells_changed"] > 0,
+            "no sustained simulation progression or ecology movement",
+        )
+    if require_founders_dispersed:
+        expect(
+            start["founders_in_history"] >= 32 and start["founder_sectors"] >= 6,
+            "initial world founders were not spread across at least six sectors",
+        )
+    return {
+        "scope": "native save observations; not renderer, brain-state, or performance proof",
+        "seed": seed,
+        "checkpoints": metrics,
+        "deltas": deltas,
+        "minimum_observed_living": min(m["living"] for m in metrics),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkpoints", nargs="+", type=Path)
+    parser.add_argument("--require-progress", action="store_true")
+    parser.add_argument("--require-founders-dispersed", action="store_true")
+    args = parser.parse_args()
+    try:
+        summary = summarize(
+            args.checkpoints, args.require_progress, args.require_founders_dispersed
+        )
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+        print(f"Wilds checkpoint check failed: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(summary, indent=2, allow_nan=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
