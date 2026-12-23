@@ -83,11 +83,14 @@ death returns organic matter to the habitat. Creatures outside the view still
 take part in the ecosystem with cheaper movement, but do not use full rigs or
 emit offscreen audio.
 
-Open **Controls → Biosphere → World Journal** and tap a populated habitat to
-find its residents. **Latest activity** goes to a recorded event when
-available. Tap a creature to see its life stage, energy, and current instinct
-in the microscope. Not every hunt ends in a catch and not every world remains
-populated indefinitely.
+Open **Controls → Biosphere → World Journal** to see living founders,
+descendants, and the highest surviving generation. Tap a habitat or a point
+on the atlas to visit, even if nobody lives there. **Latest activity** goes
+to a recorded event if available. Tap a creature to see its life stage,
+energy, family, and current instinct in the microscope. **Seeking a nest**
+means it is traveling toward a shared site, not that mating has occurred.
+Not every hunt ends in a catch and not every world remains populated
+indefinitely.
 
 Wilds installs alongside Biosphere under its own Android application ID.
 Neither existing tester saves nor desktop installations are migrated or
@@ -100,9 +103,12 @@ plans to lay out ten land biomes plus open water. The same field colors the
 Android terrain, shapes the plants you see, and sets how much forage each
 soil cell can regrow. The Journal can jump to an inhabited biome. Inspect a
 resident to see its generation and current local fit; fit affects energy
-use and yield from food actually eaten, not its DNA. Crossbreeds inherit
-traits through the existing NOEMA genome rules. No creature changes its
-inherited traits just because it moved across a border.
+use, patch choice, and yield from food actually eaten, not its DNA.
+Young grazers extract more energy from the same finite bite. Mature local
+descendants can seek dry sheltered rendezvous farther away when no nearby
+pair takes priority, but they still need ordinary close contact, time,
+enough reserve, and unrelated parents to produce offspring. Moving across
+a biome boundary cannot change a creature's inherited traits.
 
 Graze, strike, hatch, and scavenging cues follow committed simulation
 events. Creature duets use their original DNA-derived voices; EIDOLITH

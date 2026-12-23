@@ -6,7 +6,7 @@ use noema_core::{
     Genome, OrganismProfile, SpecimenBundle, SplitMix64,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Match the native game's bounded population and keep the lineage append-only.
 pub(crate) const MAX_ALIVE: usize = 8;
@@ -730,11 +730,16 @@ struct Mind {
 struct Courtship {
     partner: u64,
     nest: Vec2,
+    long_route: bool,
 }
 
 type Perception = BTreeMap<u64, (usize, TrophicSample, Role)>;
 
 const RENDEZVOUS_RADIUS: f32 = 185.;
+const DESCENDANT_RENDEZVOUS_RADIUS: f32 = 540.;
+const COURTSHIP_CELL: f32 = 192.;
+const MAX_NEST_CANDIDATES: usize = 4;
+const MAX_ROUTE_PROBE_GAP: f32 = 32.;
 const NEST_COVER: f32 = 0.37;
 
 const REFUGE: f32 = 0.64;
@@ -747,6 +752,18 @@ fn sight_cell(position: Vec2, predator: bool) -> (i32, i32, bool) {
     let at = (position / 256.).floor().as_ivec2();
     (at.x, at.y, predator)
 }
+fn courtship_cell(position: Vec2) -> (i32, i32) {
+    let at = (position / COURTSHIP_CELL).floor().as_ivec2();
+    (at.x, at.y)
+}
+
+fn dry_approach(from: Vec2, nest: Vec2, refuge: &mut impl FnMut(Vec2) -> Option<f32>) -> bool {
+    // The nest is checked separately. Probe the route at bounded intervals;
+    // a known flooded/invalid sample vetoes a direct approach.
+    let steps = (from.distance(nest) / MAX_ROUTE_PROBE_GAP).ceil().max(1.) as u32;
+    (0..steps).all(|i| refuge(from.lerp(nest, i as f32 / steps as f32)).is_some_and(f32::is_finite))
+}
+
 const ESCAPE_DIRECTIONS: [(f32, f32); 5] = [(1., 0.), (0.7, 0.7), (0.7, -0.7), (0., 1.), (0., -1.)];
 
 /// Sound/visibility, not a hard predator flag: motion state, movement
@@ -809,39 +826,58 @@ impl Life {
                     .is_none_or(|t| t.target.is_none() && matches!(t.mode, TacticMode::Scout))
         };
         let mut adults = BTreeMap::<_, Vec<_>>::new();
+        let mut descendants = BTreeMap::<_, Vec<_>>::new();
         let mut eligible = Vec::new();
         for &(i, sample, _) in sensed.values() {
             if !sample.water && ready(&self.state.records[i]) {
-                let (cx, cy, _) = sight_cell(sample.position, false);
-                adults.entry((cx, cy)).or_default().push((i, sample));
+                let cell = courtship_cell(sample.position);
+                adults.entry(cell).or_default().push((i, sample));
+                if self.state.records[i].parents.is_some() {
+                    descendants.entry(cell).or_default().push((i, sample));
+                }
                 eligible.push((i, sample));
             }
         }
         let nest_quality = |cover: f32| cover.is_finite() && cover.clamp(0., 1.) >= NEST_COVER;
+        let dwelling: BTreeSet<_> = self.state.mating.iter().map(|pair| pair.ids).collect();
         let mut plans = BTreeMap::new();
-        for &(i, a) in &eligible {
-            if plans.contains_key(&a.id) {
-                continue;
+        // Resolve every local candidate first. A distant plan must not take
+        // an otherwise viable nearby partner away from someone else.
+        for radius in [RENDEZVOUS_RADIUS, DESCENDANT_RENDEZVOUS_RADIUS] {
+            let remote = radius > RENDEZVOUS_RADIUS;
+            if remote && descendants.is_empty() {
+                break;
             }
-            let (cx, cy, _) = sight_cell(a.position, false);
-            let candidates = (cx - 1..=cx + 1).flat_map(|x| {
-                let adults = &adults;
-                (cy - 1..=cy + 1).flat_map(move |y| adults.get(&(x, y)).into_iter().flatten())
-            });
-            let mut nearby = Vec::new();
-            for &(j, b) in candidates {
-                let squared = a.position.distance_squared(b.position);
-                if b.id > a.id
-                    && !plans.contains_key(&b.id)
-                    && squared <= RENDEZVOUS_RADIUS * RENDEZVOUS_RADIUS
-                    && !related(&self.state.records[i], &self.state.records[j])
-                {
+            let reach = (radius / COURTSHIP_CELL).ceil() as i32;
+            for &(i, a) in &eligible {
+                if plans.contains_key(&a.id) {
+                    continue;
+                }
+                let a_record = &self.state.records[i];
+                let grid = if remote && a_record.parents.is_none() {
+                    &descendants
+                } else {
+                    &adults
+                };
+                let (cx, cy) = courtship_cell(a.position);
+                let candidates = (cx - reach..=cx + reach).flat_map(|x| {
+                    (cy - reach..=cy + reach)
+                        .flat_map(move |y| grid.get(&(x, y)).into_iter().flatten())
+                });
+                let mut shortlist = Vec::<(f32, u64, Vec2)>::with_capacity(MAX_NEST_CANDIDATES);
+                for &(j, b) in candidates {
+                    let squared = a.position.distance_squared(b.position);
+                    let b_record = &self.state.records[j];
+                    if b.id <= a.id
+                        || plans.contains_key(&b.id)
+                        || squared > radius * radius
+                        || (remote && squared <= RENDEZVOUS_RADIUS * RENDEZVOUS_RADIUS)
+                        || related(a_record, b_record)
+                    {
+                        continue;
+                    }
                     let persistent = previous.get(&a.id).is_some_and(|p| p.partner == b.id);
-                    let dwell = self
-                        .state
-                        .mating
-                        .iter()
-                        .any(|pair| pair.ids == [a.id, b.id]);
+                    let dwell = dwelling.contains(&[a.id, b.id]);
                     let rank = squared.sqrt()
                         - if dwell {
                             190.
@@ -850,41 +886,61 @@ impl Life {
                         } else {
                             0.
                         };
-                    nearby.push((rank, b.id, b.position));
-                }
-            }
-            nearby.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            // Nearest few candidates only; shelter probes must not turn a
-            // crowded, unsheltered clearing into a quadratic path search.
-            for (_, partner, position) in nearby.into_iter().take(4) {
-                let between = a.position.lerp(position, 0.5);
-                let direction = (position - a.position).normalize_or_zero();
-                let side = Vec2::new(-direction.y, direction.x);
-                let last = previous.get(&a.id).filter(|p| p.partner == partner);
-                let locations = last.map(|p| p.nest).into_iter().chain([
-                    between,
-                    between + side * 35.,
-                    between - side * 35.,
-                    a.position.lerp(position, 0.27),
-                    a.position.lerp(position, 0.73),
-                ]);
-                let goal = locations
-                    .filter(|p| p.distance_squared(between) <= 70. * 70.)
-                    .find(|&p| {
-                        refuge(p).is_some_and(nest_quality)
-                            && refuge(a.position.lerp(p, 0.5)).is_some()
-                            && refuge(position.lerp(p, 0.5)).is_some()
+                    // Keep only the best few ranks even in a dense cell.
+                    let place = shortlist.partition_point(|&(r, id, _)| {
+                        r.total_cmp(&rank).then(id.cmp(&b.id)).is_lt()
                     });
-                if let Some(nest) = goal {
-                    plans.insert(a.id, Courtship { partner, nest });
-                    plans.insert(
-                        partner,
-                        Courtship {
-                            partner: a.id,
-                            nest,
-                        },
-                    );
-                    break;
+                    if place < MAX_NEST_CANDIDATES {
+                        if shortlist.len() == MAX_NEST_CANDIDATES {
+                            shortlist.pop();
+                        }
+                        shortlist.insert(place, (rank, b.id, b.position));
+                    }
+                }
+                for (_, partner, position) in shortlist {
+                    let between = a.position.lerp(position, 0.5);
+                    let direction = (position - a.position).normalize_or_zero();
+                    let side = Vec2::new(-direction.y, direction.x);
+                    let last = previous.get(&a.id).filter(|p| p.partner == partner);
+                    let long_route = remote || last.is_some_and(|p| p.long_route);
+                    let locations = last.map(|p| p.nest).into_iter().chain([
+                        between,
+                        between + side * 35.,
+                        between - side * 35.,
+                        a.position.lerp(position, 0.27),
+                        a.position.lerp(position, 0.73),
+                    ]);
+                    let goal = locations
+                        .filter(|p| p.distance_squared(between) <= 70. * 70.)
+                        .find(|&p| {
+                            refuge(p).is_some_and(nest_quality)
+                                && if long_route {
+                                    dry_approach(a.position, p, refuge)
+                                        && dry_approach(position, p, refuge)
+                                } else {
+                                    refuge(a.position.lerp(p, 0.5)).is_some()
+                                        && refuge(position.lerp(p, 0.5)).is_some()
+                                }
+                        });
+                    if let Some(nest) = goal {
+                        plans.insert(
+                            a.id,
+                            Courtship {
+                                partner,
+                                nest,
+                                long_route,
+                            },
+                        );
+                        plans.insert(
+                            partner,
+                            Courtship {
+                                partner: a.id,
+                                nest,
+                                long_route,
+                            },
+                        );
+                        break;
+                    }
                 }
             }
         }
@@ -1610,6 +1666,149 @@ mod tests {
         ));
         let save = life.to_json().unwrap();
         assert_eq!(Life::from_json(&save).unwrap().to_json().unwrap(), save);
+    }
+
+    fn separated_courtship_families() -> (Life, [u64; 2]) {
+        let mut life = Life::new(198);
+        for id in 1..=4 {
+            life.register(id, Form::Moth.generate(id)).unwrap();
+        }
+        let families = [
+            location(1, -395., 0., 0.8),
+            location(2, -375., 0., 0.8),
+            location(3, 115., 0., 0.8),
+            location(4, 135., 0., 0.8),
+        ];
+        for _ in 0..29 {
+            life.tick(0.1, &families);
+        }
+        let children = [life.records()[4].id, life.records()[5].id];
+        assert_eq!(life.record(children[0]).unwrap().parents, Some([1, 2]));
+        assert_eq!(life.record(children[1]).unwrap().parents, Some([3, 4]));
+        for _ in 0..190 {
+            life.tick(
+                0.1,
+                &[
+                    location(children[0], -385., 0.03, 0.8),
+                    location(children[1], 125., 0.03, 0.8),
+                ],
+            );
+        }
+        assert!(children
+            .iter()
+            .all(|id| life.stage(*id) == Some(Stage::Adult)));
+        (life, children)
+    }
+
+    #[test]
+    fn dry_long_rendezvous_is_advice_until_real_contact_and_dwell() {
+        let (mut life, [a, b]) = separated_courtship_families();
+        let distant = [
+            habitat_sample(a, -385., 0.8, false),
+            habitat_sample(b, 125., 0.8, false),
+        ];
+        let checkpoint = life.to_json().unwrap();
+        life.advance_trophic(0.2, &distant, |_| Some(0.8));
+        assert_eq!(life.courtship_goal(a), Some(Vec2::new(-130., 0.)));
+        assert_eq!(life.courtship_goal(b), life.courtship_goal(a));
+        assert_eq!(
+            life.to_json().unwrap(),
+            checkpoint,
+            "plans do not move anyone"
+        );
+        for _ in 0..34 {
+            life.tick(
+                0.1,
+                &[location(a, -385., 0., 0.8), location(b, 125., 0., 0.8)],
+            );
+        }
+        assert_eq!(life.records().len(), 6);
+        assert!(life.state.mating.is_empty());
+
+        // The ordinary 94-unit and dwell gate still controls the actual birth.
+        let together = [location(a, -132., 0., 0.8), location(b, -128., 0., 0.8)];
+        for _ in 0..12 {
+            life.tick(0.1, &together);
+        }
+        assert_eq!(life.records().len(), 6);
+        for _ in 0..18 {
+            life.tick(0.1, &together);
+        }
+        let descendant = &life.records()[6];
+        assert_eq!(descendant.parents, Some([a.min(b), a.max(b)]));
+        assert_eq!(descendant.genome.generation, 2);
+    }
+
+    #[test]
+    fn flooded_routes_kin_founders_and_out_of_range_pairs_cannot_plan_long_travel() {
+        let (mut life, [a, b]) = separated_courtship_families();
+        let left = habitat_sample(a, -385., 0.8, false);
+        let right = habitat_sample(b, 125., 0.8, false);
+        let dry = |_| Some(0.8);
+        life.advance_trophic(0.2, &[left, right], dry);
+        assert!(life.courtship_goal(a).is_some());
+        // Nest, ends and previous halfway probes stay dry; an intervening
+        // water belt cuts off every reachable direct approach.
+        life.advance_trophic(0.2, &[left, right], |p| {
+            (!(-337. ..=-297.).contains(&p.x)).then_some(0.8)
+        });
+        assert!(life.courtship_goal(a).is_none());
+        life.advance_trophic(0.2, &[left, habitat_sample(b, 156., 0.8, false)], dry);
+        assert!(life.courtship_goal(a).is_none(), "541 exceeds the 540 cap");
+
+        let father = habitat_sample(1, 125., 0.8, false);
+        reset_courtship_founders(&mut life, [1, 3]);
+        let unrelated = habitat_sample(3, 125., 0.8, false);
+        life.advance_trophic(0.2, &[left, unrelated], dry);
+        assert!(
+            life.courtship_goal(a).is_some(),
+            "same path with an eligible non-relative"
+        );
+        life.advance_trophic(0.2, &[left, father], dry);
+        assert!(
+            life.courtship_goal(a).is_none(),
+            "parent-child pair is excluded"
+        );
+        let founder = habitat_sample(3, -385., 0.8, false);
+        life.advance_trophic(0.2, &[founder, father], dry);
+        assert!(
+            life.courtship_goal(3).is_none(),
+            "founders retain the 185 cap"
+        );
+        life.advance_trophic(0.2, &[founder, habitat_sample(1, -230., 0.8, false)], dry);
+        assert!(
+            life.courtship_goal(3).is_some(),
+            "same founders can meet locally"
+        );
+    }
+
+    fn reset_courtship_founders(life: &mut Life, ids: [u64; 2]) {
+        // Parents remain on cooldown after the original birth until 27s.
+        for _ in 0..70 {
+            life.tick(0.1, &[]);
+        }
+        for id in ids {
+            life.adjust_energy(id, 0.25);
+            life.adjust_energy(id, 0.25);
+            let record = life.record(id).unwrap();
+            assert_eq!(record.stage(), Stage::Adult);
+            assert!(record.energy >= 0.65 && life.state.elapsed >= record.next_breed_at);
+        }
+    }
+
+    #[test]
+    fn nearby_pair_goes_first_even_when_a_lower_id_can_claim_the_remote_candidate() {
+        let (mut life, [a, _]) = separated_courtship_families();
+        reset_courtship_founders(&mut life, [3, 4]);
+        let scene = [
+            habitat_sample(3, -385., 0.8, false),
+            habitat_sample(4, 5., 0.8, false),
+            habitat_sample(a, 125., 0.8, false),
+        ];
+        life.advance_trophic(0.2, &scene, |_| Some(0.8));
+        assert!(life.courtship_goal(3).is_none());
+        assert_eq!(life.courtship_goal(4), Some(Vec2::new(65., 0.)));
+        assert_eq!(life.courtship_goal(a), life.courtship_goal(4));
     }
 
     #[test]

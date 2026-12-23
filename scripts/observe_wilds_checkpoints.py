@@ -22,6 +22,7 @@ RADIUS = 3600.0
 # so these are upper bounds on eligible adults and rendezvous pairs.
 MATURE, ELDER = 18.0, 100.0
 COURTSHIP_RESERVE, RENDEZVOUS_RADIUS = 0.65, 185.0
+DESCENDANT_RENDEZVOUS_RADIUS = 540.0
 
 
 def expect(condition, message):
@@ -47,19 +48,28 @@ def courtship_bounds(records, now):
         if r["death"] is None and MATURE <= r.get("age", -1) < ELDER
         and r.get("energy", -1) >= COURTSHIP_RESERVE and r.get("next_breed_at", math.inf) <= now
     ]
-    possible = involving_descendants = 0
+    possible = involving_descendants = within_descendant_rendezvous = 0
+    nearest_descendant_pair = math.inf
     for a, b in combinations(ready, 2):
         pa, pb = a["parents"] or (), b["parents"] or ()
-        if (a["id"] in pb or b["id"] in pa or any(k in pb for k in pa)
-                or math.dist(a["position"], b["position"]) > RENDEZVOUS_RADIUS):
+        if a["id"] in pb or b["id"] in pa or any(k in pb for k in pa):
             continue
-        possible += 1
-        involving_descendants += bool(pa or pb)
+        distance = math.dist(a["position"], b["position"])
+        if pa or pb:
+            nearest_descendant_pair = min(nearest_descendant_pair, distance)
+            within_descendant_rendezvous += distance <= DESCENDANT_RENDEZVOUS_RADIUS
+        if distance <= RENDEZVOUS_RADIUS:
+            possible += 1
+            involving_descendants += bool(pa or pb)
     return {
         "ready_adults_before_tactics_and_water": len(ready),
         "ready_descendants_before_tactics_and_water": sum(r["parents"] is not None for r in ready),
         "near_unrelated_ready_pairs_upper_bound": possible,
         "near_ready_pairs_with_descendant_upper_bound": involving_descendants,
+        "extended_ready_pairs_with_descendant_upper_bound": within_descendant_rendezvous,
+        "nearest_unrelated_ready_pair_with_descendant_world_units": (
+            round(nearest_descendant_pair, 1) if math.isfinite(nearest_descendant_pair) else None
+        ),
     }
 
 

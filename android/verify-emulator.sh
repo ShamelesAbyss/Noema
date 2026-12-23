@@ -58,27 +58,36 @@ adb shell input keyevent 82
 # Scope: the hosted emulator, never the user's phone. ADB uses the host
 # transport. Isolate the guest with airplane mode and explicitly disable
 # Wi-Fi (which can normally be allowed even in airplane mode) and data.
+# Disable Android's remembered Wi-Fi airplane-mode exception on this
+# disposable AVD, so a late-starting radio service cannot re-enable it.
+timeout 8 adb shell settings put global airplane_mode_toggleable_radios bluetooth,nfc
 timeout 8 adb shell cmd connectivity airplane-mode enable
-timeout 8 adb shell svc wifi disable || echo 'Wi-Fi service not ready; verify guest network below.'
-timeout 8 adb shell svc data disable || echo 'Telephony service not ready; verify guest network below.'
 verify_guest_offline() {
-  local mode default_network
+  local mode default_network wifi
   mode="$(timeout 6 adb shell settings get global airplane_mode_on | tr -d '\r')"
   default_network="$(timeout 6 adb shell dumpsys connectivity |
     tr -d '\r' | sed -nE 's/^[[:space:]]*Active default network:[[:space:]]*(.*)$/\1/p' | head -n 1)"
-  printf 'airplane_mode=%s active_default_network=%s\n' "$mode" "${default_network:-unreported}"
-  [[ "$mode" == 1 && "$default_network" =~ ^(none|null)$ ]]
+  wifi="$(timeout 6 adb shell cmd wifi status | tr -d '\r' || true)"
+  printf 'airplane_mode=%s active_default_network=%s wifi=%s\n' "$mode" \
+    "${default_network:-unreported}" "${wifi%%$'\n'*}"
+  [[ "$mode" == 1 && "$default_network" =~ ^(none|null)$ && "$wifi" == 'Wifi is disabled'* ]]
 }
 offline=0
 for n in {1..25}; do
+  if ((offline == 0)); then
+    timeout 8 adb shell cmd wifi set-wifi-enabled disabled || true
+    timeout 8 adb shell svc data disable || true
+  fi
   if verify_guest_offline > "$out/network-state.txt"; then
-    offline=1
-    break
+    offline=$((offline + 1))
+    ((offline >= 3)) && break
+  else
+    offline=0
   fi
   sleep 1
 done
 cat "$out/network-state.txt"
-[[ "$offline" == 1 ]]
+[[ "$offline" == 3 ]]
 adb install -t android/app/build/verified/NOEMA-0.24.0-android-test-x86_64.apk
 adb shell "run-as $pkg mkdir -p files"
 adb shell "run-as $pkg touch files/noema-native-smoke-enabled"
@@ -205,6 +214,10 @@ if [[ "$failed" == 0 && -s "$out/wilds-early.json" ]]; then
   next_sample=48
   soak_samples=()
   while ((SECONDS < deadline)); do
+    verify_guest_offline >> "$out/network-state-during.txt" || {
+      timeout 8 adb shell dumpsys connectivity > "$out/network-qualification-failure.txt" || true
+      exit 1
+    }
     if timeout 8 adb exec-out run-as "$pkg" cat "${world%/*}/biosphere-v1.json" > "$out/wilds-soak.json"; then
       seconds="$(python3 -c 'import sys, json; print(int(json.loads(json.load(open(sys.argv[1]))["state"]["life"])["elapsed"]))' "$out/wilds-soak.json" 2>/dev/null || true)"
       if [[ "$seconds" =~ ^[0-9]+$ ]] && ((seconds >= 162)); then
@@ -264,7 +277,10 @@ if [[ "$failed" == 0 ]]; then
     tee "$out/wilds-resume-summary.json"
 fi
 # Ensure the real runtime observation did not silently return online.
-verify_guest_offline | tee "$out/network-state-after.txt"
+verify_guest_offline | tee "$out/network-state-after.txt" || {
+  timeout 8 adb shell dumpsys connectivity > "$out/network-qualification-failure.txt" || true
+  exit 1
+}
 adb shell pidof "$pkg" | grep -E '[0-9]+'
 python3 - "$out" <<'PY'
 import pathlib, sys

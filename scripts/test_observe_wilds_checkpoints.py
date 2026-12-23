@@ -127,6 +127,8 @@ class ObservationTests(unittest.TestCase):
             "ready_descendants_before_tactics_and_water": 2,
             "near_unrelated_ready_pairs_upper_bound": 2,
             "near_ready_pairs_with_descendant_upper_bound": 1,
+            "extended_ready_pairs_with_descendant_upper_bound": 1,
+            "nearest_unrelated_ready_pair_with_descendant_world_units": 90.0,
         })
 
 

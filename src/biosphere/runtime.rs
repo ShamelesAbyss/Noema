@@ -264,6 +264,9 @@ impl Runtime {
     }
 
     pub(crate) fn instinct_label(&self, id: u64) -> Option<&'static str> {
+        if self.life.courtship_goal(id).is_some() {
+            return Some("Seeking a nest");
+        }
         Some(match self.life.tactic(id)?.mode {
             TacticMode::Scout => "Surveying",
             TacticMode::Stalk => "Stalking",
