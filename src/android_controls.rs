@@ -339,6 +339,24 @@ impl Layout {
         }
     }
 
+    // Host smoke uses the same hitboxes as painting and touch dispatch.
+    // A very short viewport may put Journal on a later controls page.
+    fn smoke_journal_controls(self) -> Option<(Vec2, Vec2)> {
+        let mut controls = None;
+        let mut journal = None;
+        self.each(Mode::World, false, 0, |rect, button| {
+            if button.action == Action::Toggle {
+                controls = Some(rect.center());
+            }
+        });
+        self.each(Mode::World, true, 0, |rect, button| {
+            if button.action == Action::Biosphere(BiosphereAction::Journal) {
+                journal = Some(rect.center());
+            }
+        });
+        controls.zip(journal)
+    }
+
     fn hit(self, mode: Mode, opened: bool, page: usize, point: Vec2) -> Option<Action> {
         let mut result = None;
         self.each(mode, opened, page, |rect, button| {
@@ -488,6 +506,10 @@ impl Palette {
         }
     }
 
+    pub(crate) fn smoke_journal_controls() -> Option<(Vec2, Vec2)> {
+        Layout::new(screen_width(), screen_height()).smoke_journal_controls()
+    }
+
     pub(crate) fn draw(&self) {
         push_camera_state();
         set_default_camera();
@@ -550,6 +572,23 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smoke_journal_points_hit_the_real_touch_commands() {
+        for (w, h) in [(320., 600.), (390., 844.), (700., 880.)] {
+            let layout = Layout::new(w, h);
+            let (controls, journal) = layout.smoke_journal_controls().unwrap();
+            assert_eq!(
+                layout.hit(Mode::World, false, 0, controls),
+                Some(Action::Toggle)
+            );
+            assert_eq!(
+                layout.hit(Mode::World, true, 0, journal),
+                Some(Action::Biosphere(BiosphereAction::Journal)),
+            );
+        }
+        assert!(Layout::new(320., 220.).smoke_journal_controls().is_none());
+    }
 
     #[test]
     fn command_panels_are_reachable_and_disjoint_across_screen_shapes() {

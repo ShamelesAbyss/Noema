@@ -188,6 +188,14 @@ pub(crate) fn smoke_mark(marker: &str) {
     }
 }
 
+// Separate receipts leave the existing launch/drag protocol untouched.
+pub(crate) fn smoke_journal_mark(marker: &str) {
+    let root = files_root();
+    if root.join("noema-native-smoke-enabled").is_file() {
+        let _ = std::fs::write(root.join("noema-native-smoke-journal"), marker);
+    }
+}
+
 /// Seed override only for isolated hosted smoke. A private sentinel planted
 /// via run-as is required; normal Android hatch behavior stays random.
 pub(crate) fn smoke_world_seed() -> Option<u64> {

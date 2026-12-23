@@ -587,7 +587,7 @@ pub(crate) fn journal(
     view: Vec2,
     atlas: &BiomeAtlas,
     classify: impl Fn(Vec2) -> BiomeKind,
-) {
+) -> bool {
     let layout = JournalLayout::new(surface(view));
     let r = layout.panel;
     let x = r.x + 12.;
@@ -686,7 +686,7 @@ pub(crate) fn journal(
         }
     }
     if layout.note_count == 0 {
-        return;
+        return layout.atlas.is_some();
     }
     text_fit("RECENT OBSERVATIONS", x, layout.notes_start, w, 14, EDGE);
     if state.notes().is_empty() {
@@ -715,6 +715,7 @@ pub(crate) fn journal(
             INK,
         );
     }
+    layout.atlas.is_some()
 }
 
 #[cfg(test)]

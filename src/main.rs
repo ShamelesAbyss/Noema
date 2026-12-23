@@ -996,6 +996,9 @@ async fn run_application(
     #[cfg(target_os = "android")]
     let mut android_first_frame = true;
     #[cfg(target_os = "android")]
+    let mut smoke_journal =
+        biosphere.is_some() && crate::android_host::smoke_world_seed().is_some();
+    #[cfg(target_os = "android")]
     let mut android_document = None::<u64>;
     #[cfg(target_os = "android")]
     let mut ecology_document = None::<u64>;
@@ -3565,11 +3568,16 @@ async fn run_application(
         }
 
         #[cfg(target_os = "android")]
+        let mut journal_atlas_drawn = None;
+        #[cfg(target_os = "android")]
         if biosphere_journal {
             if let Some((state, atlas)) = biosphere.as_ref().zip(biome_atlas.as_ref()) {
-                android_panels::journal(state, Vec2::new(sw, sh), atlas, |at| {
-                    state.engine_sample(at).biome
-                });
+                journal_atlas_drawn = Some(android_panels::journal(
+                    state,
+                    Vec2::new(sw, sh),
+                    atlas,
+                    |at| state.engine_sample(at).biome,
+                ));
             }
         }
         if show_chart {
@@ -3863,6 +3871,32 @@ async fn run_application(
                 screen_height() * 0.5 * dpi,
                 screen_width() * 0.18 * dpi,
             ));
+            if smoke_journal {
+                if let Some((controls, journal)) =
+                    android_controls::Palette::smoke_journal_controls()
+                {
+                    crate::android_host::smoke_journal_mark(&format!(
+                        "open {:.0} {:.0} {:.0} {:.0}",
+                        controls.x * dpi,
+                        controls.y * dpi,
+                        journal.x * dpi,
+                        journal.y * dpi,
+                    ));
+                } else {
+                    crate::android_host::smoke_journal_mark("controls layout too short");
+                }
+            }
+        }
+        #[cfg(target_os = "android")]
+        if smoke_journal {
+            if let Some(has_atlas) = journal_atlas_drawn {
+                crate::android_host::smoke_journal_mark(if has_atlas {
+                    "rendered atlas"
+                } else {
+                    "rendered census"
+                });
+                smoke_journal = false;
+            }
         }
     }
 }

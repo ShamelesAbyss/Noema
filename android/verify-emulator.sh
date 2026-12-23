@@ -249,7 +249,7 @@ if [[ "$failed" == 0 ]]; then
   adb shell am force-stop "$pkg"
   [[ -z "$(adb shell pidof "$pkg" | tr -d '\r' || true)" ]]
   timeout 8 adb exec-out run-as "$pkg" cat "$checkpoint" > "$out/wilds-pre-restart.json"
-  adb shell "run-as $pkg rm -f files/noema-native-smoke-receipt"
+  adb shell "run-as $pkg rm -f files/noema-native-smoke-receipt files/noema-native-smoke-journal"
   adb shell am start -W -n "$pkg/com.shamelesabyss.noema.android.MainActivity" |
     tee "$out/resume-activity.txt"
   grep -q 'Status: ok' "$out/resume-activity.txt"
@@ -292,5 +292,47 @@ third = (d / "aetherium-after-drag.png").read_bytes()
 assert third.startswith(b"\x89PNG\r\n\x1a\n") and len(third) > 4000
 assert first != second
 PY
+
+# Supplemental evidence only, after the main offline and persisted-route checks.
+# The app writes current hitbox centers; the commands below send real touches.
+capture_journal() {
+  local receipt word controls_x controls_y journal_x journal_y origin ox oy status temp xy x y i
+  receipt="$(timeout 5 adb shell "run-as $pkg cat files/noema-native-smoke-journal" | tr -d '\r')" || return 1
+  read -r word controls_x controls_y journal_x journal_y <<< "$receipt"
+  [[ "$word" == open && "$controls_x" =~ ^[0-9]+$ && "$controls_y" =~ ^[0-9]+$ &&
+     "$journal_x" =~ ^[0-9]+$ && "$journal_y" =~ ^[0-9]+$ ]] || return 1
+  origin="$(timeout 5 adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r')" || return 1
+  read -r ox oy <<< "$origin"
+  [[ "$ox" =~ ^[0-9]+$ && "$oy" =~ ^[0-9]+$ ]] || return 1
+  for xy in controls journal; do
+    if [[ $xy == controls ]]; then
+      x="$((controls_x + ox))" y="$((controls_y + oy))"
+    else
+      x="$((journal_x + ox))" y="$((journal_y + oy))"
+    fi
+    timeout 5 adb shell input motionevent DOWN "$x" "$y" || return 1
+    sleep 0.25
+    timeout 5 adb shell input motionevent UP "$x" "$y" || return 1
+    sleep 1
+  done
+  for i in {1..5}; do
+    status="$(timeout 5 adb shell "run-as $pkg cat files/noema-native-smoke-journal" | tr -d '\r')" || return 1
+    if [[ "$status" == 'rendered atlas' || "$status" == 'rendered census' ]]; then
+      temp="$out/wilds-journal.png.partial"
+      timeout 5 adb exec-out screencap -p > "$temp" || return 1
+      python3 -c 'import pathlib,sys; s=pathlib.Path(sys.argv[1]).read_bytes(); assert len(s)>4000 and s.startswith(b"\x89PNG\r\n\x1a\n")' "$temp" || return 1
+      mv -- "$temp" "$out/wilds-journal.png" || return 1
+      printf '%s\n' "$status"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+if [[ "$failed" == 0 ]]; then
+  # Keep a budget margin under the 11-minute outer smoke timeout.
+  { ((SECONDS < 580)) && capture_journal; } > "$out/wilds-journal-scope.txt" ||
+    printf 'Journal evidence unavailable; primary smoke result is independent.\n' >> "$out/wilds-journal-scope.txt"
+fi
 
 exit "$failed"
