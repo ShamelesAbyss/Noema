@@ -79,12 +79,13 @@ impl World {
         // Some basins have no lake, some have a broad inland lake with a
         // dry island; on other seeds an oxbow touches the main river.
         for (i, lake) in world.lakes.iter_mut().enumerate() {
-            let enabled = (seed.rotate_left(i as u32 * 13) >> 1) & 3 != 0;
+            let shape = SplitMix64::mix_u64(seed ^ ((i as u64 + 1) * 0x2d71_5a9c));
+            let enabled = shape & 3 != 0;
             if enabled {
                 let x = if i == 0 { -1450. } else { 1380. } + rng.range_f32(-500., 500.);
                 let y = if i == 0 { -400. } else { 380. } + rng.range_f32(-600., 600.);
                 let outer = rng.range_f32(245., 540.);
-                let island = if seed.rotate_right(i as u32 + 3) & 1 == 0 {
+                let island = if shape & 4 == 0 {
                     0.
                 } else {
                     outer * rng.range_f32(0.14, 0.30)

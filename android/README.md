@@ -65,7 +65,7 @@ and Android-native document import/export still need device verification.
 
 ## Biosphere experimental build
 
-Thirty-two individual residents share a world. Up to eight near the camera use full native rigs and neural watch behavior. Distant residents are individually tracked and use a coarser environment/energy model, not background rigs or audio. The headless model can simulate up to 512; this build does not claim 512 visible or GPU-rendered organisms.
+Thirty-two founders share each new world, with room for up to 64 live residents as families grow. Up to eight near the camera use full native rigs and neural watch behavior. Distant residents are individually tracked and use a coarser environment/energy model, not background rigs or audio. The headless model can simulate up to 512; this build does not claim 512 visible or GPU-rendered organisms.
 
 Lakes, islands, and waterways affect the terrain shader and native physical flow. World moisture and plant growth determine the available forage. Grazers consume plants; nearby predators can catch exposed prey; scavengers and decay share the same remaining stock. Death returns nutrients through decay. Viable nearby adults that remain in shelter can produce actual NOEMA descendants, with inherited anatomy and neural traits.
 

@@ -11,7 +11,7 @@ use noema_core::{
 };
 
 const MAX_ACTORS: usize = 8;
-const MAX_REMEMBERED: usize = 32;
+const MAX_REMEMBERED: usize = 64;
 const MAX_SITES: usize = 12;
 const FEED_RADIUS: f32 = 29.;
 const CHORUS_RADIUS: f32 = 74.;

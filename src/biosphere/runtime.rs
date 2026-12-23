@@ -20,7 +20,8 @@ use std::path::PathBuf;
 const STEP: f32 = 0.05;
 const MAX_NOTES: usize = 32;
 const NORMAL_LIFE: usize = 8;
-const POPULATION: usize = 32;
+const FOUNDERS: usize = 32;
+const POPULATION: usize = 64;
 const FOOD_PORTION: u16 = 235;
 
 #[derive(Serialize, Deserialize)]
@@ -90,7 +91,7 @@ impl Runtime {
                 // Seed genuine individuals in other habitats without allocating
                 // a render rig, audio nodes, or a world-sized visible scene.
                 let mut rng = noema_core::SplitMix64::new(seed ^ 0x4f55_544c_414e_4453);
-                for i in candidates.len()..POPULATION {
+                for i in candidates.len()..FOUNDERS {
                     let form = noema_core::microfauna::Form::PRISM[i % 8];
                     let generated = rng.next_u64();
                     let genome = form.generate(generated);
