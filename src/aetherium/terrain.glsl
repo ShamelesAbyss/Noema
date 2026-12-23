@@ -134,10 +134,14 @@ void main() {
         vec2 field_uv=clamp(world/(2.0*Lighting.z)+vec2(.5),0.0,1.0);
         vec4 field=texture2D(WildsPalette,field_uv);
         float density=field.a;
-        float grainlight=.12+.14*n+.10*strata+.12*day;
-        vec3 ground=field.rgb*grainlight*(1.0-.35*density);
-        ground+=mist*field.rgb*(.04+.08*density);
-        color=mix(color,ground,.45+strata*.18);
+        // Make the local material dominant, but keep the high frequencies
+        // subdued so live plants remain the brightest ground-level details.
+        vec3 mineral=max(field.rgb-vec3(.11),vec3(0.));
+        float grainlight=.19+.10*n+.07*strata+.08*day;
+        vec3 ground=vec3(.018,.022,.037)+mineral*grainlight*(1.0-.30*density);
+        ground+=mist*field.rgb*(.025+.07*density);
+        float border=smoothstep(.90,1.14,d);
+        color=mix(color,ground,border*(.80+strata*.13));
     }
 #endif
 

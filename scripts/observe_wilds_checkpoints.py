@@ -7,6 +7,7 @@ resident identities and genomes are not copied to stdout. Reported sectors are
 """
 import argparse
 from collections import Counter
+from itertools import combinations
 import json
 import math
 from pathlib import Path
@@ -16,6 +17,11 @@ import sys
 MAX_BYTES = 4 * 1024 * 1024
 MAX_RECORDS = 4096
 RADIUS = 3600.0
+# Snapshot approximation of Life::plan_courtship in src/biosphere/life.rs.
+# Durable checkpoints don't include current water, tactics or available nests,
+# so these are upper bounds on eligible adults and rendezvous pairs.
+MATURE, ELDER = 18.0, 100.0
+COURTSHIP_RESERVE, RENDEZVOUS_RADIUS = 0.65, 185.0
 
 
 def expect(condition, message):
@@ -33,6 +39,28 @@ def integer(value):
 
 def cell(position):
     return tuple(math.floor((v + RADIUS) / 900.0) for v in position)
+
+
+def courtship_bounds(records, now):
+    ready = [
+        r for r in records
+        if r["death"] is None and MATURE <= r.get("age", -1) < ELDER
+        and r.get("energy", -1) >= COURTSHIP_RESERVE and r.get("next_breed_at", math.inf) <= now
+    ]
+    possible = involving_descendants = 0
+    for a, b in combinations(ready, 2):
+        pa, pb = a["parents"] or (), b["parents"] or ()
+        if (a["id"] in pb or b["id"] in pa or any(k in pb for k in pa)
+                or math.dist(a["position"], b["position"]) > RENDEZVOUS_RADIUS):
+            continue
+        possible += 1
+        involving_descendants += bool(pa or pb)
+    return {
+        "ready_adults_before_tactics_and_water": len(ready),
+        "ready_descendants_before_tactics_and_water": sum(r["parents"] is not None for r in ready),
+        "near_unrelated_ready_pairs_upper_bound": possible,
+        "near_ready_pairs_with_descendant_upper_bound": involving_descendants,
+    }
 
 
 def read_checkpoint(path):
@@ -118,6 +146,7 @@ def read_checkpoint(path):
         "catches_in_recent_journal": sum(
             " caught " in note and "% energy)" in note for note in notes
         ),
+        "courtship_bounds": courtship_bounds(records, time),
     }, {r["id"]: r for r in records}
 
 

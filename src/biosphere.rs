@@ -6,6 +6,8 @@ mod diagnostics;
 pub(crate) mod engine_field;
 #[cfg(target_os = "android")]
 pub(crate) mod forage_view;
+#[cfg(any(target_os = "android", test))]
+mod grazing;
 mod habitat;
 pub(crate) mod life;
 #[cfg(any(target_os = "android", test))]

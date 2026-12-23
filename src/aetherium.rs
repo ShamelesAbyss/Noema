@@ -221,6 +221,10 @@ impl Terrain {
         detailed: bool,
         identity: Vec4,
     ) {
+        #[cfg(target_os = "android")]
+        let wilds = identity.x > 0. && self.wilds_palette_seed.get() == Some(world.seed);
+        #[cfg(not(target_os = "android"))]
+        let wilds = false;
         if let Some(mat) = &self.material {
             if self.atlas_seed.get() != Some(world.seed) {
                 if let Some(data) = self.atlas_job.borrow_mut().poll(world.seed) {
@@ -252,14 +256,7 @@ impl Terrain {
             );
             mat.set_uniform("JarIdentity", identity);
             #[cfg(target_os = "android")]
-            mat.set_uniform(
-                "WildsPaletteReady",
-                if identity.x > 0. && self.wilds_palette_seed.get() == Some(world.seed) {
-                    1.
-                } else {
-                    0.
-                },
-            );
+            mat.set_uniform("WildsPaletteReady", if wilds { 1. } else { 0. });
             let ([a, b, c, d], [base, swell]) = world.channel_profile();
             let [forest, grove, expanse, cathedral] = world.habitat_anchors();
             mat.set_uniform("Channel", vec4(a, b, c, d));
@@ -291,8 +288,18 @@ impl Terrain {
             );
         }
         flow_lights(world, view, time);
-        flora(world, shelters, view, time, detailed);
-        shelter::draw(shelters, view, time, detailed);
+        // Wilds draws plants separately from the authoritative food stock.
+        // The old decorative flora can be mistaken for harvestable plants.
+        if !wilds {
+            flora(world, shelters, view, time, detailed);
+        }
+        shelter::draw(
+            shelters,
+            view,
+            time,
+            detailed,
+            if wilds { 0.52 } else { 1. },
+        );
         exceptional::draw(world, view, time, detailed);
         let cathedral = as_mq(world.landmark(Region::Cathedral));
         if view.around(cathedral, 570.) {

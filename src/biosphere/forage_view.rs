@@ -112,6 +112,10 @@ fn stock_fraction(available: u16) -> f32 {
     f32::from(available.min(STOCK_MAX)) / f32::from(STOCK_MAX)
 }
 
+fn producer_fraction(available: u16, capacity: u16) -> f32 {
+    f32::from(available.min(capacity)) / f32::from(capacity.max(1))
+}
+
 fn pigments(palette: [u8; 3]) -> ([f32; 3], [f32; 3]) {
     let rgb = palette.map(|channel| f32::from(channel) / 255.);
     (rgb.map(|v| v * 0.76), rgb.map(|v| v * 0.51 + 0.49))
@@ -125,23 +129,35 @@ fn bed(view: View, at: Vec2, sample: HabitatSample, style: FieldSample, hash: u6
     if style.plant == PlantKind::None {
         return;
     }
-    let fullness = stock_fraction(sample.producer);
+    // Use the local biome capacity: a full lichen bed in poor soil is still
+    // visibly full. The footprint marks this one stock cell, not a new item.
+    let fullness = producer_fraction(sample.producer, style.producer_capacity());
     let shape = fullness.sqrt();
     let moisture = stock_fraction(sample.moisture);
     let radius = if clearing { 41. } else { 22. };
     let (stalk, blossom) = pigments(style.palette);
     if view.scale * radius < 6. {
-        if view.scale > 0.05 {
+        if view.scale > 0.05 && sample.producer > 0 {
+            let core = (0.85 + shape * 1.45) / view.scale;
             draw_circle(
                 at.x,
                 at.y,
-                (2.8 + radius * shape * 0.30).max(1.15 / view.scale),
-                hue(stalk, 0.20 + shape * 0.56),
+                core + 1.25 / view.scale,
+                hue(stalk, 0.30 * shape),
             );
+            draw_circle(at.x, at.y, core, hue(blossom, 0.40 + 0.50 * shape));
         }
         return;
     }
     let faint = if clearing { 0.12 } else { 0.075 };
+    if sample.producer > 0 {
+        draw_circle(
+            at.x,
+            at.y,
+            radius * (0.74 + shape * 0.47),
+            Color::new(0.013, 0.021, 0.039, 0.38 * shape),
+        );
+    }
     draw_circle(
         at.x,
         at.y,
@@ -332,5 +348,8 @@ mod tests {
         assert_eq!(stock_fraction(0), 0.);
         assert_eq!(stock_fraction(STOCK_MAX / 2), 0.5);
         assert_eq!(stock_fraction(u16::MAX), 1.);
+        assert_eq!(producer_fraction(0, 0), 0.);
+        assert_eq!(producer_fraction(120, 800), producer_fraction(480, 3200));
+        assert_eq!(producer_fraction(999, 800), 1.);
     }
 }

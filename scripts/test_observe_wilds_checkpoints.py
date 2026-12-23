@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from observe_wilds_checkpoints import summarize, verify_resume
+from observe_wilds_checkpoints import courtship_bounds, summarize, verify_resume
 
 
 def fixture(elapsed, positions, *, seed=41, child=False):
@@ -97,6 +97,27 @@ class ObservationTests(unittest.TestCase):
             verify_resume(first, changed)
         with self.assertRaisesRegex(ValueError, "advancing"):
             verify_resume(first, first)
+
+    def test_courtship_bounds_filter_cooldown_kin_and_isolated_adults(self):
+        residents = [
+            dict(id=ident, parents=parents, age=age, energy=energy,
+                 next_breed_at=cooldown, position=[x, 0], death=None)
+            for ident, parents, age, energy, cooldown, x in [
+                (1, None, 30, .8, 10, 0),
+                (2, [3, 4], 30, .8, 10, 90),
+                (3, None, 30, .8, 10, 185),
+                (4, None, 30, .8, 80, 60),
+                (5, None, 110, .8, 10, 60),
+                (6, None, 30, .5, 10, 60),
+                (7, [3, 4], 30, .8, 10, 2000),
+            ]
+        ]
+        self.assertEqual(courtship_bounds(residents, 48), {
+            "ready_adults_before_tactics_and_water": 4,
+            "ready_descendants_before_tactics_and_water": 2,
+            "near_unrelated_ready_pairs_upper_bound": 2,
+            "near_ready_pairs_with_descendant_upper_bound": 1,
+        })
 
 
 if __name__ == "__main__":

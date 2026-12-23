@@ -2,6 +2,7 @@
 use super::{
     adaptation::{Fitness, Phenotype, Pressure},
     engine_field::{EngineField, FieldSample},
+    grazing::{bite, STOCK_PER_BITE},
     habitat::{Habitat, HabitatSample, STOCK_MAX},
     life::{Event as LifeEvent, Life, Observation, Role, Tactic, TacticMode, TrophicSample},
     refuge, save,
@@ -546,11 +547,19 @@ impl Runtime {
         }
         let (x, y) = xy(at);
         let conversion = self.fitness(id, at).map_or(1., |fit| fit.food_yield);
-        let stock = self.habitat.graze(x, y, 38);
+        let Some(stage) = self.life.stage(id) else {
+            return 0.;
+        };
+        let (stock, food) = bite(&mut self.habitat, stage, x, y, conversion);
         if audible && stock >= 10 {
-            self.pulse(id, AudioKind::Graze, at, f32::from(stock) / 38.);
+            self.pulse(
+                id,
+                AudioKind::Graze,
+                at,
+                f32::from(stock) / f32::from(STOCK_PER_BITE),
+            );
         }
-        f32::from(stock) / 38. * 0.018 * conversion
+        food
     }
 
     // State advances in fixed ticks, with a frame cap. Any extra elapsed wall

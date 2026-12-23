@@ -58,9 +58,9 @@ adb shell input keyevent 82
 # Scope: the hosted emulator, never the user's phone. ADB uses the host
 # transport. Isolate the guest with airplane mode and explicitly disable
 # Wi-Fi (which can normally be allowed even in airplane mode) and data.
-adb shell cmd connectivity airplane-mode enable
-adb shell svc wifi disable
-adb shell svc data disable
+timeout 8 adb shell cmd connectivity airplane-mode enable
+timeout 8 adb shell svc wifi disable || echo 'Wi-Fi service not ready; verify guest network below.'
+timeout 8 adb shell svc data disable || echo 'Telephony service not ready; verify guest network below.'
 verify_guest_offline() {
   local mode default_network
   mode="$(timeout 6 adb shell settings get global airplane_mode_on | tr -d '\r')"
@@ -202,18 +202,26 @@ fi
 if [[ "$failed" == 0 && -s "$out/wilds-early.json" ]]; then
   deadline=$((SECONDS + 195))
   reached=0
+  next_sample=48
+  soak_samples=()
   while ((SECONDS < deadline)); do
     if timeout 8 adb exec-out run-as "$pkg" cat "${world%/*}/biosphere-v1.json" > "$out/wilds-soak.json"; then
       seconds="$(python3 -c 'import sys, json; print(int(json.loads(json.load(open(sys.argv[1]))["state"]["life"])["elapsed"]))' "$out/wilds-soak.json" 2>/dev/null || true)"
       if [[ "$seconds" =~ ^[0-9]+$ ]] && ((seconds >= 162)); then
         reached=1
         break
+      elif [[ "$seconds" =~ ^[0-9]+$ ]] && ((seconds >= next_sample)); then
+        snapshot="$out/wilds-soak-${seconds}s.json"
+        cp "$out/wilds-soak.json" "$snapshot"
+        soak_samples+=("$snapshot")
+        next_sample=$((seconds + 24))
       fi
     fi
     sleep 5
   done
   if [[ -s "$out/wilds-soak.json" ]]; then
-    python3 scripts/observe_wilds_checkpoints.py "$out/wilds-early.json" "$out/wilds-soak.json" \
+    python3 scripts/observe_wilds_checkpoints.py "$out/wilds-early.json" "$out/wilds-late.json" \
+      "${soak_samples[@]}" "$out/wilds-soak.json" \
       > "$out/wilds-soak-summary.json"
   fi
   echo "Observed at least 162 simulated seconds: $reached. Phone frame cadence and audible sound unmeasured." \
