@@ -258,6 +258,10 @@ impl Life {
         &self.state.records
     }
 
+    pub(crate) fn active_records(&self) -> impl Iterator<Item = &Record> + '_ {
+        self.alive.iter().map(|&i| &self.state.records[i])
+    }
+
     pub(crate) fn record(&self, id: u64) -> Option<&Record> {
         self.index.get(&id).map(|&i| &self.state.records[i])
     }
@@ -676,6 +680,13 @@ struct Mind {
 const REFUGE: f32 = 0.64;
 const SIGHT: f32 = 230.;
 const CONTACT: f32 = 32.;
+
+fn sight_cell(position: Vec2, predator: bool) -> (i32, i32, bool) {
+    // Power-of-two width safely exceeds the f32 sight radius, including
+    // roundoff right on a circle or cell boundary.
+    let at = (position / 256.).floor().as_ivec2();
+    (at.x, at.y, predator)
+}
 const ESCAPE_DIRECTIONS: [(f32, f32); 5] = [(1., 0.), (0.7, 0.7), (0.7, -0.7), (0., 1.), (0., -1.)];
 
 fn cover01(x: f32) -> f32 {
@@ -724,8 +735,23 @@ impl Life {
                 mind.cooldown = (mind.cooldown - dt).max(0.);
             }
         }
+        // The 3×3 neighboring cells cover the full sight circle, even
+        // at negative coordinates. Separate the role lanes to skip actors
+        // that could not be perceived as quarry or threat.
+        let mut local = BTreeMap::<_, Vec<_>>::new();
+        for &(i, sample, role) in sensed.values() {
+            if role != Role::Scavenger {
+                local
+                    .entry(sight_cell(sample.position, role == Role::Predator))
+                    .or_default()
+                    .push((i, sample));
+            }
+        }
         let mut queued = Vec::new();
         for (&id, &(i, me, role)) in &sensed {
+            if role == Role::Scavenger {
+                continue;
+            }
             let record = &self.state.records[i];
             let hunger = (1. - record.energy).clamp(0., 1.);
             let mine_cover = cover01(me.cover);
@@ -738,22 +764,23 @@ impl Life {
             });
             mind.cooldown = (mind.cooldown - dt).max(0.);
             let prev = mind.tactic;
-            if role == Role::Scavenger {
-                mind.tactic = None;
-                continue;
-            }
             let mut nearest: Option<(TrophicSample, f32, f32)> = None;
-            for &(j, other, other_role) in sensed.values() {
+            let hunting = role == Role::Predator;
+            let (cx, cy, _) = sight_cell(me.position, hunting);
+            let nearby = (cx - 1..=cx + 1).flat_map(|x| {
+                let local = &local;
+                (cy - 1..=cy + 1)
+                    .flat_map(move |y| local.get(&(x, y, !hunting)).into_iter().flatten())
+            });
+            for &(j, other) in nearby {
                 let other_record = &self.state.records[j];
                 let squared = me.position.distance_squared(other.position);
-                if squared > SIGHT * SIGHT
-                    || ((other_role == Role::Predator) == (role == Role::Predator))
-                {
+                if squared > SIGHT * SIGHT {
                     continue;
                 }
                 let dist = squared.sqrt();
-                let rank = if role == Role::Predator {
-                    if other_role != Role::Grazer || other.water || cover01(other.cover) >= REFUGE {
+                let rank = if hunting {
+                    if other.water || cover01(other.cover) >= REFUGE {
                         continue;
                     }
                     dist + cover01(other.cover) * 83.
@@ -772,7 +799,9 @@ impl Life {
                     }
                     dist + other_record.energy * 36.
                 };
-                if nearest.is_none_or(|(_, _, r)| rank < r) {
+                if nearest.is_none_or(|(previous, _, r)| {
+                    rank < r || (rank == r && other.id < previous.id)
+                }) {
                     nearest = Some((other, dist, rank));
                 }
             }
@@ -1223,7 +1252,7 @@ mod tests {
                 .is_empty());
         }
         let saved = life.to_json().unwrap();
-        let mut restored = Life::from_json(&saved).unwrap();
+        let restored = Life::from_json(&saved).unwrap();
         assert!(restored.tactic(1).is_none());
         assert_eq!(restored.to_json().unwrap(), saved);
         assert!(life.advance_trophic(0.2, &[], |_| None).is_empty());
@@ -1297,6 +1326,67 @@ mod tests {
         assert_eq!(a_events[0].hunter, 1);
         assert_eq!(b_events[0].hunter, 1);
         assert_eq!(a.to_json().unwrap(), b.to_json().unwrap());
+    }
+
+    #[test]
+    fn sight_grid_detects_targets_across_zero_and_breaks_distance_ties_by_id() {
+        let mut life = food_chain();
+        life.register(3, Form::Moth.generate(3)).unwrap();
+        let stand = [
+            habitat_sample(1, 0., 0., false),
+            habitat_sample(2, 55., 0., false),
+            habitat_sample(3, -55., 0., false),
+        ];
+        life.advance_trophic(0.2, &stand, |_| Some(0.));
+        assert_eq!(life.tactic(1).unwrap().target, Some(2));
+        assert_eq!(life.tactic(2).unwrap().target, Some(1));
+        assert_eq!(life.tactic(3).unwrap().target, Some(1));
+        let move_left = [
+            stand[0],
+            habitat_sample(2, 231., 0., false),
+            habitat_sample(3, -229., 0., false),
+        ];
+        life.advance_trophic(0.2, &move_left, |_| Some(0.));
+        assert_eq!(life.tactic(1).unwrap().target, Some(3));
+    }
+
+    #[test]
+    #[ignore = "isolated timing survey, not an Android runtime release gate"]
+    fn profile_trophic_sight_index() {
+        use std::{hint::black_box, time::Instant};
+        for (count, spacing) in [(32, 102.), (64, 102.), (512, 102.), (512, 3.)] {
+            let mut life = Life::with_capacity(100, count);
+            let samples = (0..count as u64)
+                .map(|id| {
+                    let pos = Vec2::new((id % 24) as f32 * spacing, (id / 24) as f32 * spacing);
+                    life.register_at(id, Form::PRISM[(id % 8) as usize].generate(id), pos)
+                        .unwrap();
+                    TrophicSample {
+                        id,
+                        position: pos,
+                        cover: 0.,
+                        water: false,
+                    }
+                })
+                .collect::<Vec<_>>();
+            for _ in 0..8 {
+                life.advance_trophic(0.2, &samples, |_| Some(0.));
+            }
+            let mut times = (0..240)
+                .map(|_| {
+                    let start = Instant::now();
+                    black_box(life.advance_trophic(0.2, black_box(&samples), |_| Some(0.)));
+                    start.elapsed().as_nanos()
+                })
+                .collect::<Vec<_>>();
+            times.sort_unstable();
+            println!(
+                "n={count:3} spacing={spacing:5.1} p50={:.2}us p95={:.2}us max={:.2}us",
+                times[times.len() / 2] as f64 / 1_000.,
+                times[times.len() * 95 / 100] as f64 / 1_000.,
+                *times.last().unwrap() as f64 / 1_000.
+            );
+        }
     }
 
     #[test]

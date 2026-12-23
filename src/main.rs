@@ -8,6 +8,8 @@ mod audio;
 #[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod biosphere;
+#[cfg(target_os = "android")]
+mod biosphere_audio;
 mod chart;
 mod chorus_study;
 mod circuit_scope;
@@ -938,6 +940,8 @@ async fn run_application(
     let mut biosphere_journal = false;
     #[cfg(target_os = "android")]
     let mut shown_tactic_revision = None;
+    #[cfg(target_os = "android")]
+    let mut biosphere_mixer = biosphere_audio::Mixer::default();
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = world_mode.then(aetherium::Terrain::new);
     let atlas = aetherium::Atlas::new(aetherium);
@@ -2316,7 +2320,7 @@ async fn run_application(
         if journal_was_open {
             if let Some(at) = touch_frame.world_tap.and_then(|tap| {
                 biosphere.as_ref().and_then(|state| {
-                    android_panels::journal_target(state, vec2(sw, sh), aetherium, tap)
+                    android_panels::journal_target(state, Vec2::new(sw, sh), aetherium, tap)
                 })
             }) {
                 navigation.center_observation(at);
@@ -2556,6 +2560,10 @@ async fn run_application(
                 },
             );
             for event in ecology.events() {
+                #[cfg(target_os = "android")]
+                if biosphere.is_some() && event.kind == aetherium::watch_ecology::EventKind::Fed {
+                    continue; // Play only after Wilds commits the real stock withdrawal.
+                }
                 aetherium::watch_session::sound(
                     event,
                     &crawlers,
@@ -2579,6 +2587,14 @@ async fn run_application(
                     &mut crawlers,
                     aetherium,
                     &shelters,
+                );
+                biosphere_mixer.play_frame(
+                    &audio,
+                    (aetherium, &shelters),
+                    cam_target,
+                    Vec2::new(camera_half_w, camera_half_w * sh / sw.max(1.)),
+                    dt,
+                    state.drain_pulses(),
                 );
                 state.visible(&mut crawlers, cam_target);
                 if let Some(ix) =
@@ -3108,6 +3124,16 @@ async fn run_application(
         if world_mode {
             forest.draw(view, world_memory.clock, &world_memory);
             if let Some(ecology) = &watch {
+                #[cfg(target_os = "android")]
+                if let Some(state) = &biosphere {
+                    biosphere::forage_view::draw(view, aetherium, ecology.sites(), |at| {
+                        state.climate(at)
+                    });
+                    watch_display.draw_world(view, &[], world_memory.clock);
+                } else {
+                    watch_display.draw_world(view, ecology.sites(), world_memory.clock);
+                }
+                #[cfg(not(target_os = "android"))]
                 watch_display.draw_world(view, ecology.sites(), world_memory.clock);
             }
             if nursery_enabled {
@@ -3195,6 +3221,15 @@ async fn run_application(
                     biosphere_paused,
                     biosphere_speed,
                 );
+                if !biosphere_journal {
+                    android_panels::field_behavior(
+                        state,
+                        &crawlers,
+                        Vec2::new(sw, sh),
+                        &camera,
+                        settings.ui_scale,
+                    );
+                }
             }
         }
         if world_mode && !living_jar && !settings.minimal_hud {

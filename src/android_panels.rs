@@ -1,5 +1,7 @@
 //! Readable native Android surfaces. The world continues behind the specimen view.
-use crate::{audio::SoundEngine, creature::Crawler, persistence::AppSettings};
+use crate::{
+    audio::SoundEngine, biosphere::life::TacticMode, creature::Crawler, persistence::AppSettings,
+};
 use macroquad::prelude::*;
 use noema_core::aetherium::{Region, World};
 
@@ -54,7 +56,17 @@ pub(crate) fn inspect(
     let x = r.x + 13.;
     let w = r.w - 26.;
     let short = r.h < 285.;
-    let head = if short { 64. } else { 119. };
+    let optic = if layer == crate::inspection_closeup::Layer::Nerves && r.h >= 175. {
+        biosphere.and_then(|bio| bio.tactic(crawler.genome.seed))
+    } else {
+        None
+    };
+    let head = match (short, optic.is_some()) {
+        (true, false) => 64.,
+        (true, true) => 89.,
+        (false, false) => 119.,
+        (false, true) => 139.,
+    };
     text_fit(
         &format!("{}  /  PINCH  {zoom:.1}×", layer.label()),
         x,
@@ -111,6 +123,26 @@ pub(crate) fn inspect(
             text_fit(&family, x, r.y + 101., w, 15, QUIET);
         }
     }
+    if let Some(tactic) = optic {
+        // These are live outputs used by the survival decision, not a
+        // visualization of organ brightness or a diagnosis of a creature.
+        let readout = tactic.readout;
+        let percent = |value: f32| (value.clamp(0., 1.) * 100.).round() as u32;
+        let y = r.y + if short { 80. } else { 123. };
+        text_fit(
+            &format!(
+                "Instinct · alert {}% / hunt {}% / cover {}%",
+                percent(readout.vigilance),
+                percent(readout.drive),
+                percent(readout.cover_bias),
+            ),
+            x,
+            y,
+            w,
+            15,
+            EDGE,
+        );
+    }
     crate::inspection_closeup::draw_layered(
         crawler,
         Rect::new(
@@ -149,6 +181,127 @@ pub(crate) fn habitat(
     let y = if view.y < 360. { 77. } else { 83. };
     draw_rectangle(12., y, w, 29., Color::from_rgba(12, 19, 32, 235));
     text_fit(&local, 21., y + 19., w - 18., 16, EDGE);
+}
+
+#[derive(Clone, Copy)]
+struct BehaviorMarker {
+    anchor: Vec2,
+    id: u64,
+    label: &'static str,
+    accent: Color,
+    priority: u8,
+}
+
+fn field_marker(id: u64, mode: TacticMode, anchor: Vec2, view: Vec2) -> Option<BehaviorMarker> {
+    // Do not attach a label to an offscreen action or cover the controls.
+    // Leave space above the actor and avoid the bottom touch palette.
+    if !anchor.is_finite()
+        || anchor.x < 26.
+        || anchor.x > view.x - 26.
+        || anchor.y < 151.
+        || anchor.y > view.y - 66.
+    {
+        return None;
+    }
+    let (priority, label, accent) = match mode {
+        TacticMode::Pursue => (3, "Chasing", Color::from_rgba(255, 176, 137, 255)),
+        TacticMode::Flee => (3, "Evading", Color::from_rgba(151, 222, 254, 255)),
+        TacticMode::Hiding => (2, "In cover", Color::from_rgba(151, 222, 254, 255)),
+        TacticMode::Stalk => (1, "Stalking", Color::from_rgba(255, 176, 137, 255)),
+        TacticMode::Scout | TacticMode::Recover => return None,
+    };
+    Some(BehaviorMarker {
+        anchor,
+        id,
+        label,
+        accent,
+        priority,
+    })
+}
+
+fn mark_nearest(
+    markers: impl Iterator<Item = BehaviorMarker>,
+    view: Vec2,
+) -> Option<BehaviorMarker> {
+    let nearest = view * 0.5;
+    markers.max_by(|a, b| {
+        a.priority
+            .cmp(&b.priority)
+            .then_with(|| {
+                b.anchor
+                    .distance_squared(nearest)
+                    .total_cmp(&a.anchor.distance_squared(nearest))
+            })
+            .then_with(|| b.id.cmp(&a.id))
+    })
+}
+
+/// One quiet label for the most interesting visible action. Selection depends
+/// on the live tactic, not perceived behavior or an unrelated journal line.
+pub(crate) fn field_behavior(
+    state: &crate::biosphere::runtime::Runtime,
+    crawlers: &[Crawler],
+    view: Vec2,
+    camera: &Camera2D,
+    ui_scale: f32,
+) {
+    if view.x < 165. || view.y < 250. || !ui_scale.is_finite() || ui_scale <= 0. {
+        return;
+    }
+    let markers = crawlers.iter().filter_map(|c| {
+        let id = c.genome.seed;
+        let tactic = state.tactic(id)?;
+        let point = camera.world_to_screen(c.head_pos()) / ui_scale;
+        field_marker(id, tactic.mode, point, view)
+    });
+    if let Some(marker) = mark_nearest(markers, view) {
+        let font = 16;
+        let width = measure_text(marker.label, None, font, 1.).width + 18.;
+        let x = (marker.anchor.x - width * 0.5).clamp(7., view.x - width - 7.);
+        let y = marker.anchor.y - 39.;
+        draw_rectangle(x, y, width, 24., Color::from_rgba(12, 19, 32, 244));
+        draw_rectangle_lines(x, y, width, 24., 1., marker.accent);
+        draw_line(
+            marker.anchor.x,
+            y + 24.,
+            marker.anchor.x,
+            marker.anchor.y - 5.,
+            1.,
+            marker.accent,
+        );
+        draw_circle(marker.anchor.x, marker.anchor.y - 5., 2., marker.accent);
+        draw_text(marker.label, x + 9., y + 17., font as f32, INK);
+    }
+}
+
+#[cfg(test)]
+mod field_marker_tests {
+    use super::*;
+
+    #[test]
+    fn no_marker_for_calm_modes_or_behind_controls() {
+        let view = vec2(390., 780.);
+        let center = view * 0.5;
+        assert!(field_marker(1, TacticMode::Scout, center, view).is_none());
+        assert!(field_marker(1, TacticMode::Recover, center, view).is_none());
+        assert!(field_marker(1, TacticMode::Pursue, vec2(3., 400.), view).is_none());
+        assert!(field_marker(1, TacticMode::Flee, vec2(160., 110.), view).is_none());
+        assert!(field_marker(1, TacticMode::Stalk, vec2(160., 720.), view).is_none());
+        assert!(field_marker(1, TacticMode::Stalk, vec2(f32::NAN, 350.), view).is_none());
+    }
+
+    #[test]
+    fn field_shows_one_nearby_tactic_and_breaks_ties_stably() {
+        let view = vec2(720., 740.);
+        let center = view * 0.5;
+        let stalking = field_marker(5, TacticMode::Stalk, center, view).unwrap();
+        let chaser = field_marker(4, TacticMode::Pursue, center + Vec2::X * 10., view).unwrap();
+        let runner = field_marker(3, TacticMode::Flee, center - Vec2::X * 10., view).unwrap();
+        let far = field_marker(2, TacticMode::Flee, center + Vec2::X * 40., view).unwrap();
+        let selected = mark_nearest([stalking, chaser, runner, far].into_iter(), view).unwrap();
+        assert_eq!(selected.id, 3);
+        assert_eq!(selected.label, "Evading");
+    }
 }
 
 /// Paint and input share this model so panels stay usable on both Fold screens.

@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     aetherium::watch_ecology::{EventKind, Memory, WatchEcology},
+    biosphere_audio::{Kind as AudioKind, Pulse},
     creature::Crawler,
     persistence::ActiveSpecimen,
 };
@@ -24,6 +25,7 @@ const NORMAL_LIFE: usize = 8;
 const FOUNDERS: usize = 32;
 const POPULATION: usize = 64;
 const FOOD_PORTION: u16 = 235;
+const MAX_PULSES: usize = 12;
 
 // 19 grazers, 8 scavengers and 5 hunters in a standard new world. Separate
 // hunters into neighboring-prey colonies; the opening Grove colony is peaceful.
@@ -72,6 +74,7 @@ pub(crate) struct Runtime {
     offline_seconds: u64,
     activity_focus: Option<(Vec2, f64)>,
     tactic_revision: u64,
+    sound_pulses: Vec<Pulse>,
 }
 
 fn xy(pos: Vec2) -> (f32, f32) {
@@ -182,6 +185,7 @@ impl Runtime {
             last_checkpoint,
             activity_focus: None,
             tactic_revision: 0,
+            sound_pulses: Vec::with_capacity(MAX_PULSES),
             world_clock,
             offline_seconds: if recovered || last_unix == 0 {
                 0
@@ -258,9 +262,7 @@ impl Runtime {
 
     pub(crate) fn resident_positions(&self) -> impl Iterator<Item = Vec2> + '_ {
         self.life
-            .records()
-            .iter()
-            .filter(|record| record.death.is_none())
+            .active_records()
             .map(|record| Vec2::from_array(record.position))
     }
 
@@ -274,6 +276,24 @@ impl Runtime {
         self.activity_focus = Some((at, self.life.elapsed()));
     }
 
+    fn pulse(&mut self, id: u64, kind: AudioKind, at: Vec2, strength: f32) {
+        if self.sound_pulses.len() == MAX_PULSES {
+            return;
+        }
+        if let Some(record) = self.life.record(id) {
+            self.sound_pulses.push(Pulse {
+                kind,
+                at,
+                sonic: record.genome.sonic,
+                strength,
+            });
+        }
+    }
+
+    pub(crate) fn drain_pulses(&mut self) -> impl Iterator<Item = Pulse> + '_ {
+        self.sound_pulses.drain(..)
+    }
+
     pub(crate) fn tactic_revision(&self) -> u64 {
         self.tactic_revision
     }
@@ -285,9 +305,7 @@ impl Runtime {
     pub(crate) fn visible(&mut self, visible: &mut Vec<Crawler>, camera: Vec2) {
         let mut order = self
             .life
-            .records()
-            .iter()
-            .filter(|r| r.death.is_none())
+            .active_records()
             .map(|r| {
                 // Resident hysteresis helps avoid swapping full rigs at each
                 // small camera change across an equal-distance boundary.
@@ -442,6 +460,13 @@ impl Runtime {
                 let (x, y) = xy(event.at);
                 let actual = self.habitat.graze(x, y, FOOD_PORTION);
                 if actual > 0 {
+                    let id = c.genome.seed;
+                    self.pulse(
+                        id,
+                        AudioKind::Graze,
+                        event.at,
+                        f32::from(actual) / f32::from(FOOD_PORTION),
+                    );
                     self.harvested.push((
                         c.genome.seed,
                         f32::from(actual) / f32::from(FOOD_PORTION) * 0.44,
@@ -566,6 +591,7 @@ impl Runtime {
                             Default::default(),
                         ));
                         self.mark_activity(position);
+                        self.pulse(id, AudioKind::Hatch, position, 0.85);
                     }
                     LifeEvent::Died { id, position } => {
                         let (x, y) = xy(position);
@@ -588,12 +614,7 @@ impl Runtime {
         let mut samples = Vec::with_capacity(POPULATION);
         // Near and distant residents take part in the same hunt. Full motion
         // rigs only supply fresher positions for the currently visible subset.
-        for record in self
-            .life
-            .records()
-            .iter()
-            .filter(|record| record.death.is_none())
-        {
+        for record in self.life.active_records() {
             let position = crawlers
                 .iter()
                 .find(|c| c.genome.seed == record.id)
@@ -615,6 +636,12 @@ impl Runtime {
         }) {
             if let Some(prey) = samples.iter().find(|entry| entry.id == caught.prey) {
                 self.mark_activity(prey.position);
+                self.pulse(
+                    caught.hunter,
+                    AudioKind::Strike,
+                    prey.position,
+                    (caught.energy * 7.).clamp(0., 1.),
+                );
             }
             self.note(format!(
                 "{} caught {} ({}% energy)",
@@ -642,6 +669,7 @@ impl Runtime {
             if taken > 0 {
                 self.life.adjust_energy(id, f32::from(taken) / 155. * 0.16);
                 self.mark_activity(head);
+                self.pulse(id, AudioKind::Scavenge, head, f32::from(taken) / 155.);
                 self.note(format!("{} scavenged remains", me.display_name()));
             }
         }
