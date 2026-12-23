@@ -1,5 +1,6 @@
 """Synthetic fixtures pin interpretation; they are not gameplay evidence."""
 import json
+import math
 from pathlib import Path
 import tempfile
 import unittest
@@ -97,6 +98,15 @@ class ObservationTests(unittest.TestCase):
             verify_resume(first, changed)
         with self.assertRaisesRegex(ValueError, "advancing"):
             verify_resume(first, first)
+        envelope = snapshot(36, [2, 3])
+        life = json.loads(envelope["state"]["life"])
+        life["records"][0]["death"] = math.nextafter(20.0, 0.0)
+        envelope["state"]["life"] = json.dumps(life)
+        verify_resume(first, self.write("one-ulp", envelope))
+        life["records"][0]["death"] = 20.05
+        envelope["state"]["life"] = json.dumps(life)
+        with self.assertRaisesRegex(ValueError, "changed a recorded death"):
+            verify_resume(first, self.write("changed-death", envelope))
 
     def test_courtship_bounds_filter_cooldown_kin_and_isolated_adults(self):
         residents = [

@@ -200,7 +200,7 @@ fi
 # Extend the same real user route beyond typical founder lifespan; record
 # what happens without requiring a predetermined number of births or kills.
 if [[ "$failed" == 0 && -s "$out/wilds-early.json" ]]; then
-  deadline=$((SECONDS + 195))
+  deadline=$((SECONDS + 250))
   reached=0
   next_sample=48
   soak_samples=()

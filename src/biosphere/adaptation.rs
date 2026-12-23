@@ -49,6 +49,22 @@ pub(crate) struct Fitness {
     pub(crate) food_yield: f32,
 }
 
+/// Give a stocked patch more value when this particular inherited body
+/// both digests its food well and spends less energy in its local climate.
+/// Never give an empty or invalid patch a positive food signal.
+pub(super) fn grazer_patch_score(
+    producer: u16,
+    travel: f32,
+    fitness: Option<Fitness>,
+) -> Option<f32> {
+    if producer < 24 || !travel.is_finite() || travel < 0. {
+        return None;
+    }
+    let (yield_factor, local_affinity) =
+        fitness.map_or((1., 0.), |fit| (fit.food_yield, 1. - fit.metabolism));
+    Some(f32::from(producer) * yield_factor + 700. * local_affinity - 0.9 * travel)
+}
+
 fn unit(value: f32) -> f32 {
     if value.is_finite() {
         value.clamp(0., 1.)
@@ -165,6 +181,25 @@ mod tests {
     };
 
     #[test]
+    fn foraging_prefers_usable_local_fit_but_cannot_create_food() {
+        let good = Some(Fitness {
+            score: 0.6,
+            metabolism: 0.856,
+            food_yield: 1.096,
+        });
+        let bad = Some(Fitness {
+            score: -0.6,
+            metabolism: 1.144,
+            food_yield: 0.904,
+        });
+        assert!(grazer_patch_score(400, 40., good) > grazer_patch_score(400, 40., bad));
+        assert!(grazer_patch_score(400, 40., bad) > grazer_patch_score(0, 0., good));
+        assert!(grazer_patch_score(900, 40., bad) > grazer_patch_score(400, 40., good));
+        assert!(grazer_patch_score(400, 40., good) > grazer_patch_score(400, 420., good));
+        assert_eq!(grazer_patch_score(400, f32::NAN, good), None);
+    }
+
+    #[test]
     fn local_conditions_trade_off_without_mutating_or_reseeding_the_genome() {
         let g = Form::Mantis.generate(771);
         let original = g.clone();
@@ -277,6 +312,19 @@ mod tests {
         assert!(dry_local > mean(&founders, HOT_DRY_OPEN) + 0.025);
         assert!(wet_local > mean(&founders, COOL_WET_CANOPY) + 0.025);
         assert!(dry_local > dry_visitor + 0.1 && wet_local > wet_visitor + 0.1);
+        // Same stock and travel: inherited cohorts favor opposite climates.
+        let mean_patch = |cohort: &[Genome], pressure| {
+            cohort
+                .iter()
+                .map(|g| {
+                    let fit = Phenotype::of(g).evaluate(pressure);
+                    grazer_patch_score(440, 100., Some(fit)).unwrap()
+                })
+                .sum::<f32>()
+                / cohort.len() as f32
+        };
+        assert!(mean_patch(&dry, HOT_DRY_OPEN) > mean_patch(&dry, COOL_WET_CANOPY));
+        assert!(mean_patch(&wet, COOL_WET_CANOPY) > mean_patch(&wet, HOT_DRY_OPEN));
         assert_eq!(dry, ranked_selection(founders, HOT_DRY_OPEN));
     }
 }

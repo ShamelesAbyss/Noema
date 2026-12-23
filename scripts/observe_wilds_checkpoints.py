@@ -207,12 +207,16 @@ def verify_resume(before, after):
         "resume did not write an advancing world checkpoint",
     )
     expect(old_records.keys() <= new_records.keys(), "resume lost known lineage records")
+    same_clock = lambda a, b: number(a) and number(b) and math.isclose(a, b, abs_tol=1e-8, rel_tol=0)
     for ident, record in old_records.items():
         successor = new_records[ident]
-        expect(all(record[k] == successor[k] for k in ("parents", "genome", "born_at")),
+        # Rust JSON can round an f64 by one ULP on reload. The tolerance is
+        # far below the 50ms simulation tick; it cannot hide a changed event.
+        expect(all(record[k] == successor[k] for k in ("parents", "genome"))
+               and same_clock(record["born_at"], successor["born_at"]),
                "resume changed ancestry, inherited traits, or birth time")
         if record["death"] is not None:
-            expect(record["death"] == successor["death"], "resume changed a recorded death")
+            expect(same_clock(record["death"], successor["death"]), "resume changed a recorded death")
     return {
         "scope": "synthetic hosted cold-resume checkpoint comparison",
         "seed": seed,

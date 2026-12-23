@@ -1,6 +1,6 @@
 //! Android Biosphere wires the real NOEMA rigs to one survival/carrion/climate state.
 use super::{
-    adaptation::{Fitness, Phenotype, Pressure},
+    adaptation::{grazer_patch_score, Fitness, Phenotype, Pressure},
     engine_field::{EngineField, FieldSample},
     grazing::{bite, STOCK_PER_BITE},
     habitat::{Habitat, HabitatSample, STOCK_MAX},
@@ -409,8 +409,11 @@ impl Runtime {
     }
 
     fn fitness(&self, id: u64, at: Vec2) -> Option<Fitness> {
+        self.fitness_in(id, at, self.climate(at))
+    }
+
+    fn fitness_in(&self, id: u64, at: Vec2, climate: HabitatSample) -> Option<Fitness> {
         let field = self.engine_sample(at);
-        let climate = self.climate(at);
         Some(self.phenotypes.get(&id)?.evaluate(Pressure {
             warmth: f32::from(field.warmth) / f32::from(STOCK_MAX),
             moisture: f32::from(climate.moisture) / f32::from(STOCK_MAX),
@@ -504,7 +507,7 @@ impl Runtime {
         let head = c.head_pos();
         match self.life.role(me.id)? {
             Role::Predator => None,
-            Role::Grazer => self.forage_goal(head),
+            Role::Grazer => self.forage_goal(me.id, head),
             Role::Scavenger => {
                 let here = self.climate(head);
                 if here.detritus >= 90 {
@@ -522,20 +525,35 @@ impl Runtime {
         }
     }
 
-    fn forage_goal(&self, head: Vec2) -> Option<Vec2> {
+    fn forage_goal(&self, id: u64, head: Vec2) -> Option<Vec2> {
         let delta = RADIUS * 2. / super::habitat::SIDE as f32;
-        [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+        self.best_grazer_patch(
+            id,
+            head,
+            [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+                .map(|d| (head + d * delta).clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS))),
+        )
+    }
+
+    fn best_grazer_patch(
+        &self,
+        id: u64,
+        start: Vec2,
+        candidates: impl IntoIterator<Item = Vec2>,
+    ) -> Option<Vec2> {
+        candidates
             .into_iter()
-            .map(|d| (head + d * delta).clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS)))
-            .filter(|&at| {
-                self.world.water_ratio(noema_core::Vec2::new(at.x, at.y)) >= 1.
-                    && self.climate(at).producer >= 24
+            .filter(|&p| self.world.water_ratio(noema_core::Vec2::new(p.x, p.y)) >= 1.)
+            .filter_map(|at| {
+                let local = self.climate(at);
+                let fit = self.fitness_in(id, at, local);
+                Some((
+                    grazer_patch_score(local.producer, at.distance(start), fit)?,
+                    at,
+                ))
             })
-            .max_by_key(|&at| {
-                self.climate(at)
-                    .producer
-                    .saturating_sub((at.distance(head) * 0.9) as u16)
-            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, at)| at)
     }
 
     fn graze(&mut self, id: u64, at: Vec2, audible: bool) -> f32 {
@@ -617,24 +635,33 @@ impl Runtime {
                 let axis = Vec2::from_angle(rng.range_f32(0., std::f32::consts::TAU));
                 let neighbors = [at, at + axis * 122., at - axis * 122.];
                 let role = self.life.role(id).unwrap_or(Role::Grazer);
-                let forage_goal = neighbors
-                    .into_iter()
-                    .filter(|p| p.abs().max_element() < RADIUS)
-                    .filter(|p| world.water_ratio(to_core(*p)) >= 1. || *p == at)
-                    .max_by_key(|p| {
-                        let h = self.climate(*p);
-                        if role == Role::Scavenger {
-                            h.detritus
-                        } else {
-                            h.producer
-                        }
-                    })
-                    .unwrap_or(at);
                 let tactic = self.life.tactic(id);
                 let goal = tactic
                     .and_then(|plan| plan.goal)
                     .or_else(|| self.life.courtship_goal(id))
-                    .unwrap_or(forage_goal);
+                    .unwrap_or_else(|| {
+                        let dry_neighbors = neighbors
+                            .into_iter()
+                            .filter(|p| p.abs().max_element() < RADIUS);
+                        if role == Role::Grazer && r.energy < 0.77 {
+                            if let Some(patch) =
+                                self.best_grazer_patch(id, at, dry_neighbors.clone())
+                            {
+                                return patch;
+                            }
+                        }
+                        dry_neighbors
+                            .filter(|p| world.water_ratio(to_core(*p)) >= 1. || *p == at)
+                            .max_by_key(|p| {
+                                let h = self.climate(*p);
+                                if role == Role::Scavenger {
+                                    h.detritus
+                                } else {
+                                    h.producer
+                                }
+                            })
+                            .unwrap_or(at)
+                    });
                 at += (goal - at).normalize_or_zero()
                     * STEP
                     * 15.
