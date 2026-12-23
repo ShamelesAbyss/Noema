@@ -27,18 +27,35 @@ fn surface(view: Vec2) -> Rect {
     r
 }
 
-pub(crate) fn inspect(crawler: &Crawler, view: Vec2, time: f32, zoom: f32, pan: Vec2) {
-    let r = surface(view);
+pub(crate) fn inspect(
+    crawler: &Crawler,
+    view: Vec2,
+    time: f32,
+    zoom: f32,
+    pan: Vec2,
+    layer: crate::inspection_closeup::Layer,
+    biosphere: Option<&crate::biosphere::runtime::Runtime>,
+) {
+    let wide = view.x > 760. && view.x > view.y * 1.17;
+    let r = if wide {
+        let w = (view.x * 0.46).clamp(340., 640.);
+        let r = Rect::new(view.x - w - 10., 10., w, (view.y - 80.).max(1.));
+        draw_rectangle(r.x, r.y, r.w, r.h, Color::from_rgba(11, 18, 31, 247));
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, EDGE);
+        r
+    } else {
+        surface(view)
+    };
     let x = r.x + 13.;
     let w = r.w - 26.;
-    let short = r.h < 320.;
-    let head = if short { 49. } else { 73. };
+    let short = r.h < 285.;
+    let head = if short { 64. } else { 119. };
     text_fit(
-        &format!("LIVE SPECIMEN  /  PINCH TO ZOOM  {zoom:.1}×"),
+        &format!("{}  /  PINCH  {zoom:.1}×", layer.label()),
         x,
         r.y + 19.,
         w,
-        14,
+        15,
         EDGE,
     );
     text_fit(
@@ -46,22 +63,44 @@ pub(crate) fn inspect(crawler: &Crawler, view: Vec2, time: f32, zoom: f32, pan: 
         x,
         r.y + 42.,
         w,
-        if short { 20 } else { 28 },
+        if short { 20 } else { 27 },
         INK,
     );
+    text_fit(layer.description(), x, r.y + 61., w, 16, QUIET);
     if !short {
-        let form =
-            noema_core::microfauna::Form::identify(&crawler.genome).map_or("Hybrid", |f| f.label());
-        text_fit(
-            &format!("{form}  /  DNA {}", crawler.hex_seed()),
-            x,
-            r.y + 62.,
-            w,
-            17,
-            QUIET,
-        );
+        if let Some((role, stage, energy)) =
+            biosphere.and_then(|bio| bio.record_view(crawler.genome.seed))
+        {
+            let role = match role {
+                crate::biosphere::life::Role::Grazer => "Grazer",
+                crate::biosphere::life::Role::Predator => "Predator",
+                crate::biosphere::life::Role::Scavenger => "Scavenger",
+            };
+            text_fit(
+                &format!("{role} · {stage} · metabolic reserve {:.0}%", energy * 100.),
+                x,
+                r.y + 81.,
+                w,
+                16,
+                INK,
+            );
+            let (parents, children) = biosphere
+                .expect("the same active Biosphere")
+                .descendants(crawler.genome.seed);
+            let family = parents.map_or_else(
+                || format!("Founder   /   {children} offspring"),
+                |p| {
+                    format!(
+                        "Parents {:04X} + {:04X}   /   {children} offspring",
+                        p[0] & 0xffff,
+                        p[1] & 0xffff
+                    )
+                },
+            );
+            text_fit(&family, x, r.y + 101., w, 15, QUIET);
+        }
     }
-    crate::inspection_closeup::draw(
+    crate::inspection_closeup::draw_layered(
         crawler,
         Rect::new(
             r.x + 7.,
@@ -72,7 +111,54 @@ pub(crate) fn inspect(crawler: &Crawler, view: Vec2, time: f32, zoom: f32, pan: 
         time,
         zoom,
         pan,
+        layer,
     );
+}
+
+pub(crate) fn habitat(
+    state: &crate::biosphere::runtime::Runtime,
+    view: Vec2,
+    scene: Vec2,
+    paused: bool,
+    speed: f32,
+) {
+    let sample = state.climate(scene);
+    let label = state.phase_label(scene);
+    let ending = if paused {
+        "Paused".to_string()
+    } else {
+        format!("Ecology {speed:.0}×")
+    };
+    let local = format!(
+        "{label} · {:.0}% moisture · {} alive · {ending}",
+        f32::from(sample.moisture) / 40.96,
+        state.population()
+    );
+    let w = (view.x - 24.).min(405.);
+    let y = if view.y < 360. { 77. } else { 83. };
+    draw_rectangle(12., y, w, 29., Color::from_rgba(12, 19, 32, 235));
+    text_fit(&local, 21., y + 19., w - 18., 16, EDGE);
+}
+
+pub(crate) fn journal(state: &crate::biosphere::runtime::Runtime, view: Vec2) {
+    let r = surface(view);
+    let x = r.x + 14.;
+    let w = r.w - 28.;
+    text_fit("WORLD JOURNAL", x, r.y + 34., w, 25, EDGE);
+    let rows = ((r.h - 69.) / 26.).max(1.) as usize;
+    if state.notes().is_empty() {
+        text_fit(
+            "No major ecological events recorded yet.",
+            x,
+            r.y + 69.,
+            w,
+            17,
+            INK,
+        );
+    }
+    for (i, note) in state.notes().iter().rev().take(rows).enumerate() {
+        text_fit(note, x, r.y + 68. + i as f32 * 26., w, 17, INK);
+    }
 }
 
 pub(crate) fn settings(audio: &SoundEngine, settings: &AppSettings, view: Vec2) {

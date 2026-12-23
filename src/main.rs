@@ -5,6 +5,9 @@ mod aftertones;
 #[cfg(target_os = "android")]
 mod android_panels;
 mod audio;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod biosphere;
 mod chart;
 mod chorus_study;
 mod circuit_scope;
@@ -706,6 +709,8 @@ async fn run_application(
     } else {
         mobile_jar
     };
+    #[cfg(target_os = "android")]
+    let biosphere_root = jar.as_ref().map(|(root, _)| root.clone());
     let jar_seed = jar.as_ref().map(|(_, seed)| *seed);
     let living_jar = jar_seed.is_some();
     let capture_demo_dir = parse_capture_demo_arg();
@@ -718,7 +723,7 @@ async fn run_application(
         .expect("Record packaged executable version");
     }
     let nursery_root = nursery_root.or(mobile_nursery_root);
-    let nursery_enabled = nursery_root.is_some() || living_jar;
+    let nursery_enabled = nursery_root.is_some() || (living_jar && !cfg!(target_os = "android"));
     let store = capture_demo_dir
         .as_ref()
         .map_or_else(PersistenceStore::new, |dir| {
@@ -878,6 +883,39 @@ async fn run_application(
         WatchEcology::new(&aetherium::watch_session::sites(aetherium))
     });
     let mut watch_display = aetherium::watch_display::WatchDisplay::default();
+    #[cfg(target_os = "android")]
+    let mut biosphere = if let (Some(root), Some(ecology)) = (biosphere_root, watch.as_mut()) {
+        match biosphere::runtime::Runtime::open(root, aetherium, ecology, &mut crawlers) {
+            Ok(state) => {
+                if crawlers.is_empty() {
+                    biosphere::runtime::passage(
+                        "This ecosystem went extinct",
+                        "Its history is preserved. Hatch a separate world to start again.",
+                    )
+                    .await;
+                    return;
+                }
+                world_memory.clock = state.world_clock;
+                Some(state)
+            }
+            Err(_) => {
+                biosphere::runtime::passage(
+                    "This ecosystem could not open",
+                    "The saved world was not changed.",
+                )
+                .await;
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(target_os = "android")]
+    let mut biosphere_paused = false;
+    #[cfg(target_os = "android")]
+    let mut biosphere_speed = 1.;
+    #[cfg(target_os = "android")]
+    let mut biosphere_journal = false;
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = world_mode.then(aetherium::Terrain::new);
     let atlas = aetherium::Atlas::new(aetherium);
@@ -897,6 +935,8 @@ async fn run_application(
     let mut show_inspector = false;
     #[cfg(target_os = "android")]
     let mut specimen_view = (0_u64, 1_f32, Vec2::ZERO);
+    #[cfg(target_os = "android")]
+    let mut specimen_layer = inspection_closeup::Layer::Anatomy;
     let mut turn_floor = noema_core::turn_floor::TurnFloor::default();
     let mut chorus = aetherium::chorus::Chorus::default();
     let mut show_sound_scope = false;
@@ -939,7 +979,11 @@ async fn run_application(
                 Mode::Text
             } else if show_chart {
                 Mode::Chart
-            } else if memory_room.is_some() || scope.is_some() || thresholds.is_some() {
+            } else if biosphere_journal
+                || memory_room.is_some()
+                || scope.is_some()
+                || thresholds.is_some()
+            {
                 Mode::BackOnly
             } else if garden.is_some() {
                 Mode::Garden
@@ -959,7 +1003,22 @@ async fn run_application(
             mobile_palette.begin(mode)
         };
         #[cfg(target_os = "android")]
-        let is_key_pressed = |code| touch_frame.pressed(code);
+        let is_key_pressed = |code| {
+            // Preserve one population authority. Sandbox spawning/import,
+            // mutation and manual breeding still work outside Biosphere.
+            !(biosphere.is_some()
+                && matches!(
+                    code,
+                    KeyCode::R
+                        | KeyCode::X
+                        | KeyCode::J
+                        | KeyCode::I
+                        | KeyCode::G
+                        | KeyCode::Equal
+                        | KeyCode::Minus
+                ))
+                && touch_frame.pressed(code)
+        };
         #[cfg(target_os = "android")]
         let is_key_down = |code| touch_frame.down(code);
         #[cfg(target_os = "android")]
@@ -970,6 +1029,10 @@ async fn run_application(
         let is_mouse_button_down = |button| {
             !touch_frame.captures_pointer && macroquad::input::is_mouse_button_down(button)
         };
+        #[cfg(target_os = "android")]
+        if touch_frame.biosphere == Some(android_controls::BiosphereAction::Layer) {
+            specimen_layer = specimen_layer.next();
+        }
         let closing = macroquad::input::is_quit_requested();
         if closing {
             store.drain_autosave();
@@ -984,6 +1047,38 @@ async fn run_application(
                 world_warning = Some(error);
             }
             record_persist_result(receipt.storage_result, &mut storage_warning);
+        }
+        #[cfg(target_os = "android")]
+        if biosphere.is_some() {
+            use android_controls::BiosphereAction;
+            match touch_frame.biosphere {
+                Some(BiosphereAction::Pause) => biosphere_paused = !biosphere_paused,
+                Some(BiosphereAction::Speed) => {
+                    biosphere_speed = if biosphere_speed > 1. { 1. } else { 4. };
+                }
+                Some(BiosphereAction::Journal) => biosphere_journal = !biosphere_journal,
+                Some(BiosphereAction::Layer) | None => (),
+            }
+            if biosphere_journal && is_key_pressed(KeyCode::Escape) {
+                biosphere_journal = false;
+            }
+        }
+        #[cfg(target_os = "android")]
+        if let (Some(state), Some(ecology)) = (biosphere.as_mut(), watch.as_ref()) {
+            if (closing || touch_frame.return_to_hub)
+                && state
+                    .checkpoint(ecology, &crawlers, world_memory.clock, true)
+                    .is_err()
+            {
+                if !closing {
+                    biosphere::runtime::passage(
+                        "Could not checkpoint this world",
+                        "No older world was overwritten.",
+                    )
+                    .await;
+                    continue;
+                }
+            }
         }
         #[cfg(target_os = "android")]
         if touch_frame.return_to_hub {
@@ -2184,6 +2279,12 @@ async fn run_application(
         }
         let text_habitat = !pelagic_view && !world_mode;
         if world_mode {
+            #[cfg(target_os = "android")]
+            let dt = if biosphere.is_some() && biosphere_paused {
+                0.
+            } else {
+                dt * biosphere_speed
+            };
             world_memory.advance(dt);
         }
         let mouse_screen = Vec2::from(mouse_position());
@@ -2389,7 +2490,24 @@ async fn run_application(
             for (slot, &(id, position)) in actors.iter_mut().zip(positions) {
                 *slot = ActorSample { id, position };
             }
-            aetherium::watch_session::observe(ecology, dt, &actors[..positions.len()], &crawlers);
+            #[cfg(target_os = "android")]
+            if let Some(state) = biosphere.as_ref() {
+                state.prepare(ecology, &crawlers);
+            }
+            #[cfg(target_os = "android")]
+            let ecology_dt = if biosphere.is_some() && biosphere_paused {
+                0.
+            } else {
+                dt * biosphere_speed
+            };
+            #[cfg(not(target_os = "android"))]
+            let ecology_dt = dt;
+            aetherium::watch_session::observe(
+                ecology,
+                ecology_dt,
+                &actors[..positions.len()],
+                &crawlers,
+            );
             watch_display.observe(
                 dt,
                 ecology.events(),
@@ -2427,6 +2545,46 @@ async fn run_application(
                         ));
                         watch_proof = [u32::MAX; 2];
                     }
+                }
+            }
+        }
+
+        #[cfg(target_os = "android")]
+        if let (Some(state), Some(ecology)) =
+            (biosphere.as_mut(), watch.as_ref().filter(|_| world_mode))
+        {
+            if !biosphere_paused {
+                let followed = crawlers.get(focal_idx).map(|c| c.genome.seed);
+                state.advance(
+                    dt * biosphere_speed,
+                    ecology,
+                    &mut crawlers,
+                    aetherium,
+                    &shelters,
+                );
+                state.visible(&mut crawlers, cam_target);
+                if let Some(ix) =
+                    followed.and_then(|id| crawlers.iter().position(|c| c.genome.seed == id))
+                {
+                    focal_idx = ix;
+                }
+                if crawlers.is_empty() {
+                    let _ = state.checkpoint(ecology, &crawlers, world_memory.clock, true);
+                    biosphere::runtime::passage(
+                        "This ecosystem went extinct",
+                        state
+                            .latest_note()
+                            .unwrap_or("Hatch a new world from the library."),
+                    )
+                    .await;
+                    return;
+                }
+                focal_idx = focal_idx.min(crawlers.len() - 1);
+                if let Err(message) =
+                    state.checkpoint(ecology, &crawlers, world_memory.clock, false)
+                {
+                    toast_message = format!("Biosphere checkpoint: {message}");
+                    toast_timer = 4.;
                 }
             }
         }
@@ -2534,6 +2692,13 @@ async fn run_application(
                 })
                 .flatten();
             if let Some(ecology) = watch.as_ref().filter(|_| world_mode) {
+                #[cfg(target_os = "android")]
+                if let Some(target) = biosphere.as_ref().and_then(|state| state.target(crawler)) {
+                    crawler.ecology_waypoint(target, noema_core::behavior::Intent::Revisit, dt);
+                } else {
+                    aetherium::watch_session::apply_intent(ecology, crawler, dt);
+                }
+                #[cfg(not(target_os = "android"))]
                 aetherium::watch_session::apply_intent(ecology, crawler, dt);
             }
             let pointer_focal = i == focal_idx && !map_was_open && !stone_press;
@@ -2975,6 +3140,16 @@ async fn run_application(
                 aetherium::region(aetherium, cam_target),
                 watch_display.latest(),
             );
+            #[cfg(target_os = "android")]
+            if let Some(state) = biosphere.as_ref() {
+                android_panels::habitat(
+                    state,
+                    Vec2::new(sw, sh),
+                    cam_target,
+                    biosphere_paused,
+                    biosphere_speed,
+                );
+            }
         }
         if world_mode && !living_jar && !settings.minimal_hud {
             aetherium::hud(aetherium, cam_target, world_memory.clock, sw);
@@ -3177,9 +3352,10 @@ async fn run_application(
                     specimen_view = (focal.voice_id(), 1., Vec2::ZERO);
                 }
                 if let Some(gesture) = touch_frame.gesture {
-                    specimen_view.1 = (specimen_view.1 * gesture.zoom).clamp(1., 4.);
-                    specimen_view.2 =
-                        (specimen_view.2 + gesture.pan).clamp(-Vec2::new(sw, sh), Vec2::new(sw, sh));
+                    specimen_view.1 =
+                        (specimen_view.1 * gesture.zoom).clamp(1., inspection_closeup::MAX_ZOOM);
+                    specimen_view.2 = (specimen_view.2 + gesture.pan)
+                        .clamp(-Vec2::new(sw, sh), Vec2::new(sw, sh));
                     if specimen_view.1 <= 1.001 {
                         specimen_view.2 = Vec2::ZERO;
                     }
@@ -3190,6 +3366,8 @@ async fn run_application(
                     macroquad::time::get_time() as f32,
                     specimen_view.1,
                     specimen_view.2,
+                    specimen_layer,
+                    biosphere.as_ref(),
                 );
             }
             #[cfg(not(target_os = "android"))]
@@ -3211,6 +3389,12 @@ async fn run_application(
             }
         }
 
+        #[cfg(target_os = "android")]
+        if biosphere_journal {
+            if let Some(state) = biosphere.as_ref() {
+                android_panels::journal(state, Vec2::new(sw, sh));
+            }
+        }
         if show_chart {
             chart::draw(
                 demo_chart.as_ref().unwrap_or(&trail),

@@ -1,4 +1,4 @@
-# NOEMA Living Worlds · Android Test
+# NOEMA Biosphere · Android Test
 
 This is a separately installable ARM64 Android build of the shared native
 NOEMA code, not the Chromium extension in a wrapper. It uses Miniquad's Android
@@ -15,9 +15,9 @@ and SHA-256. Java bridge source is fetched from an exact Miniquad 0.4.11 commit,
 verified before substitution, and accompanied by upstream MIT and Apache notices.
 Package verification is not Android launch or feature-parity proof.
 
-The Living Worlds test uses its own app ID, `com.shamelesabyss.noema.android.ecosystem`,
+The Living Worlds test uses its own app ID, `com.shamelesabyss.noema.android.biosphere`,
 so it installs alongside earlier Android tests without touching their
-data. Open **NOEMA Living Worlds** from the launcher.
+data. Open **NOEMA Biosphere** from the launcher.
 
 This build uses a test-only debug certificate. A fresh CI runner can use a new
 certificate, so do not remove a working installation just to upgrade: a signed
@@ -32,7 +32,7 @@ normal Aetherium, nursery and Frontier entries are still available.
 
 - Drag with one finger to move the camera without commanding a creature.
 - Pinch to zoom around your fingers; move both fingers together to pan.
-- Tap a creature to open its full-screen live inspector. Pinch inside it for up to 4× magnification, and drag to look around.
+- Tap a creature to open its full-screen live inspector. Pinch inside it for up to 10× magnification, and drag to look around.
 - In Frontier, tap terrain to guide the scout, or tap a resident to inspect it
   with **Life** enabled. **Follow** re-centers the scout.
 - Frontier **Create/Open Wayledger** uses the existing local seed journal format.
@@ -47,7 +47,7 @@ Six seeded NOEMA founders draw different morphologies, sonic traits, and behavio
 Eating dims a bed, which grows back. Nearby companions exchange an audible
 call and a visual trace; a field note names the individuals when it happens. Feeding notes use EIDOLITH RESONANCE to sample the same water and shelter geography.
 The environment still drives the original current, locomotion, nursery and sound
-systems. You can watch, pan away, or inspect a creature. Nectar levels and short-term watch memories reset on reopening; this is not an ecosystem that continues while the app is closed.
+systems. You can watch, pan away, or inspect a creature. The Biosphere checkpoint saves food stocks, season, learned watch memories, life state, genealogy, and resident profiles. The app does not simulate continuously in the background.
 
 Jar data lives under a separate app-private, seed-specific directory. Its saved
 creatures and existing world records can reopen; food levels and recent
@@ -61,3 +61,14 @@ GrapheneOS lifecycle and IME behavior, fold and rotation, physical audio focus,
 and Android-native document import/export still need device verification.
 
 **DNA documents:** Open the Controls palette, choose **Export DNA**, then choose a location in the Android picker. A private copy is saved first. **Import DNA** reads only the chosen JSON file and uses the normal conflict rules; incompatible copies never replace existing specimens. Snapshot directories and full desktop profile migration are separate and are not imported here.
+
+
+## Biosphere experimental build
+
+Thirty-two individual residents share a world. Up to eight near the camera use full native rigs and neural watch behavior. Distant residents are individually tracked and use a coarser environment/energy model, not background rigs or audio. The headless model can simulate up to 512; this build does not claim 512 visible or GPU-rendered organisms.
+
+Lakes, islands, and waterways affect the terrain shader and native physical flow. World moisture and plant growth determine the available forage. Grazers consume plants; nearby predators can catch exposed prey; scavengers and decay share the same remaining stock. Death returns nutrients through decay. Viable nearby adults that remain in shelter can produce actual NOEMA descendants, with inherited anatomy and neural traits.
+
+Use Controls → Biosphere for ecology pause/speed and the World Journal. The microscope shows full body, neural activity and organ excitation layers. In wide view the microscope sits beside the world. The World Library reopens local worlds by their own seeds. A recovered checkpoint is intentionally read-only. The separate Android package does not migrate previous tester stores or access the desktop memorial.
+
+Known scope: no unattended offline progression, no sweeping claim of Android performance, and no Vulkan renderer switch. Deep distant behavior is coarser than the near simulation and the journal does not yet graph all history.

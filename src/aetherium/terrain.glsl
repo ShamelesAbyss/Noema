@@ -7,6 +7,8 @@ uniform vec4 Lighting;
 uniform vec4 JarIdentity;
 uniform vec4 Channel;
 uniform vec2 Banks;
+uniform vec4 LakeA;
+uniform vec4 LakeB;
 uniform vec4 HabitatNorth;
 uniform vec4 HabitatSouth;
 uniform sampler2D EngineAtlas;
@@ -36,6 +38,11 @@ float veins(vec2 p) {
     }
     return exp(-32.0*(b-a));
 }
+float lake_ratio(vec4 lake) {
+    if (lake.z <= 0.0) return 1.0e6;
+    float r=length(world-lake.xy);
+    return max(r/lake.z, lake.w/max(r,0.01));
+}
 void main() {
     vec2 p=world-Geography.xy;
     float z=Lighting.x;
@@ -46,7 +53,7 @@ void main() {
     // even for exponent 2. Match the signed square in World::river_width.
     float breadth=cos(world.x*.0021+tc);
     float rw=Banks.x+Banks.y*(breadth*breadth);
-    float d=abs(p.y-r)/rw;
+    float d=min(abs(p.y-r)/rw,min(lake_ratio(LakeA),lake_ratio(LakeB)));
     bool living=JarIdentity.x>0.0;
     // Warp only local pigments, not the river's real world coordinates.
     vec2 soil=p;

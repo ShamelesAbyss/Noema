@@ -151,6 +151,7 @@ def main():
         """    private native boolean configureNative(String files);
     private native void setNativeForeground(boolean foreground);
     private boolean noemaReady;
+    private AudioFocusBridge noemaAudio;
     private QuadSurface view;""",
     )
     source = exact(
@@ -165,18 +166,27 @@ def main():
             error.setPadding(24, 24, 24, 24);
             setContentView(error);
             return;
-        }""",
+        }
+        noemaAudio = new AudioFocusBridge(this);""",
     )
     for phase in ("OnResume", "OnPause", "OnDestroy"):
         callback = f"QuadNative.activity{phase}();"
         source = exact(source, callback, "if (noemaReady) " + callback)
     source = exact(
         source, "if (noemaReady) QuadNative.activityOnResume();",
-        "if (noemaReady) { setNativeForeground(true); QuadNative.activityOnResume(); }",
+        """if (noemaReady) {
+            setNativeForeground(true);
+            noemaAudio.resume();
+            QuadNative.activityOnResume();
+        }""",
     )
     source = exact(
         source, "        super.onPause();",
-        "        if (noemaReady) setNativeForeground(false);\n        super.onPause();",
+        """        if (noemaReady) {
+            setNativeForeground(false);
+            noemaAudio.pause();
+        }
+        super.onPause();""",
     )
     source = exact(
         source, "        super.onBackPressed();",
@@ -187,6 +197,16 @@ def main():
         } else {
             super.onBackPressed();
         }""",
+    )
+    source = exact(
+        source, "    public void onBackPressed() {",
+        """    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && noemaAudio != null) noemaAudio.windowFocusGained();
+    }
+
+    @Override
+    public void onBackPressed() {""",
     )
     write("noema-java/com/shamelesabyss/noema/android/MainActivity.java",
           source.encode("utf-8"))

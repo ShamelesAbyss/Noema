@@ -56,6 +56,46 @@ fn hatch_with(files: &Path, candidates: impl IntoIterator<Item = u64>) -> io::Re
     ))
 }
 
+#[cfg(target_os = "android")]
+pub(crate) fn catalog(files: &Path) -> Vec<(u64, String)> {
+    let mut entries = Vec::new();
+    let Ok(children) = fs::read_dir(files) else {
+        return entries;
+    };
+    for child in children.flatten().take(4096) {
+        let name = child.file_name();
+        let Some(seed) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("living-jar-"))
+            .and_then(|n| n.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if existing(files, seed).is_ok() {
+            let adjectives = ["Luminous", "Silent", "Wandering", "Ember", "Aural", "Deep"];
+            let nouns = ["Canopy", "Delta", "Fen", "Basin", "Reach", "Bloom"];
+            let naming = noema_core::SplitMix64::mix_u64(seed);
+            entries.push((
+                seed,
+                format!(
+                    "{} {}",
+                    adjectives[naming as usize % adjectives.len()],
+                    nouns[(naming >> 32) as usize % nouns.len()]
+                ),
+            ));
+        }
+    }
+    entries.sort_unstable_by_key(|&(seed, _)| seed);
+    entries
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn open(files: &Path, seed: u64) -> io::Result<Jar> {
+    let found = existing(files, seed)?;
+    point_to(files, seed)?;
+    Ok(found)
+}
+
 pub(crate) fn resume(files: &Path) -> io::Result<Jar> {
     let seed = match fs::read_to_string(files.join(LAST)) {
         Ok(value) => value
@@ -65,6 +105,10 @@ pub(crate) fn resume(files: &Path) -> io::Result<Jar> {
         Err(e) if e.kind() == ErrorKind::NotFound => DEFAULT_OLD_JAR,
         Err(e) => return Err(e),
     };
+    existing(files, seed)
+}
+
+fn existing(files: &Path, seed: u64) -> io::Result<Jar> {
     let base = directory(files, seed);
     if !fs::symlink_metadata(&base)?.file_type().is_dir() {
         return Err(io::Error::new(ErrorKind::InvalidInput, "Not a Living Jar"));

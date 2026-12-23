@@ -2,7 +2,7 @@
 # Synthetic x86_64 hosted smoke only. No ADB or USB debugging on user devices.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pkg=com.shamelesabyss.noema.android.ecosystem
+pkg=com.shamelesabyss.noema.android.biosphere
 out=android/app/build/emulator-evidence
 mkdir -p "$out"
 sdk="${ANDROID_HOME:?Set ANDROID_HOME to the tested SDK}"

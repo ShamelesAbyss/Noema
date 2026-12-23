@@ -5,6 +5,7 @@ include!("main.rs");
 mod android_documents;
 mod android_host;
 mod android_hub;
+mod android_world_library;
 
 #[no_mangle]
 pub extern "C" fn quad_main() {

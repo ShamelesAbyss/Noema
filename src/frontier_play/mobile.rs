@@ -80,7 +80,7 @@ impl TouchBar {
         let mut current = points.iter().filter(active);
         let first = current.next();
         let bar_top = Self::button(0).y;
-        let world = self.gestures.step(
+        let world = self.gestures.step_android(
             &points,
             vec2(screen_width(), screen_height()),
             factor,

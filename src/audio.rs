@@ -788,7 +788,7 @@ fn native_stream<T: SizedSample + FromSample<f32>>(
             }
             let closed = probe.frontier_output_closed.load(Ordering::Acquire);
             #[cfg(target_os = "android")]
-            let closed = closed || !crate::android_host::foreground();
+            let closed = closed || !crate::android_host::audio_allowed();
             if closed {
                 // Do not replay an audition held during a background/surface gap.
                 audition = 0;
@@ -960,11 +960,21 @@ impl SoundEngine {
             self.output_detail = error;
             eprintln!("NOEMA audio: {}", self.output_detail);
         }
+        #[cfg(target_os = "android")]
+        crate::android_host::set_audio_wanted(
+            self.stream.is_some() && !self.muted && self.master_volume > 0.001,
+            true,
+        );
     }
 
     /// Read callback liveness only. Reopen the device on explicit request;
     /// some platform drivers may block while opening a device.
     pub(crate) fn poll_output(&mut self) {
+        #[cfg(target_os = "android")]
+        crate::android_host::set_audio_wanted(
+            self.stream.is_some() && !self.muted && self.master_volume > 0.001,
+            false,
+        );
         let callback = self.output_probe.callbacks.load(Ordering::Relaxed);
         let now = Instant::now();
         if callback != self.last_callback {
@@ -1000,6 +1010,10 @@ impl SoundEngine {
         }
         if self.output_probe.callbacks.load(Ordering::Relaxed) == 0 {
             return format!("Waiting for device callback · {}", self.output_detail);
+        }
+        #[cfg(target_os = "android")]
+        if !crate::android_host::audio_allowed() {
+            return "Audio paused by Android · retry to resume".into();
         }
         format!("Output active · {}", self.output_detail)
     }
@@ -1309,6 +1323,10 @@ impl SoundEngine {
     }
 
     pub(crate) fn output_available(&self) -> bool {
+        #[cfg(target_os = "android")]
+        if !crate::android_host::audio_allowed() {
+            return false;
+        }
         self.stream.is_some()
             && !self.stalled
             && self.output_probe.callbacks.load(Ordering::Relaxed) != 0

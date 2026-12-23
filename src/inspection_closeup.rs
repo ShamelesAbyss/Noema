@@ -6,6 +6,72 @@ use noema_core::{
 };
 use std::cell::RefCell;
 
+pub(crate) const MAX_ZOOM: f32 = 10.;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Layer {
+    #[default]
+    Anatomy,
+    Nerves,
+    Energy,
+}
+
+impl Layer {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Anatomy => Self::Nerves,
+            Self::Nerves => Self::Energy,
+            Self::Energy => Self::Anatomy,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Anatomy => "Anatomy",
+            Self::Nerves => "Nerves",
+            Self::Energy => "Energy",
+        }
+    }
+
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Anatomy => "Live pose + DNA structure",
+            Self::Nerves => "Live chamber activation + signal direction",
+            Self::Energy => "Live organ excitation (not stored food)",
+        }
+    }
+
+    fn structure(self) -> f32 {
+        match self {
+            Self::Anatomy => 1.,
+            Self::Nerves => 0.40,
+            Self::Energy => 0.47,
+        }
+    }
+}
+
+fn trace_budget(width: f32, layer: Layer) -> (u8, usize) {
+    match (width, layer) {
+        (w, _) if w < 13. => (0, 0),
+        (_, Layer::Energy) => (0, 0),
+        (w, Layer::Nerves) if w >= 95. => (2, 128),
+        (w, _) if w >= 52. => (2, 96),
+        (w, _) if w >= 28. => (1, 56),
+        _ => (0, 18),
+    }
+}
+
+fn visible(bounds: Rect, a: Vec2, b: Vec2, padding: f32) -> bool {
+    let low = a.min(b) - Vec2::splat(padding);
+    let high = a.max(b) + Vec2::splat(padding);
+    a.is_finite()
+        && b.is_finite()
+        && low.x <= bounds.x + bounds.w
+        && low.y <= bounds.y + bounds.h
+        && high.x >= bounds.x
+        && high.y >= bounds.y
+}
+
 #[derive(Default)]
 struct Circuits {
     seed: u64,
@@ -39,7 +105,7 @@ impl Projection {
     }
     fn magnified(mut self, extent: Vec2, size: Vec2, zoom: f32, pan: Vec2) -> Self {
         let zoom = if zoom.is_finite() {
-            zoom.clamp(1., 4.)
+            zoom.clamp(1., MAX_ZOOM)
         } else {
             1.
         };
@@ -145,7 +211,25 @@ impl Drop for PaneClip {
     }
 }
 
-pub(crate) fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
+fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
+    draw_view(c, bounds, time, zoom, pan, Layer::Anatomy);
+}
+
+pub(crate) fn draw_layered(
+    c: &Crawler,
+    bounds: Rect,
+    time: f32,
+    zoom: f32,
+    pan: Vec2,
+    layer: Layer,
+) {
+    match layer {
+        Layer::Anatomy => draw(c, bounds, time, zoom, pan),
+        Layer::Nerves | Layer::Energy => draw_view(c, bounds, time, zoom, pan, layer),
+    }
+}
+
+fn draw_view(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2, layer: Layer) {
     if bounds.w < 36. || bounds.h < 36. || c.rig.nodes.is_empty() {
         return;
     }
@@ -185,6 +269,7 @@ pub(crate) fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
     let at = |p| fit.project(to_mq(p));
     let base = c.primary_rgb();
     let accent = c.accent_rgb();
+    let structure = layer.structure();
     let now = if time.is_finite() {
         time.rem_euclid(240.)
     } else {
@@ -212,9 +297,17 @@ pub(crate) fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
     let clip = PaneClip::begin(bounds);
     wings(c, |positions| {
         let [a, b, tip, d] = positions.map(|p| fit.project(p));
-        draw_triangle(a, b, tip, ink(base, 0.72, 0.24));
-        draw_triangle(a, tip, d, ink(accent, 0.68, 0.23));
-        let edge = ink(accent, 1.0, 0.60);
+        if !visible(
+            bounds,
+            a.min(b).min(tip).min(d),
+            a.max(b).max(tip).max(d),
+            3.,
+        ) {
+            return;
+        }
+        draw_triangle(a, b, tip, ink(base, 0.72, 0.24 * structure));
+        draw_triangle(a, tip, d, ink(accent, 0.68, 0.23 * structure));
+        let edge = ink(accent, 1.0, 0.60 * structure);
         for (x, y) in [(a, b), (b, tip), (tip, d), (d, a), (a, tip), (b, d)] {
             line(x, y, 1.25, edge);
         }
@@ -223,16 +316,19 @@ pub(crate) fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
         let a = at(limb.hip_pos);
         let b = at(limb.knee_pos);
         let d = at(limb.foot_pos);
-        let edge = ink(base, 0.82, 0.78);
+        let q = at(limb.ankle_pos);
+        if !visible(bounds, a.min(b).min(q).min(d), a.max(b).max(q).max(d), 4.) {
+            continue;
+        }
+        let edge = ink(base, 0.82, 0.78 * structure);
         line(a, b, 3.1, edge);
         if limb.three_segment {
-            let q = at(limb.ankle_pos);
             line(b, q, 2.6, edge);
             line(q, d, 1.7, edge);
         } else {
             line(b, d, 2.0, edge);
         }
-        spot(b, 2.8, ink(accent, 0.92, 0.80));
+        spot(b, 2.8, ink(accent, 0.92, 0.80 * structure));
         spot(
             d,
             2.4,
@@ -265,15 +361,24 @@ pub(crate) fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
         let b = at(to.pos);
         let flow = c.nerve.route(edge.a, edge.b);
         let magnitude = live_activation(flow.abs());
-        line(
-            a,
-            b,
-            2.0 + magnitude * 2.,
-            ink(base, 0.88, 0.62 + 0.38 * magnitude),
-        );
+        if !visible(bounds, a, b, 6.) {
+            continue;
+        }
+        let routed = layer == Layer::Nerves;
+        let weight = if routed {
+            2.5 + magnitude * 4.8
+        } else {
+            2. + magnitude * 2.
+        };
+        let tint = if routed {
+            Color::new(0.38, 0.88, 0.94, 0.26 + magnitude * 0.70)
+        } else {
+            ink(base, 0.88, (0.62 + 0.38 * magnitude) * structure)
+        };
+        line(a, b, weight, tint);
         // Direction is measured from the live chamber network, not inferred
         // from the moving decoration. No traveling light when there is no flux.
-        if magnitude > 0.025 {
+        if magnitude > 0.025 && layer != Layer::Energy {
             let progress = 0.10 + (now * (0.43 + magnitude) + edge.a as f32 * 0.123).fract() * 0.80;
             let p = a.lerp(b, if flow < 0. { 1. - progress } else { progress });
             spot(p, 2.2 + 2. * magnitude, Color::new(0.56, 1., 0.82, 0.95));
@@ -282,7 +387,7 @@ pub(crate) fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
 
     CACHE.with_borrow_mut(|cache| {
         let genes = &c.genome.morph.segments;
-        if cache.seed != c.genome.seed || cache.genes != *genes {
+        if layer != Layer::Energy && (cache.seed != c.genome.seed || cache.genes != *genes) {
             cache.seed = c.genome.seed;
             cache.genes.clone_from(genes);
             cache.circuits = genes
@@ -296,9 +401,16 @@ pub(crate) fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
             let axis = Vec2::from_angle(node.angle);
             let cross = axis.perp();
             let size = vec2(node.length, node.width) * fit.scale * 0.53;
+            if !visible(bounds, center, center, size.length() + 10.) {
+                continue;
+            }
             let body = |p: Vec2| center + axis * p.x * size.x + cross * p.y * size.y;
             let level = live_activation(c.nerve.level(index));
-            let frame = ink(base, 0.83 + 0.17 * level, 0.94);
+            let frame = if layer == Layer::Nerves {
+                Color::new(0.38 + level * 0.25, 0.63 + level * 0.33, 0.96, 0.94)
+            } else {
+                ink(base, 0.83 + 0.17 * level, 0.94 * structure)
+            };
             let sides = match node.style {
                 noema_core::ChamberGeometry::HollowRect
                 | noema_core::ChamberGeometry::NestedDiamond => 4,
@@ -314,36 +426,106 @@ pub(crate) fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
                     center,
                     a,
                     b,
-                    Color::new(0.029, 0.034 + level * 0.08, 0.076 + level * 0.06, 0.94),
+                    if layer == Layer::Nerves {
+                        Color::new(
+                            0.024 + level * 0.08,
+                            0.040 + level * 0.15,
+                            0.103 + level * 0.25,
+                            0.94,
+                        )
+                    } else {
+                        Color::new(0.029, 0.034 + level * 0.08, 0.076 + level * 0.06, 0.94)
+                    },
                 );
                 line(a, b, 1.4, frame);
             }
-            if let Some(circuit) = cache.circuits.get(index) {
-                // Each displayed trace is a real DNA-derived chamber path.
-                // A compact chamber omits tiny traces rather than cluttering.
-                let width = size.min_element() * 2.;
-                let depth = if width >= 52. {
-                    2
-                } else if width >= 28. {
-                    1
-                } else {
-                    0
-                };
+            let width = size.min_element() * 2.;
+            let (depth, budget) = trace_budget(width, layer);
+            if let Some(circuit) = cache.circuits.get(index).filter(|_| budget > 0) {
+                // Trace paths are DNA-derived. Drop tiny/distant geometry
+                // instead of increasing full-view cost at deep zoom.
                 for trace in circuit
                     .traces
                     .iter()
                     .filter(|edge| edge.depth <= depth)
-                    .take(96)
+                    .take(budget)
                 {
                     let [a, b] = trace
                         .ends
                         .map(|p| body(to_mq(p) * if sides == 4 { 0.68 } else { 0.93 }));
-                    let wire = ink(accent, 0.68 + level * 0.30, 0.65 + level * 0.25);
+                    let wire = if layer == Layer::Nerves {
+                        Color::new(
+                            0.32 + level * 0.52,
+                            0.72 + level * 0.26,
+                            1.,
+                            0.43 + level * 0.49,
+                        )
+                    } else {
+                        ink(accent, 0.68 + level * 0.30, 0.65 + level * 0.25)
+                    };
                     line(a, b, if trace.depth == 0 { 1.25 } else { 0.78 }, wire);
                     if width > 55. && trace.depth == 0 && trace.phase > 0.79 {
                         spot(b, 1.4, wire);
                     }
                 }
+            }
+            if layer == Layer::Energy {
+                let active = live_activation(node.excite);
+                let aura = (size.min_element() * 0.24).clamp(2.5, 22.);
+                if active > 0.015 {
+                    spot(center, aura, Color::new(0.96, 0.35, 0.19, active * 0.42));
+                    draw_circle_lines(
+                        center.x,
+                        center.y,
+                        aura + 1.,
+                        1.5,
+                        Color::new(1., 0.54, 0.29, active * 0.75),
+                    );
+                }
+                if width >= 18. {
+                    if let Some(gene) = genes.get(index) {
+                        let (organs, count) = resonance::chambers(node, gene, index, c.phase);
+                        for (slot, organ) in organs.into_iter().take(count).enumerate() {
+                            let pos = at(organ.at);
+                            let light = c
+                                .organ_light
+                                .get(index * resonance::MAX_ORGANS + slot)
+                                .copied()
+                                .map_or(0., live_activation);
+                            let radius = (organ.radius * fit.scale).clamp(1.7, 24.);
+                            if !visible(bounds, pos, pos, radius) {
+                                continue;
+                            }
+                            let tone = Color::new(
+                                1.,
+                                0.47 + light * 0.43,
+                                0.22 + light * 0.54,
+                                0.30 + light * 0.67,
+                            );
+                            draw_poly(
+                                pos.x,
+                                pos.y,
+                                organ.sides,
+                                radius,
+                                organ.angle.to_degrees(),
+                                Color::new(0.95, 0.29, 0.15, 0.10 + light * 0.54),
+                            );
+                            draw_poly_lines(
+                                pos.x,
+                                pos.y,
+                                organ.sides,
+                                radius,
+                                organ.angle.to_degrees(),
+                                1.15,
+                                tone,
+                            );
+                            if light > 0.05 {
+                                spot(pos, (radius * 0.34).max(1.4), tone);
+                            }
+                        }
+                    }
+                }
+                continue;
             }
             let orb = (size.min_element() * 0.11).clamp(1.2, 5.8);
             spot(center, orb, ink(accent, 0.70 + 0.3 * level, 0.94));
@@ -396,8 +578,21 @@ mod tests {
         let pan = vec2(2000., -2000.);
         assert_eq!(fit.magnified(b - a, size, 1., pan).center, fit.center);
         let bigger = fit.magnified(b - a, size, 100., pan);
-        assert_eq!(bigger.scale, fit.scale * 4.);
+        assert_eq!(bigger.scale, fit.scale * MAX_ZOOM);
         assert!(bigger.center.distance(fit.center) < pan.length());
+    }
+
+    #[test]
+    fn deep_detail_is_selective_and_layer_cycle_is_named() {
+        let pane = Rect::new(4., 4., 96., 96.);
+        assert!(visible(pane, vec2(50., -20.), vec2(50., 125.), 0.));
+        assert!(!visible(pane, vec2(-20., 0.), vec2(-20., 100.), 2.));
+        assert_eq!(trace_budget(8., Layer::Nerves), (0, 0));
+        assert_eq!(trace_budget(180., Layer::Nerves), (2, 128));
+        assert_eq!(trace_budget(180., Layer::Energy), (0, 0));
+        assert_eq!(Layer::Anatomy.next().next().next(), Layer::Anatomy);
+        assert_eq!(Layer::Nerves.label(), "Nerves");
+        assert!(Layer::Energy.description().contains("organ excitation"));
     }
 
     #[test]

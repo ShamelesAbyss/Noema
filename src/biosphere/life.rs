@@ -1,0 +1,872 @@
+//! Bounded life history for the opt-in, synthetic Biosphere.
+use macroquad::prelude::Vec2;
+use noema_core::{genome::GenomeOrigin, Genome, OrganismProfile, SpecimenBundle, SplitMix64};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Match the native game's bounded population and keep the lineage append-only.
+pub(crate) const MAX_ALIVE: usize = 8;
+const MAX_CAPACITY: usize = 512;
+const MAX_RECORDS: usize = 4096;
+const MAX_CHECKPOINT_BYTES: usize = 32 * 1024 * 1024;
+
+fn default_capacity() -> usize {
+    MAX_ALIVE
+}
+
+fn history_bound(capacity: usize) -> usize {
+    (capacity * 20).clamp(160, MAX_RECORDS)
+}
+
+fn cell(position: [f32; 2]) -> (i32, i32) {
+    (
+        (position[0] / BREED_RADIUS).floor() as i32,
+        (position[1] / BREED_RADIUS).floor() as i32,
+    )
+}
+const MAX_ELAPSED: f64 = 365. * 24. * 60. * 60.;
+const MAX_POSITION: f32 = 1_000_000.;
+const MATURE: f32 = 18.;
+const ELDER: f32 = 100.;
+const LIFESPAN: f32 = 154.;
+const BREED_RADIUS: f32 = 94.;
+const BREED_DWELL: f32 = 2.8;
+const BREED_COST: f32 = 0.23;
+const BREED_RECOVERY: f32 = 24.;
+const BIO_SEED: u64 = 0x4249_4f53_5048_4552;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Juvenile,
+    Adult,
+    Elder,
+    Dead,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Grazer,
+    Predator,
+    Scavenger,
+}
+
+impl Role {
+    /// Keep the recognizable founder body plans readable. For hybrid genomes,
+    /// classify the inherited head and sensor adaptations, not the name.
+    pub(crate) fn of(genome: &Genome) -> Self {
+        use noema_core::{
+            genome::{CapabilityKind, HeadMorphology},
+            microfauna::Form,
+        };
+        if let Some(form) = Form::identify(genome) {
+            return match form {
+                Form::Spider | Form::Mantis | Form::Dragonfly | Form::Centipede => Self::Predator,
+                Form::Beetle | Form::Ant => Self::Scavenger,
+                Form::Moth | Form::Gnat => Self::Grazer,
+            };
+        }
+        match genome.head_morphology {
+            HeadMorphology::MandiblePincers | HeadMorphology::ArachnidCluster => Self::Predator,
+            HeadMorphology::AcousticDish | HeadMorphology::TriProngCrown => Self::Scavenger,
+            HeadMorphology::CyclopsLens
+                if genome
+                    .has_capability(CapabilityKind::SilkWeaver)
+                    .is_some_and(|strength| strength > 0.60) =>
+            {
+                Self::Predator
+            }
+            _ => Self::Grazer,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Observation {
+    /// Exactly the native `Genome::seed`, not the sound voice or a rig index.
+    pub(crate) id: u64,
+    pub(crate) position: Vec2,
+    /// Amount actually consumed this tick; sighting a resource gives no energy.
+    pub(crate) food: f32,
+    /// Local environmental shelter, in the range 0 to 1.
+    pub(crate) shelter: f32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Event {
+    Born {
+        id: u64,
+        parents: [u64; 2],
+        genome: Genome,
+        position: Vec2,
+    },
+    Died {
+        id: u64,
+        position: Vec2,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Record {
+    pub(crate) id: u64,
+    pub(crate) genome: Genome,
+    pub(crate) parents: Option<[u64; 2]>,
+    pub(crate) position: [f32; 2],
+    pub(crate) energy: f32,
+    pub(crate) age: f32,
+    pub(crate) born_at: f64,
+    pub(crate) death: Option<f64>,
+    shelter: f32,
+    next_breed_at: f64,
+}
+
+impl Record {
+    fn stage(&self) -> Stage {
+        if self.death.is_some() {
+            Stage::Dead
+        } else if self.age < MATURE {
+            Stage::Juvenile
+        } else if self.age < ELDER {
+            Stage::Adult
+        } else {
+            Stage::Elder
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pair {
+    ids: [u64; 2],
+    seconds: f32,
+}
+
+/// Only biosphere-owned state belongs in this isolated versioned envelope.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Checkpoint {
+    schema: u8,
+    #[serde(default = "default_capacity")]
+    capacity: usize,
+    world_seed: u64,
+    elapsed: f64,
+    next_birth: u64,
+    records: Vec<Record>,
+    mating: Vec<Pair>,
+}
+
+pub(crate) struct Life {
+    state: Checkpoint,
+    events: Vec<Event>,
+    index: BTreeMap<u64, usize>,
+    alive: Vec<usize>,
+}
+
+fn point_ok(p: [f32; 2]) -> bool {
+    p.into_iter()
+        .all(|v| v.is_finite() && v.abs() <= MAX_POSITION)
+}
+
+fn genome_ok(g: &Genome) -> bool {
+    // Reuse NOEMA's specimen guard, but don't alter or silently migrate this
+    // dedicated exact-genome checkpoint. Existing specimen files are untouched.
+    let mut bundle = SpecimenBundle::new(g.clone(), OrganismProfile::new_for_genome(g, 0));
+    bundle.validate_and_migrate().is_ok() && &bundle.genome == g
+}
+
+impl Life {
+    pub(crate) fn new(world_seed: u64) -> Self {
+        Self::with_capacity(world_seed, MAX_ALIVE)
+    }
+
+    pub(crate) fn with_capacity(world_seed: u64, max_alive: usize) -> Self {
+        let capacity = max_alive.clamp(1, MAX_CAPACITY);
+        Self {
+            state: Checkpoint {
+                schema: 1,
+                capacity,
+                world_seed,
+                elapsed: 0.,
+                next_birth: 0,
+                records: Vec::with_capacity(capacity),
+                mating: Vec::with_capacity(capacity / 2),
+            },
+            events: Vec::with_capacity(capacity),
+            index: BTreeMap::new(),
+            alive: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn append(&mut self, record: Record) {
+        let i = self.state.records.len();
+        self.index.insert(record.id, i);
+        if record.death.is_none() {
+            self.alive.push(i);
+        }
+        self.state.records.push(record);
+    }
+
+    pub(crate) fn capacity(&self) -> usize {
+        self.state.capacity
+    }
+
+    /// Register an existing founder without modifying its genome or save.
+    pub(crate) fn register(&mut self, id: u64, genome: Genome) -> Result<(), String> {
+        self.register_at(id, genome, Vec2::ZERO)
+    }
+
+    pub(crate) fn register_at(
+        &mut self,
+        id: u64,
+        genome: Genome,
+        position: Vec2,
+    ) -> Result<(), String> {
+        if id != genome.seed || self.record(id).is_some() {
+            return Err("Founder identity is duplicated or does not match its genome".into());
+        }
+        if !point_ok(position.to_array()) || !genome_ok(&genome) {
+            return Err("Founder position or genome is outside the native bounds".into());
+        }
+        if self.alive_count() >= self.capacity()
+            || self.records().len() >= history_bound(self.capacity())
+        {
+            return Err("Biosphere population or lineage capacity reached".into());
+        }
+        let mixed = SplitMix64::mix_u64(id ^ self.state.world_seed);
+        self.append(Record {
+            id,
+            genome,
+            parents: None,
+            position: position.to_array(),
+            energy: 0.82,
+            age: 26. + (mixed % 30) as f32,
+            born_at: self.state.elapsed,
+            death: None,
+            shelter: 0.0,
+            next_breed_at: self.state.elapsed,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn records(&self) -> &[Record] {
+        &self.state.records
+    }
+
+    pub(crate) fn record(&self, id: u64) -> Option<&Record> {
+        self.index.get(&id).map(|&i| &self.state.records[i])
+    }
+
+    pub(crate) fn role(&self, id: u64) -> Option<Role> {
+        self.record(id).map(|r| Role::of(&r.genome))
+    }
+
+    /// External trophic actions must first prove contact, availability and
+    /// other gameplay rules. Returns actual signed transfer, never the ask.
+    /// Exhausted prey dies on the next tick before it can feed again.
+    pub(crate) fn adjust_energy(&mut self, id: u64, delta: f32) -> Option<f32> {
+        if !delta.is_finite() {
+            return None;
+        }
+        let i = *self.index.get(&id)?;
+        let r = &mut self.state.records[i];
+        if r.death.is_some() {
+            return None;
+        }
+        if r.energy == 0. {
+            return None;
+        }
+        let before = r.energy;
+        r.energy = (before + delta.clamp(-0.25, 0.25)).clamp(0., 1.);
+        let applied = r.energy - before;
+        if r.energy < 0.63 {
+            self.state.mating.retain(|p| !p.ids.contains(&id));
+        }
+        Some(applied)
+    }
+
+    pub(crate) fn stage(&self, id: u64) -> Option<Stage> {
+        self.record(id).map(Record::stage)
+    }
+
+    pub(crate) fn growth(&self, id: u64) -> Option<f32> {
+        let r = self.record(id)?;
+        Some(0.48 + (r.age / MATURE).clamp(0., 1.) * 0.52)
+    }
+
+    pub(crate) fn alive_count(&self) -> usize {
+        self.alive.len()
+    }
+
+    pub(crate) fn elapsed(&self) -> f64 {
+        self.state.elapsed
+    }
+
+    pub(crate) fn world_seed(&self) -> u64 {
+        self.state.world_seed
+    }
+
+    pub(crate) fn events(&self) -> &[Event] {
+        &self.events
+    }
+
+    pub(crate) fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(&self.state)
+    }
+
+    pub(crate) fn from_json(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_CHECKPOINT_BYTES {
+            return Err("Biosphere checkpoint exceeds its byte limit".into());
+        }
+        let state: Checkpoint =
+            serde_json::from_str(text).map_err(|e| format!("Invalid biosphere checkpoint: {e}"))?;
+        if state.schema != 1
+            || !(0.0..=MAX_ELAPSED).contains(&state.elapsed)
+            || !(1..=MAX_CAPACITY).contains(&state.capacity)
+            || state.records.len() > history_bound(state.capacity)
+            || state.records.iter().filter(|r| r.death.is_none()).count() > state.capacity
+            || state.mating.len() > state.capacity / 2
+            || state.next_birth > history_bound(state.capacity) as u64
+        {
+            return Err("Unsupported or unbounded biosphere checkpoint".into());
+        }
+        let records = &state.records;
+        let mut birth_count = 0u64;
+        let mut index = BTreeMap::<u64, usize>::new();
+        let mut alive = Vec::with_capacity(state.capacity);
+        for (i, r) in records.iter().enumerate() {
+            if r.id != r.genome.seed
+                || index.contains_key(&r.id)
+                || !point_ok(r.position)
+                || !(0.0..=1.0).contains(&r.energy)
+                || !(0.0..=LIFESPAN).contains(&r.age)
+                || !(0.0..=state.elapsed).contains(&r.born_at)
+                || !(r.born_at..=(state.elapsed + f64::from(BREED_RECOVERY)))
+                    .contains(&r.next_breed_at)
+                || !(0.0..=1.0).contains(&r.shelter)
+                || r.death
+                    .is_some_and(|t| !(r.born_at..=state.elapsed).contains(&t))
+                || (r.death.is_none() && r.age >= LIFESPAN)
+                || !genome_ok(&r.genome)
+            {
+                return Err("Invalid or duplicate resident in biosphere checkpoint".into());
+            }
+            if let Some([a, b]) = r.parents {
+                birth_count += 1;
+                let lookup = |id| {
+                    index.get(&id).map(|&i| &records[i]).filter(|old| {
+                        old.born_at <= r.born_at && old.death.is_none_or(|d| d > r.born_at)
+                    })
+                };
+                let both = lookup(a).zip(lookup(b));
+                if a >= b
+                    || !both.is_some_and(|(pa, pb)| {
+                        !related(pa, pb)
+                            && r.genome.generation
+                                == pa
+                                    .genome
+                                    .generation
+                                    .max(pb.genome.generation)
+                                    .saturating_add(1)
+                    })
+                    || !matches!(r.genome.origin, GenomeOrigin::Crossbred { parent_a, parent_b }
+                    if parent_a == a && parent_b == b)
+                {
+                    return Err("Invalid biosphere ancestry".into());
+                }
+            }
+            index.insert(r.id, i);
+            if r.death.is_none() {
+                alive.push(i);
+            }
+        }
+        let mut pair_members = Vec::with_capacity(state.capacity);
+        if birth_count != state.next_birth
+            || state.mating.iter().any(|p| {
+                let [a, b] = p.ids;
+                let valid = a < b
+                    && (0.0..BREED_DWELL).contains(&p.seconds)
+                    && !pair_members.contains(&a)
+                    && !pair_members.contains(&b)
+                    && p.ids.into_iter().all(|id| {
+                        index.get(&id).is_some_and(|&i| {
+                            let r = &records[i];
+                            r.stage() == Stage::Adult
+                                && r.shelter >= 0.28
+                                && r.energy >= 0.63
+                                && state.elapsed >= r.next_breed_at
+                        })
+                    });
+                pair_members.extend(p.ids);
+                !valid
+            })
+        {
+            return Err("Invalid biosphere encounter or birth counter".into());
+        }
+        Ok(Self {
+            events: Vec::with_capacity(state.capacity),
+            state,
+            index,
+            alive,
+        })
+    }
+
+    pub(crate) fn tick(&mut self, dt: f32, observations: &[Observation]) {
+        self.events.clear();
+        if !dt.is_finite() || dt <= 0. {
+            return;
+        }
+        let dt = dt.min(0.15);
+        let now = (self.state.elapsed + f64::from(dt)).min(MAX_ELAPSED);
+        self.state.elapsed = now;
+        let mut fresh = BTreeMap::new();
+        for o in observations
+            .iter()
+            .take(self.capacity())
+            .filter(|o| point_ok(o.position.to_array()))
+        {
+            fresh.entry(o.id).or_insert(o);
+        }
+        for &i in &self.alive {
+            let r = &mut self.state.records[i];
+            if r.energy == 0. {
+                r.death = Some(now);
+                self.events.push(Event::Died {
+                    id: r.id,
+                    position: Vec2::from_array(r.position),
+                });
+                continue;
+            }
+            let observed = fresh.get(&r.id).copied();
+            r.shelter = observed
+                .filter(|o| o.shelter.is_finite())
+                .map_or(0., |o| o.shelter.clamp(0., 1.));
+            if let Some(o) = observed {
+                r.position = o.position.to_array();
+                if o.food.is_finite() {
+                    r.energy = (r.energy + o.food.clamp(0., 1.) * 0.42).min(1.);
+                }
+            }
+            let metabolism = match r.stage() {
+                Stage::Juvenile => 0.010,
+                Stage::Adult => 0.0063,
+                Stage::Elder => 0.0085,
+                Stage::Dead => 0.,
+            };
+            r.energy = (r.energy - dt * metabolism * (1.15 - 0.42 * r.shelter)).max(0.);
+            r.age = (r.age + dt).min(LIFESPAN);
+            if r.age >= LIFESPAN || r.energy == 0. {
+                r.death = Some(now);
+                self.events.push(Event::Died {
+                    id: r.id,
+                    position: Vec2::from_array(r.position),
+                });
+            }
+        }
+        self.alive
+            .retain(|&i| self.state.records[i].death.is_none());
+        self.breed(dt, &fresh);
+    }
+
+    fn breed(&mut self, dt: f32, observations: &BTreeMap<u64, &Observation>) {
+        let room = (self.capacity() - self.alive_count())
+            .min(history_bound(self.capacity()) - self.records().len());
+        if room == 0 {
+            self.state.mating.clear();
+            return;
+        }
+        let now = self.state.elapsed;
+        let mut adults = self
+            .alive
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let r = &self.state.records[i];
+                r.stage() == Stage::Adult
+                    && r.energy >= 0.63
+                    && r.shelter >= 0.28
+                    && now >= r.next_breed_at
+                    && observations.contains_key(&r.id)
+            })
+            .collect::<Vec<_>>();
+        if adults.len() < 2 {
+            self.state.mating.clear();
+            return;
+        }
+        adults.sort_unstable_by_key(|&i| self.state.records[i].id);
+        let mut grid = BTreeMap::<(i32, i32), Vec<usize>>::new();
+        for (local, &i) in adults.iter().enumerate() {
+            grid.entry(cell(self.state.records[i].position))
+                .or_default()
+                .push(local);
+        }
+        let old = self
+            .state
+            .mating
+            .iter()
+            .map(|p| (p.ids, p.seconds))
+            .collect::<BTreeMap<_, _>>();
+        let mut used = vec![false; adults.len()];
+        let mut next = Vec::with_capacity(adults.len() / 2);
+        let mut births = Vec::with_capacity(room.min(adults.len() / 2));
+        for (i, &a) in adults.iter().enumerate() {
+            if used[i] {
+                continue;
+            }
+            let x = &self.state.records[a];
+            let x_pos = Vec2::from_array(x.position);
+            let (cx, cy) = cell(x.position);
+            let mut best = None::<(f32, usize)>;
+            for gx in cx - 1..=cx + 1 {
+                for gy in cy - 1..=cy + 1 {
+                    for &j in grid.get(&(gx, gy)).into_iter().flatten() {
+                        if j <= i || used[j] {
+                            continue;
+                        }
+                        let y = &self.state.records[adults[j]];
+                        let dist = x_pos.distance(Vec2::from_array(y.position));
+                        if dist > BREED_RADIUS || related(x, y) {
+                            continue;
+                        }
+                        let rank = dist
+                            - if old.contains_key(&[x.id, y.id]) {
+                                BREED_RADIUS
+                            } else {
+                                0.
+                            };
+                        if best.is_none_or(|(r, k)| rank < r || (rank == r && j < k)) {
+                            best = Some((rank, j));
+                        }
+                    }
+                }
+            }
+            let Some((_, j)) = best else { continue };
+            used[i] = true;
+            used[j] = true;
+            let b = adults[j];
+            let ids = [x.id, self.state.records[b].id];
+            let seconds = old.get(&ids).copied().unwrap_or(0.) + dt;
+            if seconds >= BREED_DWELL && births.len() < room {
+                births.push((a, b));
+            } else {
+                next.push(Pair {
+                    ids,
+                    seconds: seconds.min(BREED_DWELL - 0.001),
+                });
+            }
+        }
+        self.state.mating = next;
+        for (a, b) in births {
+            let x = &self.state.records[a];
+            let y = &self.state.records[b];
+            let parents = [x.id, y.id];
+            let base = self.state.world_seed
+                ^ BIO_SEED
+                ^ self.state.next_birth.rotate_left(19)
+                ^ x.id.rotate_left(7)
+                ^ y.id.rotate_right(13);
+            let id = (0..=MAX_RECORDS)
+                .map(|i| SplitMix64::mix_u64(base.wrapping_add(i as u64)))
+                .find(|&id| self.record(id).is_none())
+                .expect("More distinct candidates than bounded resident records");
+            let genome = Genome::crossbreed(&x.genome, &y.genome, id);
+            let position = (Vec2::from_array(x.position) + Vec2::from_array(y.position)) * 0.5
+                + Vec2::new(7., -7.);
+            for i in [a, b] {
+                self.state.records[i].energy -= BREED_COST;
+                self.state.records[i].next_breed_at = now + f64::from(BREED_RECOVERY);
+            }
+            self.state.next_birth += 1;
+            self.append(Record {
+                id,
+                genome: genome.clone(),
+                parents: Some(parents),
+                position: position.to_array(),
+                energy: BREED_COST * 2.,
+                age: 0.,
+                born_at: now,
+                death: None,
+                shelter: 0.,
+                next_breed_at: now + f64::from(MATURE),
+            });
+            self.events.push(Event::Born {
+                id,
+                parents,
+                genome,
+                position,
+            });
+        }
+    }
+}
+
+fn related(a: &Record, b: &Record) -> bool {
+    a.parents.is_some_and(|p| p.contains(&b.id))
+        || b.parents.is_some_and(|p| p.contains(&a.id))
+        || a.parents
+            .zip(b.parents)
+            .is_some_and(|(x, y)| x.iter().any(|id| y.contains(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use noema_core::microfauna::Form;
+
+    fn location(id: u64, x: f32, food: f32, shelter: f32) -> Observation {
+        Observation {
+            id,
+            position: Vec2::new(x, 12.),
+            food,
+            shelter,
+        }
+    }
+
+    fn population(n: u64) -> Life {
+        let mut life = Life::new(198);
+        for id in 1..=n {
+            life.register(id, Form::PRISM[id as usize % 8].generate(id))
+                .unwrap();
+        }
+        life
+    }
+
+    #[test]
+    fn repeated_sheltered_encounters_spend_energy_and_create_real_genetic_family() {
+        let mut life = population(2);
+        let obs = [location(1, 20., 0., 0.8), location(2, 45., 0., 0.8)];
+        for _ in 0..29 {
+            life.tick(0.1, &obs);
+        }
+        assert_eq!(life.alive_count(), 3);
+        assert_eq!(life.world_seed(), 198);
+        assert!(life.elapsed() > f64::from(BREED_DWELL));
+        let Event::Born {
+            id,
+            parents,
+            genome,
+            position,
+        } = &life.events()[0]
+        else {
+            panic!("expected a real birth")
+        };
+        assert_eq!(*parents, [1, 2]);
+        assert_eq!(*id, genome.seed);
+        assert_eq!(*position, Vec2::new(39.5, 5.));
+        assert_eq!(
+            *genome,
+            Genome::crossbreed(
+                &life.record(1).unwrap().genome,
+                &life.record(2).unwrap().genome,
+                *id
+            )
+        );
+        assert!(life.record(1).unwrap().energy < 0.61);
+        assert_eq!(life.stage(*id), Some(Stage::Juvenile));
+        assert_eq!(life.growth(*id), Some(0.48));
+        let saved = life.to_json().unwrap();
+        let copy = Life::from_json(&saved).unwrap();
+        assert_eq!(copy.to_json().unwrap(), saved);
+    }
+
+    #[test]
+    fn separation_or_missing_shelter_cannot_manufacture_a_birth() {
+        let mut life = population(2);
+        for _ in 0..80 {
+            life.tick(
+                0.1,
+                &[location(1, 20., 0.1, 0.8), location(2, 250., 0.1, 0.8)],
+            );
+            assert!(life.events().is_empty());
+        }
+        for _ in 0..80 {
+            life.tick(
+                0.1,
+                &[location(1, 20., 0.1, 0.8), location(2, 21., 0.1, 0.1)],
+            );
+            assert!(life.events().is_empty());
+        }
+    }
+
+    #[test]
+    fn starvation_and_age_remove_life_once_without_overwriting_history() {
+        let mut life = population(2);
+        life.state.records[0].energy = 0.001;
+        life.state.records[1].age = LIFESPAN - 0.001;
+        for _ in 0..2 {
+            life.tick(0.15, &[]);
+            if !life.events().is_empty() {
+                assert_eq!(life.events().len(), 2);
+                assert!(matches!(
+                    life.events()[0],
+                    Event::Died {
+                        id: 1,
+                        position: Vec2::ZERO
+                    }
+                ));
+                assert!(matches!(
+                    life.events()[1],
+                    Event::Died {
+                        id: 2,
+                        position: Vec2::ZERO
+                    }
+                ));
+            }
+        }
+        assert!(life.events().is_empty());
+        assert_eq!(life.alive_count(), 0);
+        assert_eq!(life.records().len(), 2);
+        assert_eq!(life.stage(2), Some(Stage::Dead));
+        assert!(life.register(2, Form::Moth.generate(2)).is_err());
+        Life::from_json(&life.to_json().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn unrelated_offspring_mature_and_create_a_second_generation() {
+        let mut life = population(4);
+        let founders = [
+            location(1, 0., 0.03, 0.8),
+            location(2, 20., 0.03, 0.8),
+            location(3, 300., 0.03, 0.8),
+            location(4, 320., 0.03, 0.8),
+        ];
+        for _ in 0..29 {
+            life.tick(0.1, &founders);
+        }
+        let first = life.records()[4].id;
+        let second = life.records()[5].id;
+        assert_ne!(first, second);
+        for _ in 0..230 {
+            life.tick(
+                0.1,
+                &[
+                    location(first, 730., 0.03, 0.8),
+                    location(second, 760., 0.03, 0.8),
+                ],
+            );
+        }
+        assert_eq!(life.stage(first), Some(Stage::Adult));
+        let next = &life.records()[6];
+        assert_eq!(next.genome.generation, 2);
+        assert_eq!(
+            next.parents.unwrap(),
+            [first.min(second), first.max(second)]
+        );
+        assert_eq!(life.alive_count(), 7);
+        Life::from_json(&life.to_json().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn roles_are_grounded_in_founder_form_and_trophic_energy_moves_only_once() {
+        assert_eq!(Role::of(&Form::Mantis.generate(41)), Role::Predator);
+        assert_eq!(Role::of(&Form::Beetle.generate(41)), Role::Scavenger);
+        assert_eq!(Role::of(&Form::Moth.generate(41)), Role::Grazer);
+        let mut life = Life::new(41);
+        life.register(1, Form::Beetle.generate(1)).unwrap();
+        life.register(2, Form::Mantis.generate(2)).unwrap();
+        assert_eq!(life.role(1), Some(Role::Scavenger));
+        assert_eq!(life.role(2), Some(Role::Predator));
+        assert_eq!(life.adjust_energy(1, f32::NAN), None);
+        for _ in 0..4 {
+            let moved = -life.adjust_energy(1, -0.69).unwrap();
+            assert!(moved <= 0.25);
+            life.adjust_energy(2, moved).unwrap();
+        }
+        assert_eq!(life.adjust_energy(1, 1.), None);
+        let mut restored = Life::from_json(&life.to_json().unwrap()).unwrap();
+        restored.tick(0.1, &[location(1, 0., 1., 1.)]);
+        assert_eq!(restored.stage(1), Some(Stage::Dead));
+        assert!(matches!(
+            restored.events().first(),
+            Some(Event::Died { id: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn cap_is_bounded_backward_compatible_and_restores_lookup_indices() {
+        let mut life = Life::with_capacity(21, usize::MAX);
+        assert_eq!(life.capacity(), MAX_CAPACITY);
+        for i in 0..MAX_CAPACITY as u64 {
+            life.register(i, Form::Moth.generate(i)).unwrap();
+        }
+        assert_eq!(life.alive_count(), MAX_CAPACITY);
+        assert!(life.register(712, Form::Mantis.generate(712)).is_err());
+        let restored = Life::from_json(&life.to_json().unwrap()).unwrap();
+        assert_eq!(restored.capacity(), 512);
+        assert_eq!(restored.record(511).unwrap().id, 511);
+        assert_eq!(restored.alive_count(), 512);
+        let mut legacy: serde_json::Value =
+            serde_json::from_str(&population(2).to_json().unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("capacity");
+        assert_eq!(Life::from_json(&legacy.to_string()).unwrap().capacity(), 8);
+    }
+
+    #[test]
+    #[ignore = "headless timing experiment, not a runtime release gate"]
+    fn profile_population_counts() {
+        use std::{hint::black_box, time::Instant};
+        for n in [32, 128, 512, 511] {
+            let mut life = Life::with_capacity(100, MAX_CAPACITY);
+            let observations = (0..n as u64)
+                .map(|i| {
+                    let x = (i % 24) as f32 * 69.;
+                    let y = (i / 24) as f32 * 69.;
+                    let pos = Vec2::new(x, y);
+                    life.register_at(i, Form::PRISM[(i % 8) as usize].generate(i), pos)
+                        .unwrap();
+                    Observation {
+                        id: i,
+                        position: pos,
+                        food: 0.001,
+                        shelter: 0.72,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let dt = 1. / 120.;
+            for _ in 0..30 {
+                life.tick(dt, &observations);
+            }
+            let mut samples = (0..240)
+                .map(|_| {
+                    let start = Instant::now();
+                    life.tick(dt, black_box(&observations));
+                    black_box(life.alive_count());
+                    start.elapsed().as_nanos()
+                })
+                .collect::<Vec<_>>();
+            samples.sort_unstable();
+            assert_eq!(life.alive_count(), n);
+            println!(
+                "n={n:3} mode={} p50={:.2}us p95={:.2}us max={:.2}us",
+                if n == MAX_CAPACITY {
+                    "cap(no matching)"
+                } else {
+                    "spatial matching"
+                },
+                samples[samples.len() / 2] as f64 / 1000.,
+                samples[samples.len() * 95 / 100] as f64 / 1000.,
+                *samples.last().unwrap() as f64 / 1000.
+            );
+        }
+    }
+
+    #[test]
+    fn checkpoint_continues_mid_encounter_and_rejects_tampered_lineage() {
+        let mut before = population(2);
+        let obs = [location(1, 20., 0.03, 0.8), location(2, 45., 0.03, 0.8)];
+        for _ in 0..13 {
+            before.tick(0.1, &obs);
+        }
+        let text = before.to_json().unwrap();
+        let mut after = Life::from_json(&text).unwrap();
+        for _ in 0..17 {
+            before.tick(0.1, &obs);
+            after.tick(0.1, &obs);
+        }
+        let exact = before.to_json().unwrap();
+        assert_eq!(after.to_json().unwrap(), exact);
+        let mut tampered: serde_json::Value = serde_json::from_str(&exact).unwrap();
+        tampered["records"][2]["parents"][0] = 99.into();
+        assert!(Life::from_json(&tampered.to_string()).is_err());
+        tampered["schema"] = 2.into();
+        assert!(Life::from_json(&tampered.to_string()).is_err());
+    }
+}

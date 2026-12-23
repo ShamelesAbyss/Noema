@@ -1,4 +1,4 @@
-//! Bounded session-only decisions for the Aetherium watch ecosystem.
+//! Bounded watch decisions for the Aetherium watch ecosystem.
 //!
 //! The host owns positions, locomotion, creature identity, audio and saves.
 //! This model only proposes destinations and reports actual close-range events.
@@ -11,6 +11,7 @@ use noema_core::{
 };
 
 const MAX_ACTORS: usize = 8;
+const MAX_REMEMBERED: usize = 32;
 const MAX_SITES: usize = 12;
 const FEED_RADIUS: f32 = 29.;
 const CHORUS_RADIUS: f32 = 74.;
@@ -184,6 +185,27 @@ pub(crate) struct WatchEcology {
     sites: Vec<SiteState>,
     actors: Vec<Actor>,
     events: Vec<Event>,
+    climate: [f32; MAX_SITES],
+    returning: Vec<ResidentMemory>,
+    grazer_ids: Option<[Option<u64>; MAX_ACTORS]>,
+}
+
+/// Only learned data is persisted; inherited circuitry is derived from the
+/// restored native genome, and decisions use live sensor inputs after reopen.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Memory {
+    sites: Vec<f32>,
+    actors: Vec<ResidentMemory>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct ResidentMemory {
+    id: u64,
+    hunger: f32,
+    exploration: u32,
+    lived: f64,
+    food: Option<[f32; 2]>,
+    affinity: [Option<(u64, f32)>; 3],
 }
 
 fn phase(id: u64, decision: u32) -> f32 {
@@ -222,8 +244,81 @@ impl WatchEcology {
         Self {
             sites: bounded,
             actors: Vec::with_capacity(MAX_ACTORS),
+
             events: Vec::with_capacity(MAX_ACTORS * 2),
+            climate: [1.; MAX_SITES],
+            returning: Vec::new(),
+            grazer_ids: None,
         }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_diet(&mut self, is_grazer: impl Fn(u64) -> bool) {
+        let mut ids = [None; MAX_ACTORS];
+        for (slot, id) in ids
+            .iter_mut()
+            .zip(self.actors.iter().map(|a| a.id).filter(|&id| is_grazer(id)))
+        {
+            *slot = Some(id);
+        }
+        self.grazer_ids = Some(ids);
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn apply_climate(&mut self, mut fertility: impl FnMut(Vec2) -> f32) {
+        for (slot, site) in self.climate.iter_mut().zip(&self.sites) {
+            let v = fertility(site.position);
+            *slot = if v.is_finite() { v.clamp(0., 1.) } else { 0. };
+        }
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn memorize(&self) -> Memory {
+        let mut actors = self.returning.clone();
+        actors.extend(self.actors.iter().map(|a| ResidentMemory {
+            id: a.id,
+            hunger: a.hunger,
+            exploration: a.decision,
+            lived: a.active_seconds,
+            food: a.remembered_food.map(|p| p.to_array()),
+            affinity: a.friendships.map(|f| f.map(|f| (f.peer, f.companionship))),
+        }));
+        actors.truncate(MAX_REMEMBERED);
+        Memory {
+            sites: self.sites.iter().map(|s| s.food).collect(),
+            actors,
+        }
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn restore(&mut self, memory: Memory) -> Result<(), &'static str> {
+        if memory.sites.len() != self.sites.len()
+            || memory.actors.len() > MAX_REMEMBERED
+            || memory
+                .sites
+                .iter()
+                .zip(&self.sites)
+                .any(|(n, s)| !n.is_finite() || !(0. ..=s.capacity).contains(n))
+            || memory.actors.iter().enumerate().any(|(i, a)| {
+                !a.hunger.is_finite()
+                    || !(0. ..=1.).contains(&a.hunger)
+                    || !a.lived.is_finite()
+                    || !(0. ..=1e10).contains(&a.lived)
+                    || a.food
+                        .is_some_and(|p| !p.into_iter().all(|v| v.is_finite() && v.abs() <= 10000.))
+                    || a.affinity.iter().flatten().any(|(peer, value)| {
+                        *peer == a.id || !value.is_finite() || !(0. ..=1.).contains(value)
+                    })
+                    || memory.actors[..i].iter().any(|other| other.id == a.id)
+            })
+        {
+            return Err("Invalid Biosphere resource or learned memory state");
+        }
+        for (site, food) in self.sites.iter_mut().zip(memory.sites) {
+            site.food = food;
+        }
+        self.returning = memory.actors;
+        Ok(())
     }
 
     #[cfg(test)]
@@ -258,13 +353,39 @@ impl WatchEcology {
             received.copy_within(index..count - 1, index + 1);
             received[index] = Some(*sample);
         }
-        self.actors
-            .retain(|a| received.iter().flatten().any(|s| s.id == a.id));
+        self.actors.retain(|a| {
+            let near = received.iter().flatten().any(|s| s.id == a.id);
+            if !near && self.returning.len() < MAX_REMEMBERED {
+                self.returning.push(ResidentMemory {
+                    id: a.id,
+                    hunger: a.hunger,
+                    exploration: a.decision,
+                    lived: a.active_seconds,
+                    food: a.remembered_food.map(|p| p.to_array()),
+                    affinity: a.friendships.map(|f| f.map(|f| (f.peer, f.companionship))),
+                });
+            }
+            near
+        });
         for sample in received.into_iter().flatten() {
             if let Some(actor) = self.actors.iter_mut().find(|a| a.id == sample.id) {
                 actor.position = sample.position;
             } else {
-                self.actors.push(Actor::new(sample));
+                let mut actor = Actor::new(sample);
+                if let Some(i) = self.returning.iter().position(|old| old.id == sample.id) {
+                    let old = self.returning.swap_remove(i);
+                    actor.hunger = old.hunger;
+                    actor.decision = old.exploration;
+                    actor.active_seconds = old.lived;
+                    actor.remembered_food = old.food.map(Vec2::from_array);
+                    actor.friendships = old.affinity.map(|f| {
+                        f.map(|(peer, companionship)| Friendship {
+                            peer,
+                            companionship,
+                        })
+                    });
+                }
+                self.actors.push(actor);
             }
         }
         self.actors.sort_unstable_by_key(|a| a.id);
@@ -274,8 +395,15 @@ impl WatchEcology {
             }
             actor.advance(dt);
         }
-        for site in &mut self.sites {
-            site.food = (site.food + dt * REGROWTH).min(site.capacity);
+        for (site, fertility) in self.sites.iter_mut().zip(self.climate) {
+            // A dry plot loses its above-capacity nectar gradually instead
+            // of snapping to a new state as season changes.
+            let available = site.capacity * (0.13 + 0.87 * fertility);
+            site.food = if site.food > available {
+                (site.food - dt * 0.027 * (1. - fertility)).max(available)
+            } else {
+                (site.food + dt * REGROWTH * fertility).min(available)
+            };
         }
         if dt > 0. {
             self.feed();
@@ -311,7 +439,12 @@ impl WatchEcology {
         });
         for &i in order.iter() {
             let actor = &mut self.actors[i];
-            if actor.feed_cooldown > 0. || actor.hunger < 0.30 {
+            if self
+                .grazer_ids
+                .is_some_and(|ids| !ids.contains(&Some(actor.id)))
+                || actor.feed_cooldown > 0.
+                || actor.hunger < 0.30
+            {
                 continue;
             }
             let Some(site) = self
@@ -417,7 +550,11 @@ impl WatchEcology {
             Some(BrainIntent::Socialize | BrainIntent::Rest) => 0.48,
             _ => 0.39,
         };
-        if actor.hunger >= hunger_threshold {
+        if self
+            .grazer_ids
+            .is_none_or(|ids| ids.contains(&Some(actor.id)))
+            && actor.hunger >= hunger_threshold
+        {
             let score = |site: &SiteState| {
                 let crowd = self
                     .actors
@@ -531,6 +668,29 @@ impl WatchEcology {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn learned_peer_food_and_depleted_resources_survive_reopen() {
+        let at = Vec2::ZERO;
+        let sites = [Site {
+            position: at,
+            capacity: 1.,
+        }];
+        let mut old = WatchEcology::new(&sites);
+        old.tick(0., &[sample(1, 0., 0.), sample(2, 1., 0.)]);
+        let actor = &mut old.actors[0];
+        actor.answered(2);
+        actor.remembered_food = Some(at);
+        let affinity = actor.affinity(2);
+        old.sites[0].food = 0.21;
+        let mut new = WatchEcology::new(&sites);
+        new.restore(old.memorize()).unwrap();
+        new.apply_climate(|_| 0.);
+        new.tick(0., &[sample(1, 0., 0.), sample(2, 1., 0.)]);
+        assert_eq!(new.actors[0].affinity(2), affinity);
+        assert_eq!(new.actors[0].remembered_food, Some(at));
+        assert_eq!(new.sites[0].food, 0.21);
+    }
 
     fn sample(id: u64, x: f32, y: f32) -> ActorSample {
         ActorSample {

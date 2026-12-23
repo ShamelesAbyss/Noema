@@ -140,6 +140,8 @@ impl Terrain {
                     UniformDesc::new("JarIdentity", UniformType::Float4),
                     UniformDesc::new("Channel", UniformType::Float4),
                     UniformDesc::new("Banks", UniformType::Float2),
+                    UniformDesc::new("LakeA", UniformType::Float4),
+                    UniformDesc::new("LakeB", UniformType::Float4),
                     UniformDesc::new("HabitatNorth", UniformType::Float4),
                     UniformDesc::new("HabitatSouth", UniformType::Float4),
                 ],
@@ -223,6 +225,9 @@ impl Terrain {
             let [forest, grove, expanse, cathedral] = world.habitat_anchors();
             mat.set_uniform("Channel", vec4(a, b, c, d));
             mat.set_uniform("Banks", vec2(base, swell));
+            let [a, b] = world.lakes();
+            mat.set_uniform("LakeA", Vec4::from_array(a));
+            mat.set_uniform("LakeB", Vec4::from_array(b));
             mat.set_uniform(
                 "HabitatNorth",
                 vec4(forest.x, forest.y, cathedral.x, cathedral.y),

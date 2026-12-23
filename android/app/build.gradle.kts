@@ -12,11 +12,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.shamelesabyss.noema.android.ecosystem"
+        applicationId = "com.shamelesabyss.noema.android.biosphere"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24004
-        versionName = "0.24.0-android-test.$noemaRevision"
+        versionCode = 24005
+        versionName = "0.24.0-biosphere.$noemaRevision"
         ndk { abiFilters += noemaAbi }
     }
 

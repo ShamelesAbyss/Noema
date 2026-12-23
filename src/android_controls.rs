@@ -26,6 +26,22 @@ enum Action {
     Paste,
     Key(KeyCode),
     Chord(KeyCode, KeyCode),
+    Biosphere(BiosphereAction),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BiosphereAction {
+    Pause,
+    Speed,
+    Journal,
+    Layer,
+}
+
+const fn biosphere(label: &'static str, action: BiosphereAction) -> Button {
+    Button {
+        label,
+        action: Action::Biosphere(action),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +68,14 @@ const fn chord(label: &'static str, modifier: KeyCode, code: KeyCode) -> Button 
 struct Group(&'static str, &'static [Button]);
 
 const WORLD: &[Group] = &[
+    Group(
+        "Biosphere",
+        &[
+            biosphere("Pause / Resume", BiosphereAction::Pause),
+            biosphere("Ecology speed", BiosphereAction::Speed),
+            biosphere("World Journal", BiosphereAction::Journal),
+        ],
+    ),
     Group(
         "Explore",
         &[
@@ -149,6 +173,7 @@ const ATLAS: &[Group] = &[Group(
 const INSPECTOR: &[Group] = &[Group(
     "Creature inspector",
     &[
+        biosphere("Anatomy / Nerves / Energy", BiosphereAction::Layer),
         key("Previous creature", KeyCode::Left),
         key("Next creature", KeyCode::Right),
         key("Lineage", KeyCode::F11),
@@ -335,6 +360,7 @@ pub(crate) struct Frame {
     paste: bool,
     pub(crate) gesture: Option<CameraGesture>,
     pub(crate) world_tap: Option<Vec2>,
+    pub(crate) biosphere: Option<BiosphereAction>,
 }
 
 impl Frame {
@@ -362,7 +388,8 @@ impl Palette {
     }
 
     pub(crate) fn begin(&mut self, mode: Mode) -> Frame {
-        if mode != self.mode {
+        let previous_mode = self.mode;
+        if mode != previous_mode {
             if (mode == Mode::Text) != (self.mode == Mode::Text) {
                 macroquad::miniquad::window::show_keyboard(mode == Mode::Text);
             }
@@ -379,11 +406,11 @@ impl Palette {
         // Track presses only on the world: commands retain their existing
         // pointer path, including outside-to-dismiss and keyboard controls.
         let accepts_gestures = matches!(mode, Mode::World | Mode::Inspector);
-        let world = self.gestures.step(
+        let world = self.gestures.step_android(
             &points,
             vec2(screen_width(), screen_height()),
             screen_dpi_scale().max(1.),
-            accepts_gestures && !self.opened && !self.captured,
+            accepts_gestures && mode == previous_mode && !self.opened && !self.captured,
             |p| layout.hit(mode, false, 0, p).is_none(),
         );
         if active >= 2 {
@@ -399,6 +426,7 @@ impl Palette {
         let mut modifier = None;
         let mut return_to_hub = false;
         let mut paste = false;
+        let mut biosphere = None;
         if mouse_pressed && !suppress {
             let hit = layout.hit(mode, self.opened, self.page, Vec2::from(mouse_position()));
             self.captured = self.opened || hit.is_some();
@@ -414,6 +442,10 @@ impl Palette {
                     self.page = (self.page % count + step) % count;
                 }
                 Some(Action::Paste) => paste = true,
+                Some(Action::Biosphere(action)) => {
+                    biosphere = Some(action);
+                    self.opened = false;
+                }
                 Some(Action::Hub) => {
                     return_to_hub = true;
                     self.opened = false;
@@ -444,6 +476,7 @@ impl Palette {
             paste,
             gesture: world.camera,
             world_tap: world.tap,
+            biosphere,
         }
     }
 

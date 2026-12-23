@@ -16,6 +16,18 @@ impl IndividualId {
         }
     }
 
+    #[cfg(target_os = "android")]
+    pub(crate) fn biosphere(world_seed: u64, resident: u64) -> Self {
+        let mut bytes = [0; 16];
+        bytes[..8].copy_from_slice(&world_seed.to_be_bytes());
+        bytes[8..].copy_from_slice(&resident.to_be_bytes());
+        // Zero is the only reserved identity; remain stable over LOD transitions.
+        if bytes == [0; 16] {
+            bytes[0] = 1;
+        }
+        Self(bytes)
+    }
+
     pub fn valid(self) -> bool {
         self.0 != [0; 16]
     }

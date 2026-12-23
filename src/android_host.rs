@@ -1,5 +1,5 @@
 use jni::{
-    objects::{GlobalRef, JObject, JString},
+    objects::{GlobalRef, JClass, JObject, JString, JValue},
     sys::{jboolean, JNI_FALSE, JNI_TRUE},
     JNIEnv, JavaVM,
 };
@@ -19,6 +19,73 @@ struct AndroidHost {
 
 static HOST: OnceLock<AndroidHost> = OnceLock::new();
 static FOREGROUND: AtomicBool = AtomicBool::new(false);
+
+static AUDIO_FOCUS: AtomicBool = AtomicBool::new(false);
+static AUDIO_WANTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn audio_allowed() -> bool {
+    foreground() && AUDIO_FOCUS.load(Ordering::Acquire)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shamelesabyss_noema_android_AudioFocusBridge_setNativeAudioFocus(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    allowed: jboolean,
+) {
+    AUDIO_FOCUS.store(allowed == JNI_TRUE, Ordering::Release);
+}
+
+/// Publish desired playback only on change. Java schedules the platform focus
+/// call on the UI thread. No JVM work occurs in the audio callback.
+pub(crate) fn set_audio_wanted(wanted: bool, retry: bool) {
+    let changed = AUDIO_WANTED.swap(wanted, Ordering::AcqRel) != wanted;
+    if !changed && !retry {
+        return;
+    }
+    if !wanted || retry {
+        AUDIO_FOCUS.store(false, Ordering::Release);
+    }
+    let Some(host) = HOST.get() else { return };
+    let Ok(mut env) = host.vm.attach_current_thread() else {
+        return;
+    };
+    let call = env.with_local_frame(8, |env| {
+        let loader = env
+            .call_method(
+                host.application.as_obj(),
+                "getClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                &[],
+            )?
+            .l()?;
+        let name: JObject<'_> = env
+            .new_string("com.shamelesabyss.noema.android.AudioFocusBridge")?
+            .into();
+        let class = env
+            .call_method(
+                loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        env.call_static_method(
+            JClass::from(class),
+            "setPlaybackWanted",
+            "(ZZ)V",
+            &[
+                JValue::Bool(u8::from(wanted)),
+                JValue::Bool(u8::from(retry)),
+            ],
+        )?;
+        Ok::<_, jni::errors::Error>(())
+    });
+    if let Err(error) = call {
+        let _ = env.exception_clear();
+        eprintln!("NOEMA Android media focus bridge: {error}");
+    }
+}
 
 pub(crate) fn foreground() -> bool {
     FOREGROUND.load(Ordering::Acquire)

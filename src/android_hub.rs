@@ -7,6 +7,7 @@ use std::path::PathBuf;
 enum Choice {
     Jar,
     ResumeJar,
+    Library,
     Aetherium,
     Nursery,
     Seed,
@@ -40,14 +41,14 @@ impl HubLayout {
         let panel = (w - 24. * scale).clamp(1., 680.);
         let x = (w - panel) * 0.5;
         let compact = h < 710. * scale;
-        let columns = if editing || (w >= 520. && h < 425. * scale) {
+        let columns = if editing || (w >= 460. && h < 480. * scale) {
             3
         } else if compact || panel >= 500. {
             2
         } else {
             1
         };
-        let count: usize = if editing { 12 } else { 9 };
+        let count: usize = if editing { 12 } else { 10 };
         let rows = count.div_ceil(columns) as f32;
         let gap = (if compact { 5. } else { 7. }) * scale;
         let header = (if compact { 62. } else { 86. }) * scale;
@@ -115,8 +116,34 @@ pub(crate) async fn run(files: PathBuf) {
     let mut status = String::new();
     let mut held = None;
     let mut announce_hub = true;
+    let mut library = crate::android_world_library::Library::default();
+    let mut library_worlds: Option<Vec<crate::android_world_library::Entry>> = None;
     let mut last_viewport = None;
     loop {
+        crate::android_gestures::discard_android_touch_events();
+        if let Some(worlds) = library_worlds.as_ref() {
+            use crate::android_world_library::Action;
+            let action = library.frame(worlds);
+            next_frame().await;
+            match action {
+                None => continue,
+                Some(Action::Back) => (),
+                Some(Action::New) | Some(Action::Open(_)) => {
+                    let result = if let Some(Action::Open(seed)) = action {
+                        crate::watch_archive::open(&files, seed)
+                    } else {
+                        crate::watch_archive::hatch(&files)
+                    };
+                    match result {
+                        Ok(jar) => crate::run_application(None, Some(jar)).await,
+                        Err(_) => status = "Could not open the local ecosystem.".into(),
+                    }
+                }
+            }
+            library_worlds = None;
+            announce_hub = true;
+            continue;
+        }
         clear_background(Color::from_rgba(12, 10, 26, 255));
         let (w, h) = (screen_width(), screen_height());
         if last_viewport != Some((w, h)) {
@@ -170,6 +197,7 @@ pub(crate) async fn run(files: PathBuf) {
             for (i, (action, label)) in [
                 (Jar, "Hatch New Ecosystem"),
                 (ResumeJar, "Resume Last Ecosystem"),
+                (Library, "World Library"),
                 (Aetherium, "Enter Aetherium"),
                 (Nursery, "Grove nursery"),
                 (Seed, "World seed"),
@@ -251,6 +279,15 @@ pub(crate) async fn run(files: PathBuf) {
                 }
                 announce_hub = true;
             }
+            Choice::Library => {
+                library = crate::android_world_library::Library::default();
+                library_worlds = Some(
+                    crate::watch_archive::catalog(&files)
+                        .into_iter()
+                        .map(|(seed, name)| crate::android_world_library::Entry { seed, name })
+                        .collect::<Vec<_>>(),
+                );
+            }
             Choice::Aetherium => {
                 crate::run_desktop().await;
                 announce_hub = true;
@@ -324,7 +361,7 @@ mod tests {
             (700., 880.),
             (900., 704.),
         ] {
-            for (editing, count) in [(false, 9), (true, 12)] {
+            for (editing, count) in [(false, 10), (true, 12)] {
                 let layout = HubLayout::new(width, height, editing);
                 let buttons: Vec<_> = (0..count).map(|i| layout.slot(i)).collect();
                 assert!(
