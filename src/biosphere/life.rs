@@ -165,6 +165,7 @@ pub(crate) struct Life {
     index: BTreeMap<u64, usize>,
     alive: Vec<usize>,
     instincts: BTreeMap<u64, Mind>,
+    courtships: BTreeMap<u64, Courtship>,
 }
 
 fn point_ok(p: [f32; 2]) -> bool {
@@ -200,6 +201,7 @@ impl Life {
             index: BTreeMap::new(),
             alive: Vec::with_capacity(capacity),
             instincts: BTreeMap::new(),
+            courtships: BTreeMap::new(),
         }
     }
 
@@ -418,10 +420,20 @@ impl Life {
             index,
             alive,
             instincts: BTreeMap::new(),
+            courtships: BTreeMap::new(),
         })
     }
 
     pub(crate) fn tick(&mut self, dt: f32, observations: &[Observation]) {
+        self.tick_with_metabolism(dt, observations, |_| 1.);
+    }
+
+    pub(crate) fn tick_with_metabolism(
+        &mut self,
+        dt: f32,
+        observations: &[Observation],
+        mut multiplier: impl FnMut(u64) -> f32,
+    ) {
         self.events.clear();
         if !dt.is_finite() || dt <= 0. {
             return;
@@ -463,7 +475,13 @@ impl Life {
                 Stage::Elder => 0.0085,
                 Stage::Dead => 0.,
             };
-            r.energy = (r.energy - dt * metabolism * (1.15 - 0.42 * r.shelter)).max(0.);
+            let basal = multiplier(r.id);
+            let basal = if basal.is_finite() {
+                basal.clamp(0.75, 1.25)
+            } else {
+                1.
+            };
+            r.energy = (r.energy - dt * metabolism * basal * (1.15 - 0.42 * r.shelter)).max(0.);
             r.age = (r.age + dt).min(LIFESPAN);
             if r.age >= LIFESPAN || r.energy == 0. {
                 r.death = Some(now);
@@ -478,6 +496,9 @@ impl Life {
         for event in &self.events {
             if let Event::Died { id, .. } = event {
                 self.instincts.remove(id);
+                if let Some(pair) = self.courtships.remove(id) {
+                    self.courtships.remove(&pair.partner);
+                }
             }
         }
         self.breed(dt, &fresh);
@@ -674,8 +695,21 @@ struct Mind {
     alarm: f32,
     contact: f32,
     cooldown: f32,
+    rush_seconds: f32,
+    rush_recovery: f32,
     tactic: Option<Tactic>,
 }
+
+#[derive(Clone, Copy)]
+struct Courtship {
+    partner: u64,
+    nest: Vec2,
+}
+
+type Perception = BTreeMap<u64, (usize, TrophicSample, Role)>;
+
+const RENDEZVOUS_RADIUS: f32 = 185.;
+const NEST_COVER: f32 = 0.37;
 
 const REFUGE: f32 = 0.64;
 const SIGHT: f32 = 230.;
@@ -688,6 +722,20 @@ fn sight_cell(position: Vec2, predator: bool) -> (i32, i32, bool) {
     (at.x, at.y, predator)
 }
 const ESCAPE_DIRECTIONS: [(f32, f32); 5] = [(1., 0.), (0.7, 0.7), (0.7, -0.7), (0., 1.), (0., -1.)];
+
+/// Sound/visibility, not a hard predator flag: motion state, movement
+/// phenotype, and the hunter's own cover all change detection range.
+fn grazer_signal(distance: f32, cover: f32, speed: f32, gait: TacticMode) -> f32 {
+    let loudness = match gait {
+        TacticMode::Stalk => 0.43,
+        TacticMode::Pursue => 1.,
+        TacticMode::Scout => 0.62,
+        _ => 0.58,
+    };
+    let stride = 0.83 + 0.17 * speed.clamp(0.55, 1.45);
+    let horizon = 60. + 170. * loudness * stride * (1. - cover01(cover) * 0.48);
+    (1. - distance / horizon).clamp(0., 1.)
+}
 
 fn cover01(x: f32) -> f32 {
     if x.is_finite() {
@@ -703,6 +751,120 @@ impl Life {
         self.instincts.get(&id)?.tactic
     }
 
+    /// Travel advice only, never an extra breeding/mating entry. The pair
+    /// still needs live sheltered contact, energy and time in `breed`.
+    pub(crate) fn courtship_goal(&self, id: u64) -> Option<Vec2> {
+        let pair = self.courtships.get(&id)?;
+        let alive = |id| {
+            self.record(id)
+                .is_some_and(|r| r.death.is_none() && r.energy >= 0.63)
+        };
+        (alive(id) && alive(pair.partner)).then_some(pair.nest)
+    }
+
+    fn plan_courtship(
+        &mut self,
+        sensed: &Perception,
+        refuge: &mut impl FnMut(Vec2) -> Option<f32>,
+    ) {
+        if self.alive_count() >= self.capacity()
+            || self.records().len() >= history_bound(self.capacity())
+        {
+            self.courtships.clear();
+            return;
+        }
+        let previous = std::mem::take(&mut self.courtships);
+        let ready = |record: &Record| {
+            record.stage() == Stage::Adult
+                && record.energy >= 0.65
+                && self.state.elapsed >= record.next_breed_at
+                && self
+                    .tactic(record.id)
+                    .is_none_or(|t| t.target.is_none() && matches!(t.mode, TacticMode::Scout))
+        };
+        let mut adults = BTreeMap::<_, Vec<_>>::new();
+        let mut eligible = Vec::new();
+        for &(i, sample, _) in sensed.values() {
+            if !sample.water && ready(&self.state.records[i]) {
+                let (cx, cy, _) = sight_cell(sample.position, false);
+                adults.entry((cx, cy)).or_default().push((i, sample));
+                eligible.push((i, sample));
+            }
+        }
+        let nest_quality = |cover: f32| cover.is_finite() && cover.clamp(0., 1.) >= NEST_COVER;
+        let mut plans = BTreeMap::new();
+        for &(i, a) in &eligible {
+            if plans.contains_key(&a.id) {
+                continue;
+            }
+            let (cx, cy, _) = sight_cell(a.position, false);
+            let candidates = (cx - 1..=cx + 1).flat_map(|x| {
+                let adults = &adults;
+                (cy - 1..=cy + 1).flat_map(move |y| adults.get(&(x, y)).into_iter().flatten())
+            });
+            let mut nearby = Vec::new();
+            for &(j, b) in candidates {
+                let squared = a.position.distance_squared(b.position);
+                if b.id > a.id
+                    && !plans.contains_key(&b.id)
+                    && squared <= RENDEZVOUS_RADIUS * RENDEZVOUS_RADIUS
+                    && !related(&self.state.records[i], &self.state.records[j])
+                {
+                    let persistent = previous.get(&a.id).is_some_and(|p| p.partner == b.id);
+                    let dwell = self
+                        .state
+                        .mating
+                        .iter()
+                        .any(|pair| pair.ids == [a.id, b.id]);
+                    let rank = squared.sqrt()
+                        - if dwell {
+                            190.
+                        } else if persistent {
+                            85.
+                        } else {
+                            0.
+                        };
+                    nearby.push((rank, b.id, b.position));
+                }
+            }
+            nearby.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            // Nearest few candidates only; shelter probes must not turn a
+            // crowded, unsheltered clearing into a quadratic path search.
+            for (_, partner, position) in nearby.into_iter().take(4) {
+                let between = a.position.lerp(position, 0.5);
+                let direction = (position - a.position).normalize_or_zero();
+                let side = Vec2::new(-direction.y, direction.x);
+                let last = previous.get(&a.id).filter(|p| p.partner == partner);
+                let locations = last.map(|p| p.nest).into_iter().chain([
+                    between,
+                    between + side * 35.,
+                    between - side * 35.,
+                    a.position.lerp(position, 0.27),
+                    a.position.lerp(position, 0.73),
+                ]);
+                let goal = locations
+                    .filter(|p| p.distance_squared(between) <= 70. * 70.)
+                    .find(|&p| {
+                        refuge(p).is_some_and(nest_quality)
+                            && refuge(a.position.lerp(p, 0.5)).is_some()
+                            && refuge(position.lerp(p, 0.5)).is_some()
+                    });
+                if let Some(nest) = goal {
+                    plans.insert(a.id, Courtship { partner, nest });
+                    plans.insert(
+                        partner,
+                        Courtship {
+                            partner: a.id,
+                            nest,
+                        },
+                    );
+                    break;
+                }
+            }
+        }
+        self.courtships = plans;
+    }
+
     /// Update everyone perceptually before applying a single strike per victim.
     /// No new fields enter the checkpoint: an opened world cannot resume an old
     /// attack mid-strike, and its existing genomes are not regenerated.
@@ -716,7 +878,7 @@ impl Life {
             return Vec::new();
         }
         let dt = dt.min(0.25);
-        let sensed: BTreeMap<_, _> = samples
+        let sensed: Perception = samples
             .iter()
             .take(self.capacity())
             .filter(|s| point_ok(s.position.to_array()))
@@ -733,8 +895,17 @@ impl Life {
                 mind.contact = 0.;
                 mind.alarm = (mind.alarm - dt * 0.18).max(0.);
                 mind.cooldown = (mind.cooldown - dt).max(0.);
+                mind.rush_seconds = 0.;
+                mind.rush_recovery = (mind.rush_recovery - dt).max(0.);
             }
         }
+        // All prey hear the prior gait; ID order cannot change which noises
+        // they hear in a simultaneous decision.
+        let gaits: BTreeMap<_, _> = self
+            .instincts
+            .iter()
+            .filter_map(|(&id, m)| m.tactic.map(|t| (id, t.mode)))
+            .collect();
         // The 3×3 neighboring cells cover the full sight circle, even
         // at negative coordinates. Separate the role lanes to skip actors
         // that could not be perceived as quarry or threat.
@@ -760,11 +931,15 @@ impl Life {
                 alarm: 0.,
                 contact: 0.,
                 cooldown: 0.,
+                rush_seconds: 0.,
+                rush_recovery: 0.,
                 tactic: None,
             });
             mind.cooldown = (mind.cooldown - dt).max(0.);
+            mind.rush_seconds = (mind.rush_seconds - dt).max(0.);
+            mind.rush_recovery = (mind.rush_recovery - dt).max(0.);
             let prev = mind.tactic;
-            let mut nearest: Option<(TrophicSample, f32, f32)> = None;
+            let mut nearest: Option<(TrophicSample, f32, f32, f32)> = None;
             let hunting = role == Role::Predator;
             let (cx, cy, _) = sight_cell(me.position, hunting);
             let nearby = (cx - 1..=cx + 1).flat_map(|x| {
@@ -779,17 +954,20 @@ impl Life {
                     continue;
                 }
                 let dist = squared.sqrt();
-                let rank = if hunting {
+                let (rank, signal) = if hunting {
                     if other.water || cover01(other.cover) >= REFUGE {
                         continue;
                     }
-                    dist + cover01(other.cover) * 83.
-                        - (1. - other_record.energy) * 33.
-                        - if prev.is_some_and(|p| p.target == Some(other.id)) {
-                            24.
-                        } else {
-                            0.
-                        }
+                    (
+                        dist + cover01(other.cover) * 83.
+                            - (1. - other_record.energy) * 33.
+                            - if prev.is_some_and(|p| p.target == Some(other.id)) {
+                                24.
+                            } else {
+                                0.
+                            },
+                        (1. - dist / SIGHT).clamp(0., 1.),
+                    )
                 } else {
                     if other.water
                         || other_record.energy > 0.89
@@ -797,16 +975,24 @@ impl Life {
                     {
                         continue;
                     }
-                    dist + other_record.energy * 36.
+                    let signal = grazer_signal(
+                        dist,
+                        other.cover,
+                        other_record.genome.speed_mul,
+                        gaits.get(&other.id).copied().unwrap_or(TacticMode::Scout),
+                    );
+                    if signal <= 0. {
+                        continue;
+                    }
+                    ((1. - signal) * SIGHT + other_record.energy * 36., signal)
                 };
-                if nearest.is_none_or(|(previous, _, r)| {
+                if nearest.is_none_or(|(previous, _, r, _)| {
                     rank < r || (rank == r && other.id < previous.id)
                 }) {
-                    nearest = Some((other, dist, rank));
+                    nearest = Some((other, dist, rank, signal));
                 }
             }
-            let proximity = |distance: f32| (1. - distance / SIGHT).clamp(0., 1.);
-            let nearby = nearest.map_or(0., |(_, d, _)| proximity(d));
+            let nearby = nearest.map_or(0., |(_, _, _, signal)| signal);
             let threat = if role == Role::Grazer { nearby } else { 0. };
             mind.alarm = threat.max((mind.alarm - dt * 0.17).max(0.));
             let output = mind.brain.instinct(InstinctSenses {
@@ -828,7 +1014,7 @@ impl Life {
                     tactic.mode = TacticMode::Recover;
                     tactic.speed = 0.67;
                     mind.contact = 0.;
-                } else if let Some((prey, dist, _)) = nearest
+                } else if let Some((prey, dist, _, _)) = nearest
                     .filter(|_| !me.water && hunger > 0.19 && record.stage() != Stage::Juvenile)
                 {
                     tactic.target = Some(prey.id);
@@ -838,10 +1024,20 @@ impl Life {
                     } else {
                         TacticMode::Stalk
                     };
+                    if chase && dist <= 63. && record.energy > 0.22 && mind.rush_recovery == 0. {
+                        mind.rush_seconds = 2.9 + output.drive * 0.9;
+                        mind.rush_recovery = 8.2;
+                    }
+                    let prey_stride = self.state.records[self.index[&prey.id]].genome.speed_mul;
+                    let stride_edge = (record.genome.speed_mul - prey_stride).clamp(-0.4, 0.4);
                     tactic.speed = if chase {
-                        1.14 + output.drive * 0.34
+                        if mind.rush_seconds > 0. {
+                            1.97 + output.drive * 0.21 + stride_edge * 0.17
+                        } else {
+                            1.19 + output.drive * 0.30 + stride_edge * 0.15
+                        }
                     } else {
-                        0.75
+                        0.79
                     };
                     let approach = (prey.position - me.position).normalize_or_zero();
                     let towards = if chase {
@@ -862,6 +1058,7 @@ impl Life {
                             queued.push((id, prey.id, dist, 0.085 + output.drive * 0.06));
                             mind.contact = 0.;
                             mind.cooldown = 1.8 + (1. - output.drive) * 1.4;
+                            mind.rush_seconds = 0.;
                         }
                     } else {
                         mind.contact = 0.;
@@ -869,7 +1066,7 @@ impl Life {
                 } else {
                     mind.contact = 0.;
                 }
-            } else if let Some((hunter, dist, _)) = nearest
+            } else if let Some((hunter, dist, _, _)) = nearest
                 .filter(|_| threat * (0.80 + output.vigilance * 0.52) + mind.alarm * 0.28 > 0.27)
             {
                 tactic.target = Some(hunter.id);
@@ -925,6 +1122,7 @@ impl Life {
                 });
             }
         }
+        self.plan_courtship(&sensed, &mut refuge);
         events
     }
 }
@@ -1296,6 +1494,123 @@ mod tests {
         assert_eq!(life.records().len(), 4);
         assert_eq!(life.records()[3].parents, Some([1, 2]));
         Life::from_json(&life.to_json().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn calm_unrelated_species_seek_real_shared_nest_before_hybrid_birth() {
+        let mut life = food_chain();
+        life.adjust_energy(1, 0.25);
+        life.adjust_energy(1, 0.15);
+        let distant = [
+            habitat_sample(1, 0., 0.15, false),
+            habitat_sample(2, 146., 0.14, false),
+        ];
+        let cover = |p: Vec2| Some(if (p.x - 73.).abs() < 8. { 0.78 } else { 0.1 });
+        life.advance_trophic(0.2, &distant, cover);
+        assert_eq!(life.courtship_goal(1), Some(Vec2::new(73., 0.)));
+        assert_eq!(life.courtship_goal(2), life.courtship_goal(1));
+        for _ in 0..35 {
+            life.tick(
+                0.1,
+                &[location(1, 0., 0., 0.15), location(2, 146., 0., 0.14)],
+            );
+        }
+        assert_eq!(life.records().len(), 2, "a plan must not create a birth");
+        life.advance_trophic(0.2, &distant, |_| None);
+        assert_eq!(
+            life.courtship_goal(1),
+            None,
+            "flooded nest must revoke adventure"
+        );
+        let together = [
+            habitat_sample(1, 70., 0.78, false),
+            habitat_sample(2, 76., 0.78, false),
+        ];
+        for _ in 0..30 {
+            life.advance_trophic(0.1, &together, cover);
+            life.tick(
+                0.1,
+                &[location(1, 70., 0., 0.78), location(2, 76., 0., 0.78)],
+            );
+        }
+        let child = &life.records()[2];
+        assert_eq!(child.parents, Some([1, 2]));
+        assert_ne!(child.genome, life.record(1).unwrap().genome);
+        assert_ne!(child.genome, life.record(2).unwrap().genome);
+        assert!(matches!(
+            child.genome.origin,
+            GenomeOrigin::Crossbred {
+                parent_a: 1,
+                parent_b: 2
+            }
+        ));
+        let save = life.to_json().unwrap();
+        assert_eq!(Life::from_json(&save).unwrap().to_json().unwrap(), save);
+    }
+
+    #[test]
+    fn moving_prey_can_be_ambushed_on_open_ground_or_escape_into_refuge() {
+        fn chase(hedge: bool) -> (usize, Vec2) {
+            let mut life = food_chain();
+            let mut hunter = Vec2::ZERO;
+            let mut grazer = Vec2::new(44., 0.);
+            let start = grazer;
+            let cover = |p: Vec2| Some(if hedge && p.x >= 62. { 0.83 } else { 0.08 });
+            let mut caught = 0;
+            for _ in 0..60 {
+                let sample = |id, position| TrophicSample {
+                    id,
+                    position,
+                    cover: cover(position).unwrap(),
+                    water: false,
+                };
+                let hits =
+                    life.advance_trophic(0.2, &[sample(1, hunter), sample(2, grazer)], cover);
+                caught += hits.len();
+                let walk = |p: &mut Vec2, advice: Option<Tactic>| {
+                    if let Some((next, speed)) = advice.and_then(|a| a.goal.map(|g| (g, a.speed))) {
+                        *p += (next - *p).clamp_length_max(3. * speed);
+                    }
+                };
+                walk(&mut hunter, life.tactic(1));
+                walk(&mut grazer, life.tactic(2));
+            }
+            assert!(
+                grazer.x > start.x + 10.,
+                "the prey must actually have moved"
+            );
+            (caught, grazer)
+        }
+        let (open, _) = chase(false);
+        assert!(open > 0, "the hunter must close on actual moving prey");
+        let (covered, endpoint) = chase(true);
+        assert_eq!(covered, 0);
+        assert!(endpoint.x >= 62., "the prey must reach actual cover");
+        assert!(
+            grazer_signal(100., 0.5, 1., TacticMode::Stalk)
+                < grazer_signal(100., 0.5, 1., TacticMode::Pursue)
+        );
+        assert!(
+            grazer_signal(100., 0.7, 1., TacticMode::Pursue)
+                < grazer_signal(100., 0.1, 1., TacticMode::Pursue)
+        );
+    }
+
+    #[test]
+    fn adapted_basal_metabolism_is_bounded_and_default_is_unchanged() {
+        let saved = population(1).to_json().unwrap();
+        let mut default = Life::from_json(&saved).unwrap();
+        let mut fallback = Life::from_json(&saved).unwrap();
+        let mut adapted = Life::from_json(&saved).unwrap();
+        let mut cap = Life::from_json(&saved).unwrap();
+        let obs = [location(1, 0., 0.015, 0.5)];
+        default.tick(0.1, &obs);
+        fallback.tick_with_metabolism(0.1, &obs, |_| f32::NAN);
+        adapted.tick_with_metabolism(0.1, &obs, |_| -100.);
+        cap.tick_with_metabolism(0.1, &obs, |_| 0.75);
+        assert_eq!(default.to_json().unwrap(), fallback.to_json().unwrap());
+        assert_eq!(adapted.to_json().unwrap(), cap.to_json().unwrap());
+        assert!(adapted.record(1).unwrap().energy > default.record(1).unwrap().energy);
     }
 
     #[test]

@@ -291,13 +291,35 @@ impl Habitat {
     /// Advances at most 120 ticks. Returns the number consumed, so a scheduler
     /// can retain excess elapsed ticks instead of silently losing them.
     pub fn advance(&mut self, ticks: u32) -> u32 {
+        self.advance_with_capacity(ticks, |_, _| STOCK_MAX)
+    }
+
+    pub(super) fn seed_producers(&mut self, stock: impl Fn(f32, f32) -> u16) {
+        for (index, site) in self.sites.iter_mut().enumerate() {
+            let (x, y) = cell_center(index);
+            site.producer = stock(x, y).min(STOCK_MAX);
+        }
+    }
+
+    pub(super) fn advance_with_capacity(
+        &mut self,
+        ticks: u32,
+        capacity: impl Fn(f32, f32) -> u16,
+    ) -> u32 {
         let count = ticks
             .min(MAX_TICKS_PER_CALL)
             .min((MAX_TICK - self.tick).min(u64::from(u32::MAX)) as u32);
         for _ in 0..count {
             let (rain, evaporation, growth, _) = weather(self.seed, self.tick);
-            for site in &mut self.sites {
-                evolve(site, rain, evaporation, growth);
+            for (index, site) in self.sites.iter_mut().enumerate() {
+                let (x, y) = cell_center(index);
+                evolve(
+                    site,
+                    rain,
+                    evaporation,
+                    growth,
+                    capacity(x, y).min(STOCK_MAX),
+                );
             }
             self.tick += 1;
         }
@@ -355,6 +377,13 @@ impl Habitat {
     }
 }
 
+fn cell_center(index: usize) -> (f32, f32) {
+    (
+        ((index % SIDE) as f32 + 0.5) / SIDE as f32,
+        ((index / SIDE) as f32 + 0.5) / SIDE as f32,
+    )
+}
+
 fn world_point(x: f32, y: f32) -> Vec2 {
     Vec2::new((x - 0.5) * 2. * RADIUS, (y - 0.5) * 2. * RADIUS)
 }
@@ -401,7 +430,7 @@ fn weather(seed: u64, tick: u64) -> (u16, u16, u16, bool) {
     )
 }
 
-fn evolve(site: &mut Site, rain: u16, evaporation: u16, growth: u16) {
+fn evolve(site: &mut Site, rain: u16, evaporation: u16, growth: u16, capacity: u16) {
     site.moisture = site.moisture.saturating_sub(evaporation + site.exposure);
     site.moisture = (site.moisture + rain + site.water_source / 256).min(STOCK_MAX);
 
@@ -423,7 +452,9 @@ fn evolve(site: &mut Site, rain: u16, evaporation: u16, growth: u16) {
     // remaining cover. One unit of producer consumes one unit of nutrients.
     let gain = ((growth as u32 * site.moisture as u32 * site.nutrients as u32)
         / (STOCK_MAX as u32 * STOCK_MAX as u32)) as u16;
-    let gain = gain.min(STOCK_MAX - site.producer).min(site.nutrients);
+    let gain = gain
+        .min(capacity.saturating_sub(site.producer))
+        .min(site.nutrients);
     site.producer += gain;
     site.nutrients -= gain;
     site.nutrients = (site.nutrients + site.fertility).min(STOCK_MAX);
@@ -432,6 +463,22 @@ fn evolve(site: &mut Site, rain: u16, evaporation: u16, growth: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn procedural_capacity_changes_regrowth_without_rewriting_saved_stocks() {
+        let mut habitat = Habitat::new(41);
+        habitat.seed_producers(|x, _| if x < 0.5 { 512 } else { 0 });
+        let above_cap = habitat.sample(0.2, 0.2).producer;
+        assert_eq!(above_cap, 512);
+        assert_eq!(habitat.sample(0.8, 0.2).producer, 0);
+        let json = habitat.to_json().unwrap();
+        let mut restored = Habitat::from_json(&json, 41).unwrap();
+        assert_eq!(restored.sample(0.2, 0.2).producer, above_cap);
+        restored.advance_with_capacity(1, |_, _| 0);
+        let remaining = restored.sample(0.2, 0.2).producer;
+        assert!(remaining <= above_cap && remaining >= above_cap - 7);
+        assert_eq!(restored.sample(0.8, 0.2).producer, 0);
+    }
 
     #[test]
     fn living_world_founders_never_spawn_submerged_and_start_near_camera() {
@@ -520,12 +567,12 @@ mod tests {
             detritus: 400,
             ..Site::default()
         };
-        evolve(&mut site, 0, 28, 0);
+        evolve(&mut site, 0, 28, 0, STOCK_MAX);
         assert_eq!(site.moisture, 1372);
         assert!(site.nutrients > 0);
         assert_eq!(site.nutrients + site.detritus, 400);
         let dry = site.moisture;
-        evolve(&mut site, 48, 5, 0);
+        evolve(&mut site, 48, 5, 0, STOCK_MAX);
         assert!(site.moisture > dry);
     }
 

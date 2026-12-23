@@ -1,11 +1,13 @@
 //! Android Biosphere wires the real NOEMA rigs to one survival/carrion/climate state.
 use super::{
+    adaptation::{Fitness, Phenotype, Pressure},
+    engine_field::{EngineField, FieldSample},
     habitat::{Habitat, HabitatSample, STOCK_MAX},
     life::{Event as LifeEvent, Life, Observation, Role, Tactic, TacticMode, TrophicSample},
     refuge, save,
 };
 use crate::{
-    aetherium::watch_ecology::{EventKind, Memory, WatchEcology},
+    aetherium::watch_ecology::{Memory, WatchEcology},
     biosphere_audio::{Kind as AudioKind, Pulse},
     creature::Crawler,
     persistence::ActiveSpecimen,
@@ -17,14 +19,13 @@ use noema_core::{
     profile::OrganismProfile,
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 const STEP: f32 = 0.05;
 const MAX_NOTES: usize = 32;
 const NORMAL_LIFE: usize = 8;
 const FOUNDERS: usize = 32;
 const POPULATION: usize = 64;
-const FOOD_PORTION: u16 = 235;
 const MAX_PULSES: usize = 12;
 
 // 19 grazers, 8 scavengers and 5 hunters in a standard new world. Separate
@@ -66,7 +67,9 @@ pub(crate) struct Runtime {
     notes: Vec<String>,
     accumulator: f32,
     ticks: u64,
-    harvested: Vec<(u64, f32)>,
+    environment: EngineField,
+    world: World,
+    phenotypes: BTreeMap<u64, Phenotype>,
     read_only: bool,
     distant: Vec<ActiveSpecimen>,
     last_checkpoint: f64,
@@ -90,18 +93,20 @@ impl Runtime {
         candidates: &mut Vec<Crawler>,
     ) -> Result<Self, String> {
         let seed = world.seed;
+        let environment = EngineField::build(seed);
         let opened = save::load::<Snapshot>(&root, seed).map_err(|e| e.to_string())?;
         let recovered = matches!(&opened, save::Open::Recovered(_));
         let (life, habitat, notes, world_clock, distant, last_unix) = match opened {
             save::Open::Fresh => {
                 let mut life = Life::with_capacity(seed, POPULATION);
-                let habitat = Habitat::with_hydrology(seed, |x, y| {
+                let mut habitat = Habitat::with_hydrology(seed, |x, y| {
                     let px = (x - 0.5) * 2. * RADIUS;
                     let py = (y - 0.5) * 2. * RADIUS;
                     let banks = world.water_ratio(noema_core::Vec2::new(px, py));
                     ((1. - (banks - 0.65).max(0.) * 0.54).clamp(0., 1.) * f32::from(STOCK_MAX))
                         as u16
                 });
+                habitat.seed_producers(|x, y| environment.sample(x, y).initial_producer());
                 let sites = habitat.world_founder_sites(FOUNDERS.max(candidates.len()), world);
                 if sites.len() != FOUNDERS.max(candidates.len()) {
                     return Err("Could not find enough dry habitat for fresh founders".into());
@@ -171,6 +176,10 @@ impl Runtime {
             }
         };
         let last_checkpoint = life.elapsed();
+        let phenotypes = life
+            .active_records()
+            .map(|r| (r.id, Phenotype::of(&r.genome)))
+            .collect();
         let mut state = Self {
             root,
             seed,
@@ -179,7 +188,9 @@ impl Runtime {
             notes,
             accumulator: 0.,
             ticks: 0,
-            harvested: Vec::with_capacity(NORMAL_LIFE),
+            environment,
+            world,
+            phenotypes,
             read_only: recovered,
             distant,
             last_checkpoint,
@@ -218,7 +229,9 @@ impl Runtime {
         // checkpoint. This preview advances only climate/soil, not births,
         // deaths, or actual creature trajectories.
         let old = self.habitat.to_json()?;
-        let ran = self.habitat.advance(ticks.min(120));
+        let ran = self.habitat.advance_with_capacity(ticks.min(120), |x, y| {
+            self.environment.sample(x, y).producer_capacity()
+        });
         self.note(format!(
             "Estimated soil and weather recovery ({ran} ticks); residents unchanged"
         ));
@@ -353,6 +366,55 @@ impl Runtime {
         Some((self.life.role(id)?, age, self.life.record(id)?.energy))
     }
 
+    pub(crate) fn palette_atlas(&self) -> Vec<u8> {
+        let width = super::engine_field::SIDE;
+        let mut rgba = Vec::with_capacity(4 * width * width);
+        for i in 0..width * width {
+            let x = ((i % width) as f32 + 0.5) / width as f32;
+            let y = ((i / width) as f32 + 0.5) / width as f32;
+            let field = self.environment.sample(x, y);
+            rgba.extend_from_slice(&field.palette);
+            rgba.push((u32::from(field.canopy) * 255 / u32::from(STOCK_MAX)) as u8);
+        }
+        rgba
+    }
+
+    pub(crate) fn engine_sample(&self, at: Vec2) -> FieldSample {
+        let (x, y) = xy(at);
+        self.environment.sample(x, y)
+    }
+
+    fn fitness(&self, id: u64, at: Vec2) -> Option<Fitness> {
+        let field = self.engine_sample(at);
+        let climate = self.climate(at);
+        Some(self.phenotypes.get(&id)?.evaluate(Pressure {
+            warmth: f32::from(field.warmth) / f32::from(STOCK_MAX),
+            moisture: f32::from(climate.moisture) / f32::from(STOCK_MAX),
+            canopy: f32::from(field.canopy) / f32::from(STOCK_MAX),
+            fertility: f32::from(field.fertility) / f32::from(STOCK_MAX),
+        }))
+    }
+
+    pub(crate) fn local_fit(&self, id: u64) -> Option<f32> {
+        let record = self.life.record(id)?;
+        self.fitness(id, Vec2::from_array(record.position))
+            .map(|fitness| fitness.score)
+    }
+
+    fn shelter_at(&self, shelters: &Shelters, at: Vec2) -> f32 {
+        let p = noema_core::Vec2::new(at.x, at.y);
+        if self.world.water_ratio(p) < 1. {
+            return 0.;
+        }
+        let baseline = refuge::shelter(self.world, shelters, p);
+        let canopy = f32::from(self.engine_sample(at).canopy) / f32::from(STOCK_MAX);
+        (baseline + canopy * 0.17).min(1.)
+    }
+
+    pub(crate) fn courtship_goal(&self, id: u64) -> Option<Vec2> {
+        self.life.courtship_goal(id)
+    }
+
     pub(crate) fn climate(&self, pos: Vec2) -> HabitatSample {
         let (x, y) = xy(pos);
         self.habitat.sample(x, y)
@@ -399,13 +461,9 @@ impl Runtime {
             .push(format!("{}s: {}", self.life.elapsed().floor() as u64, text));
     }
 
-    pub(crate) fn prepare(&self, watch: &mut WatchEcology, crawlers: &[Crawler]) {
-        watch.set_diet(|voice| {
-            crawlers
-                .iter()
-                .find(|c| c.voice_id() == voice)
-                .is_some_and(|c| self.life.role(c.genome.seed) == Some(Role::Grazer))
-        });
+    pub(crate) fn prepare(&self, watch: &mut WatchEcology) {
+        // Retain chorus without a second food budget from six display sites.
+        watch.set_diet(|_| false);
         watch.apply_climate(|at| {
             let soil = self.climate(at);
             (f32::from(soil.moisture) * 0.45 + f32::from(soil.producer) * 0.55)
@@ -421,7 +479,8 @@ impl Runtime {
         }
         let head = c.head_pos();
         match self.life.role(me.id)? {
-            Role::Grazer | Role::Predator => None,
+            Role::Predator => None,
+            Role::Grazer => self.forage_goal(head),
             Role::Scavenger => {
                 let here = self.climate(head);
                 if here.detritus >= 90 {
@@ -439,12 +498,43 @@ impl Runtime {
         }
     }
 
+    fn forage_goal(&self, head: Vec2) -> Option<Vec2> {
+        let delta = RADIUS * 2. / super::habitat::SIDE as f32;
+        [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+            .into_iter()
+            .map(|d| (head + d * delta).clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS)))
+            .filter(|&at| {
+                self.world.water_ratio(noema_core::Vec2::new(at.x, at.y)) >= 1.
+                    && self.climate(at).producer >= 24
+            })
+            .max_by_key(|&at| {
+                self.climate(at)
+                    .producer
+                    .saturating_sub((at.distance(head) * 0.9) as u16)
+            })
+    }
+
+    fn graze(&mut self, id: u64, at: Vec2, audible: bool) -> f32 {
+        if !self.ticks.wrapping_add(id).is_multiple_of(20)
+            || self.life.record(id).is_none_or(|r| r.energy >= 0.87)
+            || self.world.water_ratio(noema_core::Vec2::new(at.x, at.y)) < 1.
+        {
+            return 0.;
+        }
+        let (x, y) = xy(at);
+        let conversion = self.fitness(id, at).map_or(1., |fit| fit.food_yield);
+        let stock = self.habitat.graze(x, y, 38);
+        if audible && stock >= 10 {
+            self.pulse(id, AudioKind::Graze, at, f32::from(stock) / 38.);
+        }
+        f32::from(stock) / 38. * 0.018 * conversion
+    }
+
     // State advances in fixed ticks, with a frame cap. Any extra elapsed wall
     // time is deliberately not simulated while the application is backgrounded.
     pub(crate) fn advance(
         &mut self,
         dt: f32,
-        watch: &WatchEcology,
         crawlers: &mut Vec<Crawler>,
         world: World,
         shelters: &Shelters,
@@ -452,34 +542,14 @@ impl Runtime {
         if dt <= 0. || self.read_only {
             return;
         }
-        for event in watch.events().iter().filter(|e| e.kind == EventKind::Fed) {
-            if let Some(c) = crawlers.iter().find(|c| c.voice_id() == event.actor) {
-                if self.life.role(c.genome.seed) != Some(Role::Grazer) {
-                    continue;
-                }
-                let (x, y) = xy(event.at);
-                let actual = self.habitat.graze(x, y, FOOD_PORTION);
-                if actual > 0 {
-                    let id = c.genome.seed;
-                    self.pulse(
-                        id,
-                        AudioKind::Graze,
-                        event.at,
-                        f32::from(actual) / f32::from(FOOD_PORTION),
-                    );
-                    self.harvested.push((
-                        c.genome.seed,
-                        f32::from(actual) / f32::from(FOOD_PORTION) * 0.44,
-                    ));
-                }
-            }
-        }
         self.accumulator = (self.accumulator + dt).min(0.25);
         while self.accumulator + 1e-6 >= STEP {
             self.accumulator -= STEP;
             self.ticks = self.ticks.saturating_add(1);
             if self.ticks.is_multiple_of(10) {
-                self.habitat.advance(1);
+                self.habitat.advance_with_capacity(1, |x, y| {
+                    self.environment.sample(x, y).producer_capacity()
+                });
             }
             if self.ticks.is_multiple_of(4) {
                 self.advance_trophic(crawlers, world, shelters);
@@ -487,31 +557,26 @@ impl Runtime {
             if self.ticks.is_multiple_of(20) {
                 self.feed_scavengers(crawlers);
             }
-            let mut observations = crawlers
-                .iter()
-                .map(|c| {
-                    let head = c.head_pos();
-                    Observation {
-                        id: c.genome.seed,
-                        position: head,
-                        food: self
-                            .harvested
-                            .iter()
-                            .filter(|(id, _)| *id == c.genome.seed)
-                            .map(|(_, food)| food)
-                            .sum(),
-                        shelter: refuge::shelter(
-                            world,
-                            shelters,
-                            noema_core::Vec2::new(head.x, head.y),
-                        ),
-                    }
-                })
-                .collect::<Vec<_>>();
+            let mut observations = Vec::with_capacity(POPULATION);
+            for c in crawlers.iter() {
+                let head = c.head_pos();
+                let id = c.genome.seed;
+                let food = if self.life.role(id) == Some(Role::Grazer) {
+                    self.graze(id, head, true)
+                } else {
+                    0.
+                };
+                observations.push(Observation {
+                    id,
+                    position: head,
+                    food,
+                    shelter: self.shelter_at(shelters, head),
+                });
+            }
             // Distant individuals take short deterministic steps. They do
             // not build full visual rigs or emit offscreen audio.
-            for p in &self.distant {
-                let id = p.bundle.genome.seed;
+            for index in 0..self.distant.len() {
+                let id = self.distant[index].bundle.genome.seed;
                 let Some(r) = self.life.record(id).filter(|r| r.death.is_none()) else {
                     continue;
                 };
@@ -536,7 +601,10 @@ impl Runtime {
                     })
                     .unwrap_or(at);
                 let tactic = self.life.tactic(id);
-                let goal = tactic.and_then(|plan| plan.goal).unwrap_or(forage_goal);
+                let goal = tactic
+                    .and_then(|plan| plan.goal)
+                    .or_else(|| self.life.courtship_goal(id))
+                    .unwrap_or(forage_goal);
                 at += (goal - at).normalize_or_zero()
                     * STEP
                     * 15.
@@ -548,7 +616,7 @@ impl Runtime {
                 let (x, y) = xy(at);
                 let food = if self.ticks.wrapping_add(id).is_multiple_of(20) && r.energy < 0.84 {
                     match role {
-                        Role::Grazer => f32::from(self.habitat.graze(x, y, 38)) / 38. * 0.018,
+                        Role::Grazer => self.graze(id, at, false),
                         Role::Scavenger => f32::from(self.habitat.scavenge(x, y, 75)) / 75. * 0.11,
                         Role::Predator => 0.,
                     }
@@ -559,11 +627,24 @@ impl Runtime {
                     id,
                     position: at,
                     food,
-                    shelter: refuge::shelter(world, shelters, to_core(at)),
+                    shelter: self.shelter_at(shelters, at),
                 });
             }
-            self.harvested.clear();
-            self.life.tick(STEP, &observations);
+            let mut modifiers = [(0, 1.); POPULATION];
+            for (slot, observation) in modifiers.iter_mut().zip(&observations) {
+                *slot = (
+                    observation.id,
+                    self.fitness(observation.id, observation.position)
+                        .map_or(1., |value| value.metabolism),
+                );
+            }
+            let modifiers = &mut modifiers[..observations.len()];
+            modifiers.sort_unstable_by_key(|&(id, _)| id);
+            self.life.tick_with_metabolism(STEP, &observations, |id| {
+                modifiers
+                    .binary_search_by_key(&id, |&(id, _)| id)
+                    .map_or(1., |i| modifiers[i].1)
+            });
             for c in crawlers.iter_mut() {
                 if let Some(growth) = self.life.growth(c.genome.seed) {
                     c.profile.growth_stage = growth;
@@ -578,6 +659,7 @@ impl Runtime {
                         position,
                     } => {
                         let genome = *genome;
+                        self.phenotypes.insert(id, Phenotype::of(&genome));
                         let a = self.resident_name(crawlers, parents[0]);
                         let b = self.resident_name(crawlers, parents[1]);
                         let mut profile = OrganismProfile::new_for_genome(&genome, 0);
@@ -601,6 +683,7 @@ impl Runtime {
                             "{} died; remains enrich the soil",
                             self.resident_name(crawlers, id)
                         ));
+                        self.phenotypes.remove(&id);
                         crawlers.retain(|c| c.genome.seed != id);
                         self.distant.retain(|p| p.bundle.genome.seed != id);
                     }
@@ -622,17 +705,22 @@ impl Runtime {
             samples.push(TrophicSample {
                 id: record.id,
                 position,
-                cover: refuge::shelter(world, shelters, to_core(position)),
+                cover: self.shelter_at(shelters, position),
                 water: world.water_ratio(to_core(position)) < 1.,
             });
         }
         self.tactic_revision = self.tactic_revision.wrapping_add(1);
+        let environment = &self.environment;
         for caught in self.life.advance_trophic(4. * STEP, &samples, |candidate| {
             let p = to_core(candidate);
             (candidate.is_finite()
                 && candidate.abs().max_element() < RADIUS
                 && world.water_ratio(p) >= 1.)
-                .then(|| refuge::shelter(world, shelters, p))
+                .then(|| {
+                    let (x, y) = xy(candidate);
+                    let canopy = f32::from(environment.sample(x, y).canopy) / f32::from(STOCK_MAX);
+                    (refuge::shelter(world, shelters, p) + canopy * 0.17).min(1.)
+                })
         }) {
             if let Some(prey) = samples.iter().find(|entry| entry.id == caught.prey) {
                 self.mark_activity(prey.position);

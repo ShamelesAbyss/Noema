@@ -12,6 +12,10 @@ uniform vec4 LakeB;
 uniform vec4 HabitatNorth;
 uniform vec4 HabitatSouth;
 uniform sampler2D EngineAtlas;
+#ifdef NOEMA_WILDS_TEXTURE
+uniform sampler2D WildsPalette;
+uniform float WildsPaletteReady;
+#endif
 
 float hash(vec2 p) {
     p = fract(p * vec2(123.34, 419.87));
@@ -121,6 +125,21 @@ void main() {
         float atlas_mix=living ? (.27+.17*hydrated) : (.18+.12*hydrated);
         color=mix(color,surface,atlas_mix);
     }
+
+#ifdef NOEMA_WILDS_TEXTURE
+    // Fuse the EIDOLITH field color with local strata, leaving hydrology
+    // exactly where gameplay expects it. Linear texture sampling softens
+    // biome boundaries; canopy gives sheltered ground depth at dusk.
+    if (WildsPaletteReady > 0.0 && d > .90) {
+        vec2 field_uv=clamp(world/(2.0*Lighting.z)+vec2(.5),0.0,1.0);
+        vec4 field=texture2D(WildsPalette,field_uv);
+        float density=field.a;
+        float grainlight=.12+.14*n+.10*strata+.12*day;
+        vec3 ground=field.rgb*grainlight*(1.0-.35*density);
+        ground+=mist*field.rgb*(.04+.08*density);
+        color=mix(color,ground,.45+strata*.18);
+    }
+#endif
 
     // Base river position and width still follow the core world model.
     float bank_distance=d+(n2-.5)*.18;

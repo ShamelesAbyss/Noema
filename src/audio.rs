@@ -43,6 +43,8 @@ enum AudioEvent {
     Duet([VoiceSignal; 2]),
     Cathedral([Option<VoiceSignal>; 4]),
     SpatialWaystone([Option<VoiceSignal>; 3], f32),
+    #[cfg(any(target_os = "android", test))]
+    SpatialDuet([([Option<VoiceSignal>; 3], f32); 2]),
     ToneExchange([VoiceSignal; 3], Option<[VoiceSignal; 3]>),
     SetDroneMood {
         root_freq: f32,
@@ -557,6 +559,14 @@ impl TactileSynthSource {
             AudioEvent::SpatialWaystone(voices, brightness) => {
                 for signal in voices.into_iter().flatten() {
                     self.start_filtered_transient(signal, brightness);
+                }
+            }
+            #[cfg(any(target_os = "android", test))]
+            AudioEvent::SpatialDuet(parts) => {
+                for (voices, brightness) in parts {
+                    for signal in voices.into_iter().flatten() {
+                        self.start_filtered_transient(signal, brightness);
+                    }
                 }
             }
             AudioEvent::ToneExchange(call, reply) => self.start_exchange(call, reply),
@@ -1271,6 +1281,20 @@ impl SoundEngine {
     }
 
     /// Stage the soundscape controls for the next drone/control update.
+    #[cfg(target_os = "android")]
+    pub(crate) fn encounter_spatial(
+        &self,
+        speakers: [(&Genome, f32, AcousticPath); 2],
+        closeness: f32,
+    ) -> bool {
+        !self.muted
+            && self.master_volume > 0.001
+            && self
+                .tx
+                .as_ref()
+                .is_some_and(|tx| tx.try_send(spatial_duet_event(speakers, closeness)).is_ok())
+    }
+
     pub(crate) fn update_aeterna(&self, active: bool, settings: crate::aeterna::GardenSettings) {
         self.aeterna_controls.set(AeternaControls {
             active,
@@ -1369,6 +1393,26 @@ fn frontier_score_controls(profile: Option<crate::frontier_sound::Profile>) -> A
 /// engine path drives gain, stereo position, a low-pass, and two bounded
 /// early reflections through the existing voice pool (one queue item).
 fn spatial_waystone_event(signal: VoiceSignal, path: AcousticPath) -> AudioEvent {
+    let (voices, brightness) = spatial_packet(signal, path);
+    AudioEvent::SpatialWaystone(voices, brightness)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn spatial_duet_event(
+    mut speakers: [(&Genome, f32, AcousticPath); 2],
+    closeness: f32,
+) -> AudioEvent {
+    // encounter_voices orders by genetic seed, so keep the acoustic paths
+    // attached to the correct speakers in that same order.
+    if speakers[0].0.seed > speakers[1].0.seed {
+        speakers.swap(0, 1);
+    }
+    let [a, b] = speakers;
+    let [first, second] = encounter_voices((a.0, a.1), (b.0, b.1), closeness);
+    AudioEvent::SpatialDuet([spatial_packet(first, a.2), spatial_packet(second, b.2)])
+}
+
+fn spatial_packet(signal: VoiceSignal, path: AcousticPath) -> ([Option<VoiceSignal>; 3], f32) {
     let pan = finite_clamp(path.pan, -1., 1., 0.);
     let gain = finite_clamp(path.occlusion_gain, 0.04, 1., 1.);
     let brightness = finite_clamp(path.brightness, 0.08, 1., 1.);
@@ -1388,12 +1432,12 @@ fn spatial_waystone_event(signal: VoiceSignal, path: AcousticPath) -> AudioEvent
                 pan: (direct.pan + offset).clamp(-0.95, 0.95),
                 amplitude: direct.amplitude * weight * enclosure,
                 decay_sec: direct.decay_sec * 0.76,
-                delay_ms,
+                delay_ms: direct.delay_ms.saturating_add(delay_ms),
                 ..direct
             });
         }
     }
-    AudioEvent::SpatialWaystone(voices, brightness)
+    (voices, brightness)
 }
 
 fn cathedral_event(sonic: &SonicGenome, strike: Strike) -> AudioEvent {
@@ -2076,6 +2120,42 @@ mod tests {
         ];
         assert_eq!(seen, expected);
         assert!((0.01..0.48).contains(&room_peak));
+    }
+
+    #[test]
+    fn wilds_duet_keeps_each_speaker_path_and_reply_onset_in_one_native_packet() {
+        use eidolith::{
+            resonance_acoustics::trace_acoustic_path,
+            worldforge::cosmogenesis::materials::CosmoMatter,
+        };
+        let dry = trace_acoustic_path(-5, 0, 0, 0, |_, _| CosmoMatter::Air);
+        let canopy = trace_acoustic_path(5, 0, 0, 0, |x, y| {
+            if (1..=8).contains(&x) && (-4..=4).contains(&y) {
+                CosmoMatter::Timber
+            } else {
+                CosmoMatter::Air
+            }
+        });
+        let a = Genome::from_seed(41);
+        let b = Genome::from_seed(97);
+        let vanilla = encounter_voices((&a, -0.5), (&b, 0.4), 0.65);
+        let AudioEvent::SpatialDuet([(first, clear), (reply, sheltered)]) =
+            spatial_duet_event([(&b, 0.4, canopy), (&a, -0.5, dry)], 0.65)
+        else {
+            panic!("expected one spatial chorus packet");
+        };
+        let direct_a = first[0].unwrap();
+        let direct_b = reply[0].unwrap();
+        assert_eq!(direct_a.freq, vanilla[0].freq);
+        assert_eq!(direct_b.freq, vanilla[1].freq);
+        assert_eq!(direct_a.delay_ms, vanilla[0].delay_ms);
+        assert_eq!(direct_b.delay_ms, vanilla[1].delay_ms);
+        assert!(direct_a.pan < 0. && direct_b.pan > 0.);
+        assert_eq!(clear, 1.);
+        assert!(sheltered < clear && direct_b.amplitude < vanilla[1].amplitude);
+        for reflection in reply[1..].iter().flatten() {
+            assert!(reflection.delay_ms > direct_b.delay_ms);
+        }
     }
 
     #[test]

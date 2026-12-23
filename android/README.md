@@ -94,3 +94,19 @@ Neither existing tester saves nor desktop installations are migrated or
 overwritten. The app works locally; it does not simulate indefinitely in the
 background. Hosted packaging and emulator results do not establish Fold
 thermals, hardware volume, GPU timing, or panel frame rate.
+
+**Wilds field update.** Each new world uses two pinned EIDOLITH Cosmogenesis
+plans to lay out ten land biomes plus open water. The same field colors the
+Android terrain, shapes the plants you see, and sets how much forage each
+soil cell can regrow. The Journal can jump to an inhabited biome. Inspect a
+resident to see its generation and current local fit; fit affects energy
+use and yield from food actually eaten, not its DNA. Crossbreeds inherit
+traits through the existing NOEMA genome rules. No creature changes its
+inherited traits just because it moved across a border.
+
+Graze, strike, hatch, and scavenging cues follow committed simulation
+events. Creature duets use their original DNA-derived voices; EIDOLITH
+RESONANCE shapes each voice's acoustic path. Ambient sound follows the
+viewed biome and does not switch at every small boundary crossing. This
+build still uses NOEMA's existing Android graphics backend; feeding
+EIDOLITH biome fields to the terrain shader is not a Vulkan cutover.

@@ -1,3 +1,7 @@
+#[cfg(any(target_os = "android", test))]
+mod adaptation;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod engine_field;
 #[cfg(target_os = "android")]
 pub(crate) mod forage_view;
 mod habitat;

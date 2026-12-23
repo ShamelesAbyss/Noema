@@ -942,6 +942,8 @@ async fn run_application(
     let mut shown_tactic_revision = None;
     #[cfg(target_os = "android")]
     let mut biosphere_mixer = biosphere_audio::Mixer::default();
+    #[cfg(target_os = "android")]
+    let mut wilds_bed = biosphere_audio::WildsBed::default();
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = world_mode.then(aetherium::Terrain::new);
     let atlas = aetherium::Atlas::new(aetherium);
@@ -2320,7 +2322,9 @@ async fn run_application(
         if journal_was_open {
             if let Some(at) = touch_frame.world_tap.and_then(|tap| {
                 biosphere.as_ref().and_then(|state| {
-                    android_panels::journal_target(state, Vec2::new(sw, sh), aetherium, tap)
+                    android_panels::journal_target(state, Vec2::new(sw, sh), tap, |at| {
+                        state.engine_sample(at).biome
+                    })
                 })
             }) {
                 navigation.center_observation(at);
@@ -2532,7 +2536,7 @@ async fn run_application(
             }
             #[cfg(target_os = "android")]
             if let Some(state) = biosphere.as_ref() {
-                state.prepare(ecology, &crawlers);
+                state.prepare(ecology);
             }
             #[cfg(target_os = "android")]
             let ecology_dt = if biosphere.is_some() && biosphere_paused {
@@ -2561,8 +2565,26 @@ async fn run_application(
             );
             for event in ecology.events() {
                 #[cfg(target_os = "android")]
-                if biosphere.is_some() && event.kind == aetherium::watch_ecology::EventKind::Fed {
-                    continue; // Play only after Wilds commits the real stock withdrawal.
+                if biosphere.is_some() {
+                    if event.kind == aetherium::watch_ecology::EventKind::Chorus {
+                        let caller = crawlers.iter().find(|c| c.voice_id() == event.actor);
+                        let peer = event
+                            .peer
+                            .and_then(|id| crawlers.iter().find(|c| c.voice_id() == id));
+                        if let (Some(caller), Some(peer)) = (caller, peer) {
+                            biosphere_mixer.play_chorus(
+                                &audio,
+                                (aetherium, &shelters),
+                                cam_target,
+                                Vec2::new(camera_half_w, camera_half_w * sh / sw.max(1.)),
+                                [
+                                    (&caller.genome, caller.head_pos()),
+                                    (&peer.genome, peer.head_pos()),
+                                ],
+                            );
+                        }
+                    }
+                    continue; // Live forage/hunt/hatch cues use the shared resource event queue.
                 }
                 aetherium::watch_session::sound(
                     event,
@@ -2581,13 +2603,7 @@ async fn run_application(
         {
             if !biosphere_paused {
                 let followed = crawlers.get(focal_idx).map(|c| c.genome.seed);
-                state.advance(
-                    dt * biosphere_speed,
-                    ecology,
-                    &mut crawlers,
-                    aetherium,
-                    &shelters,
-                );
+                state.advance(dt * biosphere_speed, &mut crawlers, aetherium, &shelters);
                 biosphere_mixer.play_frame(
                     &audio,
                     (aetherium, &shelters),
@@ -2744,7 +2760,11 @@ async fn run_application(
                             crawler.express_biosphere_instinct(plan.readout);
                         }
                     }
-                    let survival_goal = tactic.and_then(|plan| plan.goal);
+                    let survival_goal = tactic.and_then(|plan| plan.goal).or_else(|| {
+                        biosphere
+                            .as_ref()
+                            .and_then(|state| state.courtship_goal(crawler.genome.seed))
+                    });
                     crawler.biosphere_waypoint(survival_goal);
                     if survival_goal.is_none() {
                         if let Some(target) =
@@ -2998,6 +3018,24 @@ async fn run_application(
                 region_sound = region_sound::RegionSound::default();
                 None
             };
+            #[cfg(target_os = "android")]
+            let palette = if let Some(state) = biosphere.as_ref() {
+                if settings.garden.region_music {
+                    wilds_bed
+                        .update(
+                            state.engine_sample(cam_target).biome,
+                            (aetherium, &shelters),
+                            cam_target,
+                            world_memory.clock,
+                            dt,
+                        )
+                        .map(|palette| palette.with_preferences(settings.garden))
+                } else {
+                    None
+                }
+            } else {
+                palette
+            };
             audio.update_region_score(palette);
         } else {
             region_sound = region_sound::RegionSound::default();
@@ -3112,6 +3150,10 @@ async fn run_application(
         if world_mode {
             if let Some(t) = &terrain {
                 let detailed = settings.quality != persistence::QualityPreset::Low;
+                #[cfg(target_os = "android")]
+                if let Some(state) = biosphere.as_ref() {
+                    t.prepare_wilds_palette(aetherium.seed, || state.palette_atlas());
+                }
                 if living_jar {
                     t.draw_living(aetherium, &shelters, view, world_memory.clock, detailed);
                 } else {
@@ -3126,9 +3168,13 @@ async fn run_application(
             if let Some(ecology) = &watch {
                 #[cfg(target_os = "android")]
                 if let Some(state) = &biosphere {
-                    biosphere::forage_view::draw(view, aetherium, ecology.sites(), |at| {
-                        state.climate(at)
-                    });
+                    biosphere::forage_view::draw(
+                        view,
+                        aetherium,
+                        ecology.sites(),
+                        |at| state.climate(at),
+                        |at| state.engine_sample(at),
+                    );
                     watch_display.draw_world(view, &[], world_memory.clock);
                 } else {
                     watch_display.draw_world(view, ecology.sites(), world_memory.clock);
@@ -3220,6 +3266,7 @@ async fn run_application(
                     cam_target,
                     biosphere_paused,
                     biosphere_speed,
+                    state.engine_sample(cam_target).biome,
                 );
                 if !biosphere_journal {
                     android_panels::field_behavior(
@@ -3473,7 +3520,9 @@ async fn run_application(
         #[cfg(target_os = "android")]
         if biosphere_journal {
             if let Some(state) = biosphere.as_ref() {
-                android_panels::journal(state, Vec2::new(sw, sh), aetherium);
+                android_panels::journal(state, Vec2::new(sw, sh), |at| {
+                    state.engine_sample(at).biome
+                });
             }
         }
         if show_chart {

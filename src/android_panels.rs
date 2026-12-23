@@ -1,9 +1,11 @@
 //! Readable native Android surfaces. The world continues behind the specimen view.
 use crate::{
-    audio::SoundEngine, biosphere::life::TacticMode, creature::Crawler, persistence::AppSettings,
+    audio::SoundEngine,
+    biosphere::{engine_field::BiomeKind, life::TacticMode},
+    creature::Crawler,
+    persistence::AppSettings,
 };
 use macroquad::prelude::*;
-use noema_core::aetherium::{Region, World};
 
 const INK: Color = Color::new(0.94, 0.96, 1., 1.);
 const QUIET: Color = Color::new(0.67, 0.77, 0.87, 1.);
@@ -110,6 +112,10 @@ pub(crate) fn inspect(
             let (parents, children) = biosphere
                 .expect("the same active Biosphere")
                 .descendants(crawler.genome.seed);
+            let fit = biosphere
+                .and_then(|bio| bio.local_fit(crawler.genome.seed))
+                .unwrap_or(0.);
+            let line = format!("Gen {} · Fit {:+.0}", crawler.genome.generation, fit * 100.);
             let family = parents.map_or_else(
                 || format!("Founder   /   {children} offspring"),
                 |p| {
@@ -120,7 +126,7 @@ pub(crate) fn inspect(
                     )
                 },
             );
-            text_fit(&family, x, r.y + 101., w, 15, QUIET);
+            text_fit(&format!("{line} · {family}"), x, r.y + 101., w, 15, QUIET);
         }
     }
     if let Some(tactic) = optic {
@@ -164,23 +170,37 @@ pub(crate) fn habitat(
     scene: Vec2,
     paused: bool,
     speed: f32,
+    biome: BiomeKind,
 ) {
     let sample = state.climate(scene);
-    let label = state.phase_label(scene);
-    let ending = if paused {
-        "Paused".to_string()
+    let phase = state.phase_label(scene);
+    let mode = if paused {
+        "Paused"
+    } else if speed > 1. {
+        "Ecology 4×"
     } else {
-        format!("Ecology {speed:.0}×")
+        "Ecology 1×"
     };
-    let local = format!(
-        "{label} · {:.0}% moisture · {} alive · {ending}",
-        f32::from(sample.moisture) / 40.96,
-        state.population()
-    );
-    let w = (view.x - 24.).min(405.);
+    let local = if biome == BiomeKind::OpenWater {
+        format!("{phase} · open water · {mode}")
+    } else {
+        format!(
+            "{phase} · forage {:.0}% of stock scale · {mode}",
+            f32::from(sample.producer) / 40.96,
+        )
+    };
+    let w = (view.x - 24.).clamp(1., 405.);
     let y = if view.y < 360. { 77. } else { 83. };
-    draw_rectangle(12., y, w, 29., Color::from_rgba(12, 19, 32, 235));
-    text_fit(&local, 21., y + 19., w - 18., 16, EDGE);
+    draw_rectangle(12., y, w, 43., Color::from_rgba(12, 19, 32, 235));
+    text_fit(
+        &format!("{} · {} alive world-wide", biome.name(), state.population()),
+        21.,
+        y + 18.,
+        w - 18.,
+        16,
+        EDGE,
+    );
+    text_fit(&local, 21., y + 35., w - 18., 14, QUIET);
 }
 
 #[derive(Clone, Copy)]
@@ -198,7 +218,7 @@ fn field_marker(id: u64, mode: TacticMode, anchor: Vec2, view: Vec2) -> Option<B
     if !anchor.is_finite()
         || anchor.x < 26.
         || anchor.x > view.x - 26.
-        || anchor.y < 151.
+        || anchor.y < 168.
         || anchor.y > view.y - 66.
     {
         return None;
@@ -304,29 +324,40 @@ mod field_marker_tests {
     }
 }
 
+const BIOMES: [BiomeKind; 11] = [
+    BiomeKind::OpenWater,
+    BiomeKind::Reedbank,
+    BiomeKind::PearlFen,
+    BiomeKind::LanternCanopy,
+    BiomeKind::Sporewood,
+    BiomeKind::GlassMeadow,
+    BiomeKind::PrismBarrens,
+    BiomeKind::BasaltWastes,
+    BiomeKind::EmberSteppe,
+    BiomeKind::FrostScree,
+    BiomeKind::TwilightHeath,
+];
+const JOURNAL_CARDS: usize = BIOMES.len() + 1;
+
 /// Paint and input share this model so panels stay usable on both Fold screens.
 struct JournalLayout {
     panel: Rect,
-    cards: [Rect; 6],
+    cards: [Rect; JOURNAL_CARDS],
     notes_start: f32,
     note_count: usize,
 }
 
 impl JournalLayout {
     fn new(panel: Rect) -> Self {
-        // Six equal cards: five habitat surveys and the latest activity.
-        // Three columns fit landscape; narrower portrait uses two.
-        let columns = if panel.w >= 485. || panel.h < 245. {
-            3
-        } else {
-            2
-        };
-        let rows = 6 / columns;
-        let gap = 6.;
+        let columns = if panel.w >= 480. { 4 } else { 3 };
+        let rows = JOURNAL_CARDS.div_ceil(columns);
+        let gap = 5.;
         let inner = (panel.w - 24.).max(1.);
         let card_w = ((inner - gap * (columns - 1) as f32) / columns as f32).max(1.);
-        let top = if panel.h >= 220. { 52. } else { 34. };
-        let card_h = ((panel.h - top - 27. - gap * (rows - 1) as f32) / rows as f32).clamp(1., 46.);
+        let top = if panel.h >= 250. { 51. } else { 32. };
+        let floor = if panel.h >= 225. { 49. } else { 14. };
+        let card_h =
+            ((panel.h - top - floor - gap * (rows - 1) as f32) / rows as f32).clamp(1., 46.);
         let cards = std::array::from_fn(|i| {
             Rect::new(
                 panel.x + 12. + (i % columns) as f32 * (card_w + gap),
@@ -335,7 +366,7 @@ impl JournalLayout {
                 card_h,
             )
         });
-        let notes_start = cards[5].bottom() + 18.;
+        let notes_start = cards[JOURNAL_CARDS - 1].bottom() + 18.;
         let note_count = ((panel.bottom() - notes_start - 7.) / 23.).floor().max(0.) as usize;
         Self {
             panel,
@@ -346,43 +377,24 @@ impl JournalLayout {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct HabitatCard {
     count: usize,
     target: Option<Vec2>,
-    distance: f32,
 }
 
-fn survey(world: World, residents: impl Iterator<Item = Vec2>) -> [HabitatCard; 5] {
-    let mut census = [HabitatCard {
-        count: 0,
-        target: None,
-        distance: f32::INFINITY,
-    }; 5];
-    for at in residents {
-        if !at.is_finite() {
-            continue;
-        }
-        let core = noema_core::Vec2::new(at.x, at.y);
-        let region = if world.water_ratio(core) <= 1.34 {
-            Region::River
-        } else {
-            world.region(core)
-        };
-        let index = match region {
-            Region::Forest => 0,
-            Region::River => 1,
-            Region::Grove => 2,
-            Region::Expanse => 3,
-            Region::Cathedral => 4,
-        };
-        let anchor = world.landmark(region);
-        let distance = at.distance_squared(vec2(anchor.x, anchor.y));
-        let entry = &mut census[index];
-        entry.count += 1;
-        if distance < entry.distance {
-            entry.distance = distance;
-            entry.target = Some(at);
+fn survey(
+    residents: impl Iterator<Item = Vec2>,
+    classify: impl Fn(Vec2) -> BiomeKind,
+) -> [HabitatCard; BIOMES.len()] {
+    let mut census = [HabitatCard::default(); BIOMES.len()];
+    for at in residents.filter(|at| at.is_finite()) {
+        // Don't depend on enum discriminants for the visible control order.
+        let biome = classify(at);
+        if let Some(index) = BIOMES.iter().position(|&choice| choice == biome) {
+            let entry = &mut census[index];
+            entry.count += 1;
+            entry.target.get_or_insert(at);
         }
     }
     census
@@ -393,28 +405,32 @@ fn survey(world: World, residents: impl Iterator<Item = Vec2>) -> [HabitatCard; 
 pub(crate) fn journal_target(
     state: &crate::biosphere::runtime::Runtime,
     view: Vec2,
-    world: World,
     point: Vec2,
+    classify: impl Fn(Vec2) -> BiomeKind,
 ) -> Option<Vec2> {
     let layout = JournalLayout::new(surface_bounds(view));
     let index = layout.cards.iter().position(|card| card.contains(point))?;
-    if index == 5 {
+    if index == BIOMES.len() {
         state.activity_focus().filter(|at| at.is_finite())
     } else {
-        survey(world, state.resident_positions())[index].target
+        survey(state.resident_positions(), classify)[index].target
     }
 }
 
-pub(crate) fn journal(state: &crate::biosphere::runtime::Runtime, view: Vec2, world: World) {
+pub(crate) fn journal(
+    state: &crate::biosphere::runtime::Runtime,
+    view: Vec2,
+    classify: impl Fn(Vec2) -> BiomeKind,
+) {
     let layout = JournalLayout::new(surface(view));
     let r = layout.panel;
     let x = r.x + 12.;
     let w = (r.w - 24.).max(1.);
-    let subtitle = r.h >= 220.;
+    let subtitle = r.h >= 250.;
     text_fit("WORLD JOURNAL", x, r.y + 24., w, 23, EDGE);
     if subtitle {
         text_fit(
-            "Habitat census · Tap a populated habitat to watch",
+            "Biome census · Tap an inhabited tile to visit",
             x,
             r.y + 43.,
             w,
@@ -422,10 +438,10 @@ pub(crate) fn journal(state: &crate::biosphere::runtime::Runtime, view: Vec2, wo
             QUIET,
         );
     }
-    let census = survey(world, state.resident_positions());
+    let census = survey(state.resident_positions(), classify);
     let action = state.activity_focus().is_some_and(|at| at.is_finite());
     for (i, card) in layout.cards.into_iter().enumerate() {
-        let (title, enabled) = match Region::ALL.get(i) {
+        let (title, enabled) = match BIOMES.get(i) {
             Some(region) => (region.name(), census[i].target.is_some()),
             None => ("Latest activity", action),
         };
@@ -526,20 +542,22 @@ mod journal_tests {
     }
 
     #[test]
-    fn census_counts_only_observed_positions_and_selects_a_real_resident() {
-        let world = World::living(41);
-        let a = world.landmark(Region::Grove);
-        let near = vec2(a.x, a.y);
-        assert_eq!(world.region(a), Region::Grove);
-        let b = world.landmark(Region::Forest);
-        let other = vec2(b.x, b.y);
-        assert_eq!(world.region(b), Region::Forest);
+    fn census_uses_engine_biome_and_can_only_visit_current_resident_positions() {
+        let near = vec2(5., 3.);
+        let other = vec2(-8., 3.);
         let invalid = vec2(f32::NAN, 0.);
-        let census = survey(world, [near, other, invalid].into_iter());
+        let census = survey([near, other, invalid].into_iter(), |point| {
+            if point.x < 0. {
+                BiomeKind::Sporewood
+            } else {
+                BiomeKind::GlassMeadow
+            }
+        });
+        let idx = |biome| BIOMES.iter().position(|&value| value == biome).unwrap();
         assert_eq!(census.iter().map(|row| row.count).sum::<usize>(), 2);
-        assert_eq!(census[2].target, Some(near));
-        assert_eq!(census[0].target, Some(other));
-        assert_eq!(census[1].target, None);
+        assert_eq!(census[idx(BiomeKind::GlassMeadow)].target, Some(near));
+        assert_eq!(census[idx(BiomeKind::Sporewood)].target, Some(other));
+        assert_eq!(census[idx(BiomeKind::OpenWater)].target, None);
     }
 }
 

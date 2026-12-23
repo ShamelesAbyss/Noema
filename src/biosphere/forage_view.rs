@@ -1,10 +1,13 @@
 //! Android forage rendering, sampled from the live Habitat resource grid.
 //! A bed's crown follows producer stock; dampness affects tint, never quantity.
-use super::habitat::{HabitatSample, SIDE, STOCK_MAX};
+use super::{
+    engine_field::{FieldSample, PlantKind},
+    habitat::{HabitatSample, SIDE, STOCK_MAX},
+};
 use crate::{aetherium::watch_ecology::SiteState, visual::View};
 use macroquad::prelude::*;
 use noema_core::{
-    aetherium::{Region, World, RADIUS},
+    aetherium::{World, RADIUS},
     SplitMix64,
 };
 
@@ -109,31 +112,24 @@ fn stock_fraction(available: u16) -> f32 {
     f32::from(available.min(STOCK_MAX)) / f32::from(STOCK_MAX)
 }
 
-fn pigments(world: World, at: Vec2) -> ([f32; 3], [f32; 3]) {
-    let position = core(at);
-    let edge = world.water_ratio(position) < 1.35;
-    if edge {
-        return ([0.26, 0.65, 0.58], [0.62, 0.94, 0.83]);
-    }
-    match world.region(position) {
-        Region::Forest => ([0.29, 0.64, 0.43], [0.64, 0.90, 0.61]),
-        Region::River => ([0.26, 0.65, 0.58], [0.62, 0.94, 0.83]),
-        Region::Grove => ([0.53, 0.61, 0.27], [0.89, 0.94, 0.62]),
-        Region::Expanse => ([0.57, 0.55, 0.36], [0.91, 0.78, 0.55]),
-        Region::Cathedral => ([0.49, 0.48, 0.66], [0.87, 0.75, 0.99]),
-    }
+fn pigments(palette: [u8; 3]) -> ([f32; 3], [f32; 3]) {
+    let rgb = palette.map(|channel| f32::from(channel) / 255.);
+    (rgb.map(|v| v * 0.76), rgb.map(|v| v * 0.51 + 0.49))
 }
 
 fn hue(rgb: [f32; 3], alpha: f32) -> Color {
     Color::new(rgb[0], rgb[1], rgb[2], alpha)
 }
 
-fn bed(view: View, world: World, at: Vec2, sample: HabitatSample, hash: u64, clearing: bool) {
+fn bed(view: View, at: Vec2, sample: HabitatSample, style: FieldSample, hash: u64, clearing: bool) {
+    if style.plant == PlantKind::None {
+        return;
+    }
     let fullness = stock_fraction(sample.producer);
     let shape = fullness.sqrt();
     let moisture = stock_fraction(sample.moisture);
     let radius = if clearing { 41. } else { 22. };
-    let (stalk, blossom) = pigments(world, at);
+    let (stalk, blossom) = pigments(style.palette);
     if view.scale * radius < 6. {
         if view.scale > 0.05 {
             draw_circle(
@@ -176,27 +172,70 @@ fn bed(view: View, world: World, at: Vec2, sample: HabitatSample, hash: u64, cle
         let wing = vec2(-dy, dx);
         let base = at + axis * radius * 0.15;
         let stem = radius * (0.33 + amount * 0.65);
+        let thickness = (radius * (0.018 + amount * 0.025)).max(1. / view.scale);
         let tip = base + axis * stem + wing * (stem * 0.16);
-        let body = base + axis * stem * 0.48;
-        let breadth = radius * (0.040 + amount * 0.097);
-        draw_triangle(
-            base,
-            body - wing * breadth,
-            tip,
-            hue(stalk, 0.39 + amount * 0.35),
-        );
-        draw_triangle(
-            base,
-            tip,
-            body + wing * breadth,
-            hue(stalk, 0.33 + amount * 0.26),
-        );
-        draw_circle(
-            tip.x,
-            tip.y,
-            (radius * (0.047 + amount * 0.027)).max(1.15 / view.scale),
-            hue(blossom, 0.35 + amount * 0.55),
-        );
+        let light = hue(blossom, 0.35 + amount * 0.55);
+        let body = hue(stalk, 0.34 + amount * 0.40);
+        match style.plant {
+            PlantKind::None => (),
+            PlantKind::Reed => {
+                let seed_head = tip + axis * radius * 0.07;
+                draw_line(base.x, base.y, tip.x, tip.y, thickness, body);
+                draw_line(
+                    tip.x,
+                    tip.y,
+                    seed_head.x,
+                    seed_head.y,
+                    thickness * 2.1,
+                    light,
+                );
+            }
+            PlantKind::Fern => {
+                draw_line(base.x, base.y, tip.x, tip.y, thickness, body);
+                for k in 1..=3 {
+                    let middle = base.lerp(tip, k as f32 * 0.24);
+                    let spread = radius * (0.23 - k as f32 * 0.044) * amount;
+                    let next = middle + axis * stem * 0.18;
+                    draw_triangle(middle, next, middle + wing * spread, body);
+                    draw_triangle(middle, middle - wing * spread, next, body);
+                }
+            }
+            PlantKind::Moss => {
+                let p = base + axis * stem * 0.52;
+                draw_circle(p.x, p.y, radius * (0.08 + amount * 0.16), body);
+                let bead = p + wing * radius * 0.07;
+                draw_circle(bead.x, bead.y, thickness * 1.3, light);
+            }
+            PlantKind::Fungus => {
+                let cap = base.lerp(tip, 0.77);
+                draw_line(base.x, base.y, cap.x, cap.y, thickness, body);
+                draw_circle(cap.x, cap.y, radius * (0.09 + amount * 0.09), light);
+                draw_circle(cap.x, cap.y, thickness, hue(blossom, 0.85));
+            }
+            PlantKind::Grass | PlantKind::Succulent => {
+                let middle = base + axis * stem * 0.45;
+                let spread = if style.plant == PlantKind::Grass {
+                    0.058
+                } else {
+                    0.17
+                };
+                let width = radius * (0.03 + amount * spread);
+                draw_triangle(base, middle - wing * width, tip, body);
+                draw_triangle(base, tip, middle + wing * width, light);
+            }
+            PlantKind::Lichen => {
+                let rim = base + axis * stem * 0.56;
+                draw_poly(
+                    rim.x,
+                    rim.y,
+                    5,
+                    radius * (0.05 + amount * 0.19),
+                    angle.to_degrees(),
+                    body,
+                );
+                draw_circle(rim.x, rim.y, thickness, light);
+            }
+        }
     }
 }
 
@@ -209,6 +248,7 @@ pub(crate) fn draw(
     world: World,
     clearings: &[SiteState],
     sample: impl Fn(Vec2) -> HabitatSample,
+    style: impl Fn(Vec2) -> FieldSample,
 ) {
     let Some(survey) = Survey::visible(view) else {
         return;
@@ -224,7 +264,7 @@ pub(crate) fn draw(
         let cell = Cell::at(at);
         if view.around(at, PATCH_PAD) && !occupied[cell.y][cell.x] {
             occupied[cell.y][cell.x] = true;
-            bed(view, world, at, sample(at), cell.hash(world.seed), true);
+            bed(view, at, sample(at), style(at), cell.hash(world.seed), true);
         }
     }
     for cell in survey.cells() {
@@ -234,7 +274,14 @@ pub(crate) fn draw(
         let Some(at) = paint_position(cell, world).filter(|&p| view.around(p, PATCH_PAD)) else {
             continue;
         };
-        bed(view, world, at, sample(at), cell.hash(world.seed), false);
+        bed(
+            view,
+            at,
+            sample(at),
+            style(at),
+            cell.hash(world.seed),
+            false,
+        );
     }
 }
 

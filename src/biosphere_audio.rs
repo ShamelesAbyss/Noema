@@ -1,10 +1,15 @@
 //! Audible, actual Wilds events through the existing routed native stream and
 //! EIDOLITH RESONANCE. This is a small event mixer, not another audio device.
-use crate::audio::{NodeSoundKind, SoundEngine};
+use crate::{
+    aeterna_audio::Weather,
+    audio::{NodeSoundKind, SoundEngine},
+    biosphere::engine_field::BiomeKind,
+    region_sound::Palette,
+};
 use macroquad::prelude::*;
 use noema_core::{
     aetherium::{shelter::Shelters, World},
-    genome::SonicGenome,
+    genome::{Genome, SonicGenome},
 };
 
 const AUDIBLE_RADIUS: f32 = 440.;
@@ -54,6 +59,7 @@ pub(crate) struct Pulse {
 pub(crate) struct Mixer {
     global_gap: f32,
     lane_gap: [f32; 4],
+    chorus_gap: f32,
 }
 
 struct Audible {
@@ -99,6 +105,7 @@ impl Mixer {
         } else {
             0.
         };
+        self.chorus_gap = (self.chorus_gap - dt).max(0.);
         self.global_gap = (self.global_gap - dt).max(0.);
         for gap in &mut self.lane_gap {
             *gap = (*gap - dt).max(0.);
@@ -165,6 +172,157 @@ impl Mixer {
             );
         }
     }
+
+    /// Real adjacent voices retain their notes, time offsets and DNA timbre;
+    /// two independent RESONANCE samples shape each exactly once.
+    pub(crate) fn play_chorus(
+        &mut self,
+        audio: &SoundEngine,
+        habitat: (World, &Shelters),
+        center: Vec2,
+        half_view: Vec2,
+        speakers: [(&Genome, Vec2); 2],
+    ) {
+        if self.chorus_gap > 0. || self.global_gap > 0. || !audio.output_available() {
+            return;
+        }
+        let Some(a) = chorus_position(center, half_view, speakers[0].1) else {
+            return;
+        };
+        let Some(b) = chorus_position(center, half_view, speakers[1].1) else {
+            return;
+        };
+        let to_core = |p: Vec2| noema_core::Vec2::new(p.x, p.y);
+        let path = |p| {
+            crate::terrain_acoustics::waystone_path(
+                habitat.0,
+                habitat.1,
+                to_core(p),
+                to_core(center),
+            )
+        };
+        let (Some(a_path), Some(b_path)) = (path(speakers[0].1), path(speakers[1].1)) else {
+            return;
+        };
+        let [first, second] = speakers;
+        if audio.encounter_spatial(
+            [(first.0, a.0, a_path), (second.0, b.0, b_path)],
+            0.48 * a.1.min(b.1),
+        ) {
+            self.chorus_gap = 1.45;
+            self.global_gap = GLOBAL_GAP;
+        }
+    }
+}
+
+fn chorus_position(center: Vec2, view: Vec2, at: Vec2) -> Option<(f32, f32)> {
+    if !center.is_finite() || !view.is_finite() || !at.is_finite() || view.min_element() <= 0. {
+        return None;
+    }
+    let offset = at - center;
+    let normalized = offset / view;
+    let distance = offset.length();
+    if normalized.abs().max_element() > 1. || distance >= AUDIBLE_RADIUS {
+        return None;
+    }
+    Some((
+        normalized.x.clamp(-0.95, 0.95),
+        (1. - distance / AUDIBLE_RADIUS).clamp(0., 1.),
+    ))
+}
+
+#[derive(Default)]
+pub(crate) struct WildsBed {
+    playing: Option<BiomeKind>,
+    candidate: Option<(BiomeKind, f32)>,
+    enclosure: f32,
+    target_enclosure: f32,
+    since_probe: f32,
+    night: bool,
+    water: bool,
+}
+
+impl WildsBed {
+    fn stable_biome(&mut self, biome: BiomeKind, dt: f32) -> Option<BiomeKind> {
+        const DWELL: f32 = 0.88;
+        if self.playing == Some(biome) {
+            self.candidate = None;
+        } else {
+            if let Some((_, dwell)) = self.candidate.as_mut().filter(|(kind, _)| *kind == biome) {
+                *dwell += dt;
+                if *dwell >= DWELL {
+                    self.playing = Some(biome);
+                    self.candidate = None;
+                }
+            } else {
+                self.candidate = Some((biome, dt));
+            }
+        }
+        self.playing
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        biome: BiomeKind,
+        habitat: (World, &Shelters),
+        center: Vec2,
+        world_clock: f32,
+        dt: f32,
+    ) -> Option<Palette> {
+        if !center.is_finite() || !world_clock.is_finite() || !dt.is_finite() {
+            return None;
+        }
+        let dt = dt.clamp(0., 0.125);
+        let mut palette = biome_palette(self.stable_biome(biome, dt)?);
+        let (world, shelters) = habitat;
+        let listener = noema_core::Vec2::new(center.x, center.y);
+        self.since_probe += dt;
+        if self.since_probe >= 0.25 {
+            self.since_probe -= 0.25;
+            self.target_enclosure =
+                crate::terrain_acoustics::waystone_path(world, shelters, listener, listener)
+                    .map_or(0., |path| path.enclosure);
+            // Same river/lakes used by terrain and creature movement, with
+            // hysteresis at waterline and twilight boundaries.
+            self.water = world.water_ratio(listener) <= if self.water { 1.16 } else { 0.86 };
+            self.night = world.illumination(world_clock) < if self.night { 0.37 } else { 0.23 };
+        }
+        self.enclosure += (self.target_enclosure - self.enclosure) * dt * 2.4;
+        palette.gain *= 1. - 0.18 * self.enclosure;
+        palette.weather = if self.water {
+            Weather::Rain
+        } else if self.night {
+            Weather::Night
+        } else {
+            palette.weather
+        };
+        Some(palette)
+    }
+}
+
+fn biome_palette(biome: BiomeKind) -> Palette {
+    // The synth has three established musical modes and four procedural
+    // textures. Biomes select combinations rather than retriggering clips.
+    use BiomeKind::*;
+    let (cue, gain, weather) = match biome {
+        OpenWater => (1, 0.18, Weather::Rain),
+        Reedbank => (0, 0.14, Weather::Rain),
+        PearlFen => (2, 0.12, Weather::Rain),
+        LanternCanopy => (0, 0.14, Weather::Garden),
+        Sporewood => (2, 0.10, Weather::Night),
+        GlassMeadow => (1, 0.11, Weather::Garden),
+        PrismBarrens => (2, 0.08, Weather::Wind),
+        BasaltWastes => (1, 0.07, Weather::Night),
+        EmberSteppe => (0, 0.08, Weather::Wind),
+        FrostScree => (1, 0.068, Weather::Wind),
+        TwilightHeath => (0, 0.091, Weather::Night),
+    };
+    Palette {
+        cue,
+        nature: true,
+        gain,
+        weather,
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +356,26 @@ mod tests {
         let farther = audibility(pulse(Kind::Strike, vec2(-150., 0.), 0.9), center, view).unwrap();
         assert!(close.intensity > farther.intensity);
         assert!(close.pan > 0. && farther.pan < 0.);
+    }
+
+    #[test]
+    fn score_does_not_restart_when_panning_repeatedly_at_a_biome_edge() {
+        let mut bed = WildsBed::default();
+        let a = BiomeKind::LanternCanopy;
+        let b = BiomeKind::Reedbank;
+        for _ in 0..10 {
+            bed.stable_biome(a, 0.1);
+        }
+        assert_eq!(bed.playing, Some(a));
+        for _ in 0..20 {
+            assert_eq!(bed.stable_biome(b, 0.35), Some(a));
+            assert_eq!(bed.stable_biome(a, 0.03), Some(a));
+        }
+        for _ in 0..9 {
+            bed.stable_biome(b, 0.1);
+        }
+        assert_eq!(bed.playing, Some(b));
+        assert_ne!(biome_palette(a).weather, biome_palette(b).weather);
     }
 
     #[test]

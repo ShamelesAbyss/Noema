@@ -124,14 +124,23 @@ void main() {
 pub struct Terrain {
     material: Option<Material>,
     atlas_seed: std::cell::Cell<Option<u64>>,
+    #[cfg(target_os = "android")]
+    wilds_palette_seed: std::cell::Cell<Option<u64>>,
     atlas_job: std::cell::RefCell<eidolith_atlas::Preparation>,
 }
 impl Terrain {
     pub fn new() -> Self {
+        #[cfg(target_os = "android")]
+        let fragment = concat!(
+            "#define NOEMA_WILDS_TEXTURE\n",
+            include_str!("aetherium/terrain.glsl")
+        );
+        #[cfg(not(target_os = "android"))]
+        let fragment = include_str!("aetherium/terrain.glsl");
         let mat = load_material(
             ShaderSource::Glsl {
                 vertex: VERTEX,
-                fragment: include_str!("aetherium/terrain.glsl"),
+                fragment,
             },
             MaterialParams {
                 uniforms: vec![
@@ -144,8 +153,14 @@ impl Terrain {
                     UniformDesc::new("LakeB", UniformType::Float4),
                     UniformDesc::new("HabitatNorth", UniformType::Float4),
                     UniformDesc::new("HabitatSouth", UniformType::Float4),
+                    #[cfg(target_os = "android")]
+                    UniformDesc::new("WildsPaletteReady", UniformType::Float1),
                 ],
-                textures: vec!["EngineAtlas".into()],
+                textures: vec![
+                    "EngineAtlas".into(),
+                    #[cfg(target_os = "android")]
+                    "WildsPalette".into(),
+                ],
                 ..Default::default()
             },
         )
@@ -154,9 +169,24 @@ impl Terrain {
         Self {
             material: mat,
             atlas_seed: std::cell::Cell::new(None),
+            #[cfg(target_os = "android")]
+            wilds_palette_seed: std::cell::Cell::new(None),
             atlas_job: Default::default(),
         }
     }
+    #[cfg(target_os = "android")]
+    pub(crate) fn prepare_wilds_palette(&self, seed: u64, pixels: impl FnOnce() -> Vec<u8>) {
+        if self.wilds_palette_seed.get() != Some(seed) {
+            if let Some(material) = &self.material {
+                let edge = crate::biosphere::engine_field::SIDE as u16;
+                let texture = Texture2D::from_rgba8(edge, edge, &pixels());
+                texture.set_filter(FilterMode::Linear);
+                material.set_texture("WildsPalette", texture);
+                self.wilds_palette_seed.set(Some(seed));
+            }
+        }
+    }
+
     pub(crate) fn shader_ready(&self) -> bool {
         self.material.is_some()
     }
@@ -221,6 +251,15 @@ impl Terrain {
                 ),
             );
             mat.set_uniform("JarIdentity", identity);
+            #[cfg(target_os = "android")]
+            mat.set_uniform(
+                "WildsPaletteReady",
+                if identity.x > 0. && self.wilds_palette_seed.get() == Some(world.seed) {
+                    1.
+                } else {
+                    0.
+                },
+            );
             let ([a, b, c, d], [base, swell]) = world.channel_profile();
             let [forest, grove, expanse, cathedral] = world.habitat_anchors();
             mat.set_uniform("Channel", vec4(a, b, c, d));
