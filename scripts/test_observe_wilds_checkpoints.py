@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from observe_wilds_checkpoints import summarize
+from observe_wilds_checkpoints import summarize, verify_resume
 
 
 def fixture(elapsed, positions, *, seed=41, child=False):
@@ -75,6 +75,28 @@ class ObservationTests(unittest.TestCase):
         checkpoint["state"]["profiles"].pop()
         with self.assertRaisesRegex(ValueError, "roster"):
             summarize([self.write("corrupt", checkpoint)])
+
+    def test_resume_preserves_lineage_and_continues_clock(self):
+        def snapshot(elapsed, parents):
+            envelope = fixture(elapsed, self.positions, child=True)
+            life = json.loads(envelope["state"]["life"])
+            for record in life["records"]:
+                record["born_at"] = 12 if record["parents"] else 0
+                record["genome"] = {"seed": record["id"]}
+            life["records"][0]["death"] = 20
+            life["records"][-1]["parents"] = parents
+            envelope["state"]["life"] = json.dumps(life)
+            return envelope
+
+        first = self.write("before-restart", snapshot(24, [2, 3]))
+        second = self.write("after-restart", snapshot(36, [2, 3]))
+        self.assertEqual(verify_resume(first, second)["retained_descendant_records"], 1)
+        self.assertEqual(verify_resume(first, second)["retained_records"], 33)
+        changed = self.write("changed-parents", snapshot(36, [2, 4]))
+        with self.assertRaisesRegex(ValueError, "changed ancestry"):
+            verify_resume(first, changed)
+        with self.assertRaisesRegex(ValueError, "advancing"):
+            verify_resume(first, first)
 
 
 if __name__ == "__main__":

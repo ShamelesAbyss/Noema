@@ -159,6 +159,14 @@ struct Checkpoint {
     mating: Vec<Pair>,
 }
 
+/// Census of this world's active records, not a count of births in its history.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LivingLineages {
+    pub(crate) founders: usize,
+    pub(crate) descendants: usize,
+    pub(crate) highest_descendant_generation: Option<u32>,
+}
+
 pub(crate) struct Life {
     state: Checkpoint,
     events: Vec<Event>,
@@ -262,6 +270,24 @@ impl Life {
 
     pub(crate) fn active_records(&self) -> impl Iterator<Item = &Record> + '_ {
         self.alive.iter().map(|&i| &self.state.records[i])
+    }
+
+    pub(crate) fn living_lineages(&self) -> LivingLineages {
+        let mut descendants = 0;
+        let mut highest_descendant_generation = None;
+        for record in self
+            .active_records()
+            .filter(|record| record.parents.is_some())
+        {
+            descendants += 1;
+            highest_descendant_generation =
+                highest_descendant_generation.max(Some(record.genome.generation));
+        }
+        LivingLineages {
+            founders: self.alive_count() - descendants,
+            descendants,
+            highest_descendant_generation,
+        }
     }
 
     pub(crate) fn record(&self, id: u64) -> Option<&Record> {
@@ -1271,8 +1297,46 @@ mod tests {
             next.parents.unwrap(),
             [first.min(second), first.max(second)]
         );
-        assert_eq!(life.alive_count(), 7);
-        Life::from_json(&life.to_json().unwrap()).unwrap();
+        assert_eq!(
+            life.living_lineages(),
+            LivingLineages {
+                founders: 4,
+                descendants: 3,
+                highest_descendant_generation: Some(2),
+            }
+        );
+        let next_id = next.id;
+        let mut restored = Life::from_json(&life.to_json().unwrap()).unwrap();
+        assert_eq!(restored.living_lineages(), life.living_lineages());
+        for _ in 0..4 {
+            let _ = restored.adjust_energy(next_id, -0.25);
+        }
+        restored.tick(0.1, &[]);
+        assert_eq!(
+            restored.living_lineages(),
+            LivingLineages {
+                founders: 4,
+                descendants: 2,
+                highest_descendant_generation: Some(1),
+            }
+        );
+        assert!(restored.record(next_id).is_some());
+    }
+
+    #[test]
+    fn founder_genome_generation_does_not_imply_a_local_descendant() {
+        let mut life = Life::new(198);
+        let mut genome = Form::Moth.generate(71);
+        genome.generation = 4;
+        life.register(71, genome).unwrap();
+        assert_eq!(
+            life.living_lineages(),
+            LivingLineages {
+                founders: 1,
+                descendants: 0,
+                highest_descendant_generation: None,
+            }
+        );
     }
 
     #[test]

@@ -118,7 +118,7 @@ def read_checkpoint(path):
         "catches_in_recent_journal": sum(
             " caught " in note and "% energy)" in note for note in notes
         ),
-    }
+    }, {r["id"]: r for r in records}
 
 
 def summarize(paths, require_progress=False, require_founders_dispersed=False):
@@ -167,16 +167,50 @@ def summarize(paths, require_progress=False, require_founders_dispersed=False):
     }
 
 
+def verify_resume(before, after):
+    first, second = map(read_checkpoint, [before, after])
+    seed, _, _, baseline, old_records = first
+    reopened_seed, _, _, current, new_records = second
+    expect(seed == reopened_seed, "resume opened a different world")
+    expect(
+        current["simulation_seconds"] > baseline["simulation_seconds"]
+        and current["habitat_tick"] > baseline["habitat_tick"],
+        "resume did not write an advancing world checkpoint",
+    )
+    expect(old_records.keys() <= new_records.keys(), "resume lost known lineage records")
+    for ident, record in old_records.items():
+        successor = new_records[ident]
+        expect(all(record[k] == successor[k] for k in ("parents", "genome", "born_at")),
+               "resume changed ancestry, inherited traits, or birth time")
+        if record["death"] is not None:
+            expect(record["death"] == successor["death"], "resume changed a recorded death")
+    return {
+        "scope": "synthetic hosted cold-resume checkpoint comparison",
+        "seed": seed,
+        "before_simulation_seconds": baseline["simulation_seconds"],
+        "after_simulation_seconds": current["simulation_seconds"],
+        "retained_records": len(old_records),
+        "retained_descendant_records": baseline["lineage_births"],
+        "pre_restart_living_descendants": baseline["living_descendants"],
+        "post_restart_living_descendants": current["living_descendants"],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoints", nargs="+", type=Path)
     parser.add_argument("--require-progress", action="store_true")
     parser.add_argument("--require-founders-dispersed", action="store_true")
+    parser.add_argument("--verify-resume", action="store_true")
     args = parser.parse_args()
     try:
-        summary = summarize(
-            args.checkpoints, args.require_progress, args.require_founders_dispersed
-        )
+        if args.verify_resume:
+            expect(len(args.checkpoints) == 2, "resume requires before and after checkpoints")
+            summary = verify_resume(*args.checkpoints)
+        else:
+            summary = summarize(
+                args.checkpoints, args.require_progress, args.require_founders_dispersed
+            )
     except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
         print(f"Wilds checkpoint check failed: {exc}", file=sys.stderr)
         return 1

@@ -134,7 +134,7 @@ wait_for_input_ready() {
 
 wait_for_marker hub-rendered >/dev/null
 wait_for_input_ready
-read -r _ x y < <(wait_for_marker hub-rendered)
+read -r _ x y _ _ < <(wait_for_marker hub-rendered)
 adb exec-out screencap -p > "$out/hub.png"
 read -r ox oy < <(adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r'; echo)
 [[ "$x" =~ ^[0-9]+$ && "$y" =~ ^[0-9]+$ && "$ox" =~ ^[0-9]+$ && "$oy" =~ ^[0-9]+$ ]]
@@ -218,6 +218,42 @@ if [[ "$failed" == 0 && -s "$out/wilds-early.json" ]]; then
   fi
   echo "Observed at least 162 simulated seconds: $reached. Phone frame cadence and audible sound unmeasured." \
     | tee "$out/wilds-soak-scope.txt"
+fi
+
+# Verify the persistent user route: stop the process without clearing data,
+# reopen the same APK, tap Resume Last Ecosystem, and read a fresh checkpoint.
+if [[ "$failed" == 0 ]]; then
+  checkpoint="${world%/*}/biosphere-v1.json"
+  old_pid="$(adb shell pidof "$pkg" | tr -d '\r')"
+  adb shell am force-stop "$pkg"
+  [[ -z "$(adb shell pidof "$pkg" | tr -d '\r' || true)" ]]
+  timeout 8 adb exec-out run-as "$pkg" cat "$checkpoint" > "$out/wilds-pre-restart.json"
+  adb shell "run-as $pkg rm -f files/noema-native-smoke-receipt"
+  adb shell am start -W -n "$pkg/com.shamelesabyss.noema.android.MainActivity" |
+    tee "$out/resume-activity.txt"
+  grep -q 'Status: ok' "$out/resume-activity.txt"
+  wait_for_marker hub-rendered >/dev/null
+  wait_for_input_ready
+  read -r _ _ _ rx ry < <(wait_for_marker hub-rendered)
+  read -r ox oy < <(adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r'; echo)
+  [[ "$rx" =~ ^[0-9]+$ && "$ry" =~ ^[0-9]+$ && "$ox" =~ ^[0-9]+$ && "$oy" =~ ^[0-9]+$ ]]
+  new_pid="$(adb shell pidof "$pkg" | tr -d '\r')"
+  [[ "$new_pid" =~ ^[0-9]+$ && "$new_pid" != "$old_pid" ]]
+  adb shell input motionevent DOWN "$((rx + ox))" "$((ry + oy))"
+  sleep 0.25
+  adb shell input motionevent UP "$((rx + ox))" "$((ry + oy))"
+  wait_for_marker aetherium-rendered > "$out/resume-render.txt"
+  deadline=$((SECONDS + 45))
+  while ((SECONDS < deadline)); do
+    if timeout 8 adb exec-out run-as "$pkg" cat "$checkpoint" > "$out/wilds-post-restart.json" &&
+      ! cmp -s "$out/wilds-pre-restart.json" "$out/wilds-post-restart.json"; then
+      break
+    fi
+    sleep 2
+  done
+  python3 scripts/observe_wilds_checkpoints.py --verify-resume \
+    "$out/wilds-pre-restart.json" "$out/wilds-post-restart.json" |
+    tee "$out/wilds-resume-summary.json"
 fi
 # Ensure the real runtime observation did not silently return online.
 verify_guest_offline | tee "$out/network-state-after.txt"

@@ -3,13 +3,14 @@ use crate::{
     audio::SoundEngine,
     biosphere::{
         engine_field::{BiomeKind, FieldSample, SIDE},
-        life::TacticMode,
+        life::{LivingLineages, TacticMode},
     },
     creature::Crawler,
     persistence::AppSettings,
 };
 use macroquad::prelude::*;
 use noema_core::aetherium::RADIUS;
+use std::io::Write as _;
 
 const INK: Color = Color::new(0.94, 0.96, 1., 1.);
 const QUIET: Color = Color::new(0.67, 0.77, 0.87, 1.);
@@ -484,8 +485,14 @@ impl JournalLayout {
         let gap = 5.;
         let inner = (panel.w - 24.).max(1.);
         let card_w = ((inner - gap * (columns - 1) as f32) / columns as f32).max(1.);
-        let top = if panel.h >= 250. { 51. } else { 32. };
-        let floor = if panel.h >= 225. { 49. } else { 14. };
+        let top = if panel.h >= 225. { 51. } else { 32. };
+        let floor = if panel.h >= 250. {
+            49.
+        } else if panel.h >= 225. {
+            32.
+        } else {
+            14.
+        };
         let card_h =
             ((panel.h - top - floor - gap * (rows - 1) as f32) / rows as f32).clamp(1., 46.);
         let cards = std::array::from_fn(|i| {
@@ -561,6 +568,20 @@ pub(crate) fn journal_target(
         .and_then(|map| BiomeAtlas::map_target(map, point))
 }
 
+/// Format in a small stack buffer; this is a live panel, not an event log.
+fn lineage_label(lineages: &LivingLineages, buffer: &mut [u8; 96]) -> usize {
+    let mut remaining = &mut buffer[..];
+    let _ = write!(
+        remaining,
+        "Alive · {} founders · {} descendants",
+        lineages.founders, lineages.descendants,
+    );
+    if let Some(generation) = lineages.highest_descendant_generation {
+        let _ = write!(remaining, " · Max gen {generation}");
+    }
+    96 - remaining.len()
+}
+
 pub(crate) fn journal(
     state: &crate::biosphere::runtime::Runtime,
     view: Vec2,
@@ -571,17 +592,13 @@ pub(crate) fn journal(
     let r = layout.panel;
     let x = r.x + 12.;
     let w = (r.w - 24.).max(1.);
-    let subtitle = r.h >= 250.;
     text_fit("WORLD JOURNAL", x, r.y + 24., w, 23, EDGE);
-    if subtitle {
-        text_fit(
-            "Biome census · Tap a biome to visit",
-            x,
-            r.y + 43.,
-            w,
-            15,
-            QUIET,
-        );
+    if r.h >= 225. {
+        let mut buffer = [0; 96];
+        let len = lineage_label(&state.living_lineages(), &mut buffer);
+        if let Ok(label) = std::str::from_utf8(&buffer[..len]) {
+            text_fit(label, x, r.y + 43., w, 15, QUIET);
+        }
     }
     let census = survey(state.resident_positions(), classify);
     let action = state.activity_focus().is_some_and(|at| at.is_finite());
@@ -725,6 +742,28 @@ mod journal_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn journal_labels_only_surviving_generations() {
+        let mut buffer = [0; 96];
+        let mut readout = LivingLineages {
+            founders: 0,
+            descendants: 3,
+            highest_descendant_generation: Some(2),
+        };
+        let n = lineage_label(&readout, &mut buffer);
+        assert_eq!(
+            std::str::from_utf8(&buffer[..n]).unwrap(),
+            "Alive · 0 founders · 3 descendants · Max gen 2"
+        );
+        readout.descendants = 0;
+        readout.highest_descendant_generation = None;
+        let n = lineage_label(&readout, &mut buffer);
+        assert_eq!(
+            std::str::from_utf8(&buffer[..n]).unwrap(),
+            "Alive · 0 founders · 0 descendants"
+        );
     }
 
     #[test]

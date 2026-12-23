@@ -292,6 +292,10 @@ impl Runtime {
         self.life.alive_count()
     }
 
+    pub(crate) fn living_lineages(&self) -> super::life::LivingLineages {
+        self.life.living_lineages()
+    }
+
     pub(crate) fn resident_positions(&self) -> impl Iterator<Item = Vec2> + '_ {
         self.life
             .active_records()

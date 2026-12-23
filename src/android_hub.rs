@@ -235,11 +235,14 @@ pub(crate) async fn run(files: PathBuf) {
         // Present this frame before handing its released touch to a new mode.
         next_frame().await;
         if announce_hub && !editing {
-            let aetherium = layout.slot(0);
+            let hatch = layout.slot(0);
+            let resume = layout.slot(1);
             crate::android_host::smoke_mark(&format!(
-                "hub-rendered {:.0} {:.0}",
-                (aetherium.x + aetherium.w * 0.5) * dpi,
-                (aetherium.y + aetherium.h * 0.5) * dpi,
+                "hub-rendered {:.0} {:.0} {:.0} {:.0}",
+                hatch.center().x * dpi,
+                hatch.center().y * dpi,
+                resume.center().x * dpi,
+                resume.center().y * dpi,
             ));
             announce_hub = false;
         }
