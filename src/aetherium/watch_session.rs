@@ -80,7 +80,7 @@ pub(crate) fn sites(world: World) -> [Site; 6] {
     // Keep a legible grove-to-river route but let this world's seed place
     // the actual forage clearings and determine how much each can sustain.
     let mut patches = SplitMix64::new(world.seed ^ 0x0050_4154_4348_4553);
-    let mut jitter = |extent| {
+    let mut jitter = |extent: f32| {
         vec2(
             patches.range_f32(-extent, extent),
             patches.range_f32(-extent, extent),
