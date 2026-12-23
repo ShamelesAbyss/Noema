@@ -72,8 +72,7 @@ impl World {
         ];
         world.width = [rng.range_f32(72., 220.), rng.range_f32(26., 109.)];
         for landmark in &mut world.landmarks {
-            *landmark =
-                *landmark + Vec2::new(rng.range_f32(-420., 420.), rng.range_f32(-310., 310.));
+            *landmark += Vec2::new(rng.range_f32(-420., 420.), rng.range_f32(-310., 310.));
         }
         world
     }
