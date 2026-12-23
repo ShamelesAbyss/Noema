@@ -80,14 +80,17 @@ wait_for_input_ready() {
   while ((SECONDS < deadline)); do
     if timeout 5 adb shell dumpsys window windows > "$dump" 2>&1 &&
        awk -v pkg="$pkg" '
-         /mCurrentFocus=/ && index($0, pkg "/") && /MainActivity/ { focus = 1 }
-         /Window[[:space:]]+#[0-9]+:?[[:space:]]+Window\{/ && index($0, pkg) &&
-           /Splash Screen|Starting Window|SnapshotStartingWindow|Starting[[:space:]]/ { starting = 1 }
-         END { exit !(focus && !starting) }
+         /Window[[:space:]]+#[0-9]+:?[[:space:]]+Window\{/ {
+           app = index($0, pkg "/") && /MainActivity/
+           if (index($0, pkg) && /Splash Screen|Starting Window|SnapshotStartingWindow|Starting[[:space:]]/) starting = 1
+         }
+         app && /mViewVisibility=0x0/ && /mObscured=false/ { visible = 1 }
+         app && /Surface: shown=true/ && /mDrawState=HAS_DRAWN/ { drawn = 1 }
+         END { exit !(visible && drawn && !starting) }
        ' "$dump"; then
       ready_samples=$((ready_samples + 1))
       if ((ready_samples == 2)); then
-        printf 'MainActivity focused; no starting window on two consecutive samples.\n' |
+        printf 'MainActivity drawn and unobscured; no starting window on two consecutive samples.\n' |
           tee "$out/input-ready.txt"
         return 0
       fi
@@ -97,12 +100,13 @@ wait_for_input_ready() {
     sleep 0.5
   done
   printf 'MainActivity did not become input-ready before the deadline.\n' >&2
-  grep -E 'mCurrentFocus=|mFocusedApp=|Splash Screen|Starting Window|SnapshotStartingWindow' "$dump" >&2 || true
+  grep -E 'MainActivity}|mViewVisibility=|mDrawState=|Splash Screen|Starting Window|SnapshotStartingWindow' "$dump" >&2 || true
   return 1
 }
 
-read -r _ x y < <(wait_for_marker hub-rendered)
+wait_for_marker hub-rendered >/dev/null
 wait_for_input_ready
+read -r _ x y < <(wait_for_marker hub-rendered)
 adb exec-out screencap -p > "$out/hub.png"
 read -r ox oy < <(adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r'; echo)
 [[ "$x" =~ ^[0-9]+$ && "$y" =~ ^[0-9]+$ && "$ox" =~ ^[0-9]+$ && "$oy" =~ ^[0-9]+$ ]]

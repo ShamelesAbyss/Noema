@@ -120,6 +120,7 @@ pub(crate) async fn run(files: PathBuf) {
         let (w, h) = (screen_width(), screen_height());
         if last_viewport != Some((w, h)) {
             held = None;
+            announce_hub = true;
             last_viewport = Some((w, h));
         }
         let layout = HubLayout::new(w, h, editing);
