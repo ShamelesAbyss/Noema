@@ -121,3 +121,17 @@ jobs:
           path: android/app/build/emulator-evidence/
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Qualify second Wilds seed on a fresh hosted profile
+        id: wilds_contrast
+        if: matrix.abi == 'x86_64'
+        timeout-minutes: 7
+        run: timeout --signal=TERM --kill-after=10s 6m bash android/verify-emulator.sh --contrast
+
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.abi == 'x86_64' && steps.wilds_contrast.outcome != 'skipped'
+        with:
+          name: NOEMA-Android-Emulator-Seed-Contrast
+          path: android/app/build/emulator-evidence-contrast/
+          if-no-files-found: warn
+          retention-days: 7

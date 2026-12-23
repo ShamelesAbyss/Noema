@@ -999,6 +999,9 @@ async fn run_application(
     let mut smoke_journal =
         biosphere.is_some() && crate::android_host::smoke_world_seed().is_some();
     #[cfg(target_os = "android")]
+    let mut smoke_audio =
+        smoke_journal.then(|| (std::time::Instant::now(), None::<u32>, 0.0_f32, 0.0_f32));
+    #[cfg(target_os = "android")]
     let mut android_document = None::<u64>;
     #[cfg(target_os = "android")]
     let mut ecology_document = None::<u64>;
@@ -3080,6 +3083,34 @@ async fn run_application(
                 palette
             };
             audio.update_region_score(palette);
+            // In the synthetic hosted route, observe the real device callback
+            // and the procedural bed meter without recording or playing a test
+            // tone. No probe is active during normal use.
+            #[cfg(target_os = "android")]
+            if let Some((started, baseline, peak, bed_peak)) = &mut smoke_audio {
+                let (callbacks, output) = audio.output_probe();
+                if palette.is_some() {
+                    let first = *baseline.get_or_insert(callbacks);
+                    if callbacks.wrapping_sub(first) > 0 {
+                        *peak = peak.max(output);
+                        *bed_peak = bed_peak.max(audio.aeterna_level());
+                    }
+                }
+                let count = baseline.map_or(0, |first| callbacks.wrapping_sub(first));
+                if (count >= 2 && *peak >= 0.000_1 && *bed_peak >= 0.000_1)
+                    || started.elapsed() >= std::time::Duration::from_secs(8)
+                {
+                    crate::android_host::smoke_audio_mark(&format!(
+                        "bed_active={} output_available={} callbacks={} output_peak={:.7} bed_peak={:.7}",
+                        palette.is_some(),
+                        audio.output_available(),
+                        count,
+                        peak,
+                        bed_peak,
+                    ));
+                    smoke_audio = None;
+                }
+            }
         } else {
             region_sound = region_sound::RegionSound::default();
             audio.update_region_score(None);

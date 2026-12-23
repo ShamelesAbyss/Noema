@@ -3,15 +3,37 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pkg=com.shamelesabyss.noema.android.wild
-out=android/app/build/emulator-evidence
+primary_out=android/app/build/emulator-evidence
+out="$primary_out"
+emulator_user="$PWD/android/app/build/noema-emulator-user"
+emulator_port=5554
+# Keep the exact qualified seed and artifacts as the unmodified default route.
+smoke_seed=5952368954641599961
+emulator_extra=()
+case "${1-}" in
+  '') contrast=0 ;;
+  --contrast)
+    contrast=1
+    smoke_seed=1
+    out=android/app/build/emulator-evidence-contrast
+    emulator_user="$PWD/android/app/build/noema-emulator-user-contrast"
+    emulator_port=5556
+    emulator_extra=(-wipe-data)
+    [[ -s "$primary_out/wilds-early.json" ]] || {
+      echo 'A qualified primary checkpoint is required before contrast.' >&2
+      exit 1
+    }
+    ;;
+  *) printf 'Unexpected smoke mode: %s\n' "$1" >&2; exit 2 ;;
+esac
 mkdir -p "$out"
 sdk="${ANDROID_HOME:?Set ANDROID_HOME to the tested SDK}"
 export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
 export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
 # avdmanager and the emulator must use the same private, writable user and AVD dirs.
-export ANDROID_USER_HOME="$PWD/android/app/build/noema-emulator-user"
+export ANDROID_USER_HOME="$emulator_user"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-export ANDROID_SERIAL=emulator-5554
+export ANDROID_SERIAL="emulator-$emulator_port"
 mkdir -p "$ANDROID_AVD_HOME"
 logs="$out/emulator.log"
 system_image='system-images;android-35;google_apis;x86_64'
@@ -26,7 +48,8 @@ if [[ ! -s "$ANDROID_AVD_HOME/noema-ci.ini" ||
   exit 1
 fi
 emulator -accel-check
-emulator -port 5554 -avd noema-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$logs" 2>&1 &
+emulator -port "$emulator_port" -avd noema-ci -no-window -no-audio -no-boot-anim -no-snapshot \
+  -gpu swiftshader_indirect "${emulator_extra[@]}" >"$logs" 2>&1 &
 emulator_pid=$!
 cleanup() {
   if [[ "$(timeout 5 adb get-state 2>/dev/null || true)" == device ]]; then
@@ -91,8 +114,6 @@ cat "$out/network-state.txt"
 adb install -t android/app/build/verified/NOEMA-0.24.0-android-test-x86_64.apk
 adb shell "run-as $pkg mkdir -p files"
 adb shell "run-as $pkg touch files/noema-native-smoke-enabled"
-# Repeat the exact first successful offline world, including its drought.
-smoke_seed=5952368954641599961
 printf '%s\n' "$smoke_seed" | adb shell -T "run-as $pkg sh -c 'cat > files/noema-native-smoke-seed'"
 
 adb shell am start -W -n "$pkg/com.shamelesabyss.noema.android.MainActivity" | tee "$out/activity.txt"
@@ -159,6 +180,12 @@ adb exec-out screencap -p > "$out/aetherium.png"
 failed=0
 world=
 for i in {1..70}; do
+  if ((contrast && i % 5 == 1)); then
+    verify_guest_offline >> "$out/network-state-during.txt" || {
+      timeout 8 adb shell dumpsys connectivity > "$out/network-qualification-failure.txt" || true
+      exit 1
+    }
+  fi
   world="$(timeout 5 adb shell "run-as $pkg find files -name biosphere-v1.previous.json -type f" |
     tr -d '\r' || true)"
   [[ "$world" =~ ^files/[A-Za-z0-9_./-]+/biosphere-v1[.]previous[.]json$ ]] && break
@@ -176,7 +203,27 @@ else
   printf 'No second native autosave appeared during offline observation.\n' >&2
   failed=1
 fi
+# The independent contrast world only needs two native checkpoints. Leave the
+# complete long soak, gesture, Journal and cold-resume gate to the primary.
+if ((contrast)); then
+  verify_guest_offline | tee "$out/network-state-after.txt" || {
+    timeout 8 adb shell dumpsys connectivity > "$out/network-qualification-failure.txt" || true
+    exit 1
+  }
+  ((failed == 0)) || exit "$failed"
+  adb exec-out screencap -p > "$out/living-jar.png"
+  python3 android/verify-wilds-progress.py --compare-seeds \
+    "$primary_out/wilds-early.json" "$out/wilds-early.json" | tee "$out/wilds-seed-contrast.json"
+  exit 0
+fi
+
 adb exec-out screencap -p > "$out/living-jar.png"
+# Optional app-calculated levels from the actual callback, not a microphone
+# reading, speaker proof, or a condition of this ecology smoke test.
+if ! timeout 6 adb exec-out run-as "$pkg" cat files/noema-native-smoke-audio \
+    > "$out/wilds-audio-probe.txt" 2>/dev/null; then
+  printf 'Native audio callback evidence unavailable (physical playback unmeasured).\n' > "$out/wilds-audio-probe.txt"
+fi
 # Refresh the app surface offset before a gesture in gameplay coordinates.
 read -r ox oy < <(adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r'; echo)
 # Lift higher in the viewport to avoid a bottom control or its touch overlay.
