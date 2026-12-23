@@ -180,6 +180,28 @@ if [[ $before =~ ^[0-9]+$ && $after_down =~ ^[0-9]+$ && $after_up =~ ^[0-9]+$ ]]
 else
   printf 'Media volume key dispatch not verified on hosted Android.\n' >> "$out/media-volume.txt"
 fi
+# Extend the same real user route beyond typical founder lifespan; record
+# what happens without requiring a predetermined number of births or kills.
+if [[ "$failed" == 0 && -s "$out/wilds-early.json" ]]; then
+  deadline=$((SECONDS + 195))
+  reached=0
+  while ((SECONDS < deadline)); do
+    if timeout 8 adb exec-out run-as "$pkg" cat "${world%/*}/biosphere-v1.json" > "$out/wilds-soak.json"; then
+      seconds="$(python3 -c 'import sys, json; print(int(json.loads(json.load(open(sys.argv[1]))["state"]["life"])["elapsed"]))' "$out/wilds-soak.json" 2>/dev/null || true)"
+      if [[ "$seconds" =~ ^[0-9]+$ ]] && ((seconds >= 162)); then
+        reached=1
+        break
+      fi
+    fi
+    sleep 5
+  done
+  if [[ -s "$out/wilds-soak.json" ]]; then
+    python3 scripts/observe_wilds_checkpoints.py "$out/wilds-early.json" "$out/wilds-soak.json" \
+      > "$out/wilds-soak-summary.json"
+  fi
+  echo "Observed at least 162 simulated seconds: $reached. Phone frame cadence and audible sound unmeasured." \
+    | tee "$out/wilds-soak-scope.txt"
+fi
 adb shell pidof "$pkg" | grep -E '[0-9]+'
 python3 - "$out" <<'PY'
 import pathlib, sys

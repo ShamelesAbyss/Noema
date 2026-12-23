@@ -104,8 +104,8 @@ jobs:
           (cd "$out" && sha256sum --check SHA256SUMS.txt)
       - name: Observe sustained offline Wilds ecology and touch
         if: matrix.abi == 'x86_64'
-        timeout-minutes: 9
-        run: timeout --signal=TERM --kill-after=10s 7m bash android/verify-emulator.sh
+        timeout-minutes: 13
+        run: timeout --signal=TERM --kill-after=10s 11m bash android/verify-emulator.sh
       - uses: actions/upload-artifact@v4
         if: matrix.abi == 'arm64-v8a'
         with:

@@ -107,7 +107,11 @@ impl Runtime {
                         as u16
                 });
                 habitat.seed_producers(|x, y| environment.sample(x, y).initial_producer());
-                let sites = habitat.world_founder_sites(FOUNDERS.max(candidates.len()), world);
+                let sites = habitat.field_founder_sites(
+                    FOUNDERS.max(candidates.len()),
+                    world,
+                    &environment,
+                );
                 if sites.len() != FOUNDERS.max(candidates.len()) {
                     return Err("Could not find enough dry habitat for fresh founders".into());
                 }

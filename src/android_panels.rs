@@ -1,11 +1,15 @@
 //! Readable native Android surfaces. The world continues behind the specimen view.
 use crate::{
     audio::SoundEngine,
-    biosphere::{engine_field::BiomeKind, life::TacticMode},
+    biosphere::{
+        engine_field::{BiomeKind, FieldSample, SIDE},
+        life::TacticMode,
+    },
     creature::Crawler,
     persistence::AppSettings,
 };
 use macroquad::prelude::*;
+use noema_core::aetherium::RADIUS;
 
 const INK: Color = Color::new(0.94, 0.96, 1., 1.);
 const QUIET: Color = Color::new(0.67, 0.77, 0.87, 1.);
@@ -339,10 +343,124 @@ const BIOMES: [BiomeKind; 11] = [
 ];
 const JOURNAL_CARDS: usize = BIOMES.len() + 1;
 
+fn biome_index(biome: BiomeKind) -> usize {
+    // Keep this array order explicit rather than treating enum values as a
+    // persisted index.
+    BIOMES.iter().position(|&kind| kind == biome).unwrap_or(0)
+}
+
+/// Renderer-independent observation snapshot: built once from the world's
+/// real immutable EngineField grid, never from creature positions.
+pub(crate) struct BiomeAtlas {
+    cells: [[u8; SIDE]; SIDE],
+    colors: [[u8; 3]; BIOMES.len()],
+    representative: [Option<Vec2>; BIOMES.len()],
+}
+
+impl BiomeAtlas {
+    pub(crate) fn new(sample: impl Fn(Vec2) -> FieldSample) -> Self {
+        let mut cells = [[0; SIDE]; SIDE];
+        let mut colors = [[0; 3]; BIOMES.len()];
+        for (y, row) in cells.iter_mut().enumerate() {
+            for (x, cell) in row.iter_mut().enumerate() {
+                let site = sample(Self::center(x, y));
+                let idx = biome_index(site.biome);
+                *cell = idx as u8;
+                colors[idx] = site.palette;
+            }
+        }
+        let mut best = [None::<(u8, usize, usize)>; BIOMES.len()];
+        for (y, row) in cells.iter().enumerate() {
+            for (x, &cell) in row.iter().enumerate() {
+                // An interior cell makes a better landing point than a one
+                // tile boundary. Stable ties prefer the middle of the world.
+                let support = [
+                    (x.checked_sub(1), Some(y)),
+                    (Some(x + 1), Some(y)),
+                    (Some(x), y.checked_sub(1)),
+                    (Some(x), Some(y + 1)),
+                ]
+                .iter()
+                .filter(|&&(nx, ny)| {
+                    nx.zip(ny)
+                        .and_then(|(nx, ny)| cells.get(ny)?.get(nx))
+                        .is_some_and(|&kind| kind == cell)
+                })
+                .count() as u8;
+                let distance = x.abs_diff(SIDE / 2).pow(2) + y.abs_diff(SIDE / 2).pow(2);
+                let entry = &mut best[cell as usize];
+                if entry.is_none_or(|(count, ax, ay)| {
+                    let old_distance = ax.abs_diff(SIDE / 2).pow(2) + ay.abs_diff(SIDE / 2).pow(2);
+                    support > count || (support == count && distance < old_distance)
+                }) {
+                    *entry = Some((support, x, y));
+                }
+            }
+        }
+        Self {
+            cells,
+            colors,
+            representative: best.map(|candidate| candidate.map(|(_, x, y)| Self::center(x, y))),
+        }
+    }
+
+    fn center(x: usize, y: usize) -> Vec2 {
+        let side = SIDE as f32;
+        (vec2(x as f32 + 0.5, y as f32 + 0.5) / side * 2. - Vec2::ONE) * RADIUS
+    }
+
+    fn map_target(bounds: Rect, point: Vec2) -> Option<Vec2> {
+        if !point.is_finite() || !bounds.contains(point) || bounds.w <= 0. || bounds.h <= 0. {
+            return None;
+        }
+        let p = (point - bounds.point()) / bounds.size() * SIDE as f32;
+        let x = (p.x as usize).min(SIDE - 1);
+        let y = (p.y as usize).min(SIDE - 1);
+        Some(Self::center(x, y))
+    }
+
+    fn project(bounds: Rect, at: Vec2) -> Option<Vec2> {
+        if !at.is_finite() || at.abs().max_element() > RADIUS {
+            return None;
+        }
+        Some(bounds.point() + (at / (2. * RADIUS) + Vec2::splat(0.5)) * bounds.size())
+    }
+
+    fn tint(&self, idx: usize) -> Color {
+        let [r, g, b] = self.colors[idx];
+        Color::from_rgba(r, g, b, 255)
+    }
+
+    fn draw(&self, bounds: Rect) {
+        let unit = bounds.w / SIDE as f32;
+        for (y, row) in self.cells.iter().enumerate() {
+            // Adjacent cells of the same biome share one primitive.
+            let mut start = 0;
+            while start < row.len() {
+                let idx = row[start];
+                let end = row[start..]
+                    .iter()
+                    .position(|&other| other != idx)
+                    .map_or(row.len(), |offset| start + offset);
+                draw_rectangle(
+                    bounds.x + start as f32 * unit,
+                    bounds.y + y as f32 * unit,
+                    (end - start) as f32 * unit,
+                    unit,
+                    self.tint(idx as usize),
+                );
+                start = end;
+            }
+        }
+        draw_rectangle_lines(bounds.x, bounds.y, bounds.w, bounds.h, 1., EDGE);
+    }
+}
+
 /// Paint and input share this model so panels stay usable on both Fold screens.
 struct JournalLayout {
     panel: Rect,
     cards: [Rect; JOURNAL_CARDS],
+    atlas: Option<Rect>,
     notes_start: f32,
     note_count: usize,
 }
@@ -366,11 +484,18 @@ impl JournalLayout {
                 card_h,
             )
         });
-        let notes_start = cards[JOURNAL_CARDS - 1].bottom() + 18.;
+        let cards_bottom = cards[JOURNAL_CARDS - 1].bottom();
+        let map_side = (panel.bottom() - cards_bottom - 84.)
+            .min(160.)
+            .min(inner * 0.58);
+        let atlas = (map_side >= 92.)
+            .then(|| Rect::new(panel.x + 12., cards_bottom + 23., map_side, map_side));
+        let notes_start = atlas.map_or(cards_bottom, |map| map.bottom()) + 18.;
         let note_count = ((panel.bottom() - notes_start - 7.) / 23.).floor().max(0.) as usize;
         Self {
             panel,
             cards,
+            atlas,
             notes_start,
             note_count,
         }
@@ -400,26 +525,34 @@ fn survey(
     census
 }
 
-/// A blank region or absent activity cannot move the camera. Activity jumps
-/// are to recorded coordinates, not to an assumed current location.
+/// Visit a live resident first; otherwise use a surveyed real biome cell.
+/// Empty biomes can be explored without pretending they have residents.
 pub(crate) fn journal_target(
     state: &crate::biosphere::runtime::Runtime,
     view: Vec2,
     point: Vec2,
+    atlas: &BiomeAtlas,
     classify: impl Fn(Vec2) -> BiomeKind,
 ) -> Option<Vec2> {
     let layout = JournalLayout::new(surface_bounds(view));
-    let index = layout.cards.iter().position(|card| card.contains(point))?;
-    if index == BIOMES.len() {
-        state.activity_focus().filter(|at| at.is_finite())
-    } else {
-        survey(state.resident_positions(), classify)[index].target
+    if let Some(index) = layout.cards.iter().position(|card| card.contains(point)) {
+        return if index == BIOMES.len() {
+            state.activity_focus().filter(|at| at.is_finite())
+        } else {
+            survey(state.resident_positions(), classify)[index]
+                .target
+                .or(atlas.representative[index])
+        };
     }
+    layout
+        .atlas
+        .and_then(|map| BiomeAtlas::map_target(map, point))
 }
 
 pub(crate) fn journal(
     state: &crate::biosphere::runtime::Runtime,
     view: Vec2,
+    atlas: &BiomeAtlas,
     classify: impl Fn(Vec2) -> BiomeKind,
 ) {
     let layout = JournalLayout::new(surface(view));
@@ -430,7 +563,7 @@ pub(crate) fn journal(
     text_fit("WORLD JOURNAL", x, r.y + 24., w, 23, EDGE);
     if subtitle {
         text_fit(
-            "Biome census · Tap an inhabited tile to visit",
+            "Biome census · Tap a biome to visit",
             x,
             r.y + 43.,
             w,
@@ -442,7 +575,7 @@ pub(crate) fn journal(
     let action = state.activity_focus().is_some_and(|at| at.is_finite());
     for (i, card) in layout.cards.into_iter().enumerate() {
         let (title, enabled) = match BIOMES.get(i) {
-            Some(region) => (region.name(), census[i].target.is_some()),
+            Some(region) => (region.name(), atlas.representative[i].is_some()),
             None => ("Latest activity", action),
         };
         let color = if enabled { EDGE } else { QUIET };
@@ -453,13 +586,23 @@ pub(crate) fn journal(
         };
         draw_rectangle(card.x, card.y, card.w, card.h, bg);
         draw_rectangle_lines(card.x, card.y, card.w, card.h, 1., color);
+        if i < BIOMES.len() && enabled {
+            draw_rectangle(card.x + 2., card.y + 2., 2., card.h - 4., atlas.tint(i));
+        }
         if card.h >= 22. {
             let size = (card.h * 0.39).min(16.) as u16;
             let width = (card.w - 12.).max(1.);
             text_fit(title, card.x + 6., card.y + card.h * 0.40, width, size, INK);
             if let Some(entry) = census.get(i) {
+                let subtitle = if !enabled {
+                    "Absent on this map".to_owned()
+                } else if entry.count == 0 {
+                    "0 alive · Explore".to_owned()
+                } else {
+                    format!("{} alive", entry.count)
+                };
                 text_fit(
-                    &format!("{} alive", entry.count),
+                    &subtitle,
                     card.x + 6.,
                     card.y + card.h * 0.84,
                     width,
@@ -480,6 +623,37 @@ pub(crate) fn journal(
                     color,
                 );
             }
+        }
+    }
+    if let Some(map) = layout.atlas {
+        atlas.draw(map);
+        for p in state
+            .resident_positions()
+            .filter_map(|at| BiomeAtlas::project(map, at))
+        {
+            draw_circle(p.x, p.y, 2.5, Color::from_rgba(13, 16, 29, 236));
+            draw_circle(p.x, p.y, 1.45, INK);
+        }
+        text_fit("BIOME ATLAS", map.x, map.y - 5., map.w, 14, EDGE);
+        let side = map.right() + 12.;
+        let available = (r.right() - side - 12.).max(1.);
+        for (index, line) in [
+            "Tap the map to travel.",
+            "Colors match biome cards.",
+            "Dots are living residents.",
+            "Explore even empty habitats.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            text_fit(
+                line,
+                side,
+                map.y + 19. + index as f32 * 22.,
+                available,
+                15,
+                QUIET,
+            );
         }
     }
     if layout.note_count == 0 {
@@ -558,6 +732,32 @@ mod journal_tests {
         assert_eq!(census[idx(BiomeKind::GlassMeadow)].target, Some(near));
         assert_eq!(census[idx(BiomeKind::Sporewood)].target, Some(other));
         assert_eq!(census[idx(BiomeKind::OpenWater)].target, None);
+    }
+
+    #[test]
+    fn atlas_targets_authoritative_cells_with_no_residents_required() {
+        use crate::biosphere::engine_field::EngineField;
+        let field = EngineField::build(41);
+        let sample = |p: Vec2| {
+            let n = p / (2. * RADIUS) + Vec2::splat(0.5);
+            field.sample(n.x, n.y)
+        };
+        let atlas = BiomeAtlas::new(sample);
+        for (i, biome) in BIOMES.into_iter().enumerate() {
+            let town = atlas.representative[i].expect("seed 41 contains all biomes");
+            assert_eq!(sample(town).biome, biome);
+        }
+        let view = vec2(740., 740.);
+        let layout = JournalLayout::new(surface_bounds(view));
+        let map = layout.atlas.expect("ample Fold display space");
+        let picked = BiomeAtlas::map_target(map, map.point() + map.size() * 0.25).unwrap();
+        assert_eq!(picked, BiomeAtlas::center(SIDE / 4, SIDE / 4));
+        let projected = BiomeAtlas::project(map, picked).unwrap();
+        assert_eq!(BiomeAtlas::map_target(map, projected), Some(picked));
+        assert!(BiomeAtlas::map_target(map, map.point() - Vec2::Y).is_none());
+        assert!(layout.cards.iter().all(|card| !card.overlaps(&map)));
+        let short = JournalLayout::new(surface_bounds(vec2(680., 310.)));
+        assert!(short.atlas.is_none());
     }
 }
 

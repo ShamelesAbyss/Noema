@@ -939,6 +939,10 @@ async fn run_application(
     #[cfg(target_os = "android")]
     let mut biosphere_journal = false;
     #[cfg(target_os = "android")]
+    let biome_atlas = biosphere
+        .as_ref()
+        .map(|state| android_panels::BiomeAtlas::new(|at| state.engine_sample(at)));
+    #[cfg(target_os = "android")]
     let mut shown_tactic_revision = None;
     #[cfg(target_os = "android")]
     let mut biosphere_mixer = biosphere_audio::Mixer::default();
@@ -2321,11 +2325,19 @@ async fn run_application(
         #[cfg(target_os = "android")]
         if journal_was_open {
             if let Some(at) = touch_frame.world_tap.and_then(|tap| {
-                biosphere.as_ref().and_then(|state| {
-                    android_panels::journal_target(state, Vec2::new(sw, sh), tap, |at| {
-                        state.engine_sample(at).biome
+                biosphere
+                    .as_ref()
+                    .zip(biome_atlas.as_ref())
+                    .and_then(|(state, atlas)| {
+                        let scale = settings.ui_scale;
+                        android_panels::journal_target(
+                            state,
+                            Vec2::new(sw, sh) / scale,
+                            tap / scale,
+                            atlas,
+                            |at| state.engine_sample(at).biome,
+                        )
                     })
-                })
             }) {
                 navigation.center_observation(at);
                 biosphere_journal = false;
@@ -3519,8 +3531,8 @@ async fn run_application(
 
         #[cfg(target_os = "android")]
         if biosphere_journal {
-            if let Some(state) = biosphere.as_ref() {
-                android_panels::journal(state, Vec2::new(sw, sh), |at| {
+            if let Some((state, atlas)) = biosphere.as_ref().zip(biome_atlas.as_ref()) {
+                android_panels::journal(state, Vec2::new(sw, sh), atlas, |at| {
                     state.engine_sample(at).biome
                 });
             }

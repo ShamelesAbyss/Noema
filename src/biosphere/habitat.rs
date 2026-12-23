@@ -157,6 +157,33 @@ impl Habitat {
         .collect()
     }
 
+    pub(super) fn field_founder_sites(
+        &self,
+        count: usize,
+        world: World,
+        engine_field: &super::engine_field::EngineField,
+    ) -> Vec<Vec2> {
+        let anchor = world.landmark(Region::Grove);
+        let home = (
+            anchor.x / (2. * RADIUS) + 0.5,
+            anchor.y / (2. * RADIUS) + 0.5,
+        );
+        let picks = self.founder_sites(count, home, |x, y| {
+            let field = engine_field.sample(x, y);
+            if world.water_ratio(world_point(x, y)) < 1.
+                || field.biome == super::engine_field::BiomeKind::OpenWater
+            {
+                None
+            } else {
+                Some(field.biome as usize)
+            }
+        });
+        if picks.len() != count {
+            return self.world_founder_sites(count, world);
+        }
+        picks.into_iter().map(|(x, y)| world_point(x, y)).collect()
+    }
+
     /// Pick separated, traversable colonies from real geography and local
     /// producer stocks. Small groups start within interaction range, but only
     /// one is placed near the opening camera; other groups must be discovered.
@@ -167,7 +194,7 @@ impl Habitat {
         home: (f32, f32),
         mut habitat_at: impl FnMut(f32, f32) -> Option<usize>,
     ) -> Vec<(f32, f32)> {
-        const REGIONS: usize = 5;
+        const REGIONS: usize = 11;
         const GROUP: usize = 3;
         let mut region_counts = [0usize; REGIONS];
         let mut candidates = Vec::with_capacity(SIDE * SIDE);
@@ -463,6 +490,31 @@ fn evolve(site: &mut Site, rain: u16, evaporation: u16, growth: u16, capacity: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn living_colonies_prefer_distinct_engine_biomes() {
+        use super::super::engine_field::{BiomeKind, EngineField};
+        for seed in [0, 1, 41, 771, u64::MAX] {
+            let engine = EngineField::build(seed);
+            let world = World::living(seed);
+            let mut habitat = Habitat::new(seed);
+            habitat.seed_producers(|x, y| engine.sample(x, y).initial_producer());
+            let sites = habitat.field_founder_sites(32, world, &engine);
+            assert_eq!(sites.len(), 32);
+            let mut kinds = [false; 11];
+            for at in &sites {
+                assert!(world.water_ratio(*at) >= 1.);
+                let sample = engine.sample(at.x / (2. * RADIUS) + 0.5, at.y / (2. * RADIUS) + 0.5);
+                if sample.biome != BiomeKind::OpenWater {
+                    kinds[sample.biome as usize] = true;
+                }
+            }
+            assert!(
+                kinds.into_iter().filter(|present| *present).count() >= 7,
+                "{seed}"
+            );
+        }
+    }
 
     #[test]
     fn procedural_capacity_changes_regrowth_without_rewriting_saved_stocks() {
