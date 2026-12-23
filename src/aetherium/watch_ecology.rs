@@ -192,6 +192,7 @@ pub(crate) struct WatchEcology {
 
 /// Only learned data is persisted; inherited circuitry is derived from the
 /// restored native genome, and decisions use live sensor inputs after reopen.
+#[cfg(any(target_os = "android", test))]
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Memory {
     sites: Vec<f32>,

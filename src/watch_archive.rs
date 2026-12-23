@@ -57,6 +57,14 @@ fn hatch_with(files: &Path, candidates: impl IntoIterator<Item = u64>) -> io::Re
 }
 
 #[cfg(target_os = "android")]
+pub(crate) fn hatch_at(files: &Path, seed: u64) -> io::Result<Jar> {
+    match hatch_with(files, [seed]) {
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => open(files, seed),
+        other => other,
+    }
+}
+
+#[cfg(target_os = "android")]
 pub(crate) fn catalog(files: &Path) -> Vec<(u64, String)> {
     let mut entries = Vec::new();
     let Ok(children) = fs::read_dir(files) else {

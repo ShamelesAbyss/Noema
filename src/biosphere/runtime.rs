@@ -31,6 +31,8 @@ struct Snapshot {
     profiles: Vec<ActiveSpecimen>,
     clock: f32,
     notes: Vec<String>,
+    #[serde(default)]
+    last_unix: u64,
 }
 
 pub(crate) struct Runtime {
@@ -46,6 +48,7 @@ pub(crate) struct Runtime {
     distant: Vec<ActiveSpecimen>,
     last_checkpoint: f64,
     pub(crate) world_clock: f32,
+    offline_seconds: u64,
 }
 
 fn xy(pos: Vec2) -> (f32, f32) {
@@ -70,7 +73,7 @@ impl Runtime {
         let seed = world.seed;
         let opened = save::load::<Snapshot>(&root, seed).map_err(|e| e.to_string())?;
         let recovered = matches!(&opened, save::Open::Recovered(_));
-        let (life, habitat, notes, world_clock, distant) = match opened {
+        let (life, habitat, notes, world_clock, distant, last_unix) = match opened {
             save::Open::Fresh => {
                 let mut life = Life::with_capacity(seed, POPULATION);
                 for c in candidates.iter() {
@@ -107,7 +110,7 @@ impl Runtime {
                         Default::default(),
                     ));
                 }
-                (life, habitat, Vec::new(), 0., distant)
+                (life, habitat, Vec::new(), 0., distant, 0)
             }
             save::Open::Current(s) | save::Open::Recovered(s) => {
                 let life = Life::from_json(&s.life)?;
@@ -144,7 +147,7 @@ impl Runtime {
                     return Err("Missing active Biosphere resident record".into());
                 }
                 candidates.clear();
-                (life, habitat, s.notes, s.clock, restored)
+                (life, habitat, s.notes, s.clock, restored, s.last_unix)
             }
         };
         let last_checkpoint = life.elapsed();
@@ -161,10 +164,48 @@ impl Runtime {
             distant,
             last_checkpoint,
             world_clock,
+            offline_seconds: if recovered || last_unix == 0 {
+                0
+            } else {
+                now_unix().saturating_sub(last_unix)
+            },
         };
         let anchor = world.landmark(noema_core::aetherium::Region::Grove);
         state.visible(candidates, vec2(anchor.x, anchor.y));
         Ok(state)
+    }
+
+    pub(crate) fn offline_offer(&self) -> Option<(u64, u32)> {
+        (self.offline_seconds >= 90).then(|| {
+            (
+                self.offline_seconds,
+                self.offline_seconds.saturating_mul(2).min(120) as u32,
+            )
+        })
+    }
+
+    pub(crate) fn apply_offline(
+        &mut self,
+        watch: &WatchEcology,
+        present: &[Crawler],
+        clock: f32,
+        ticks: u32,
+    ) -> Result<(), String> {
+        // An explicit snapshot preserves the unadvanced world as the previous
+        // checkpoint. This preview advances only climate/soil, not births,
+        // deaths, or actual creature trajectories.
+        let old = self.habitat.to_json()?;
+        let ran = self.habitat.advance(ticks.min(120));
+        self.note(format!(
+            "Estimated soil and weather recovery ({ran} ticks); residents unchanged"
+        ));
+        if let Err(e) = self.checkpoint(watch, present, clock, true) {
+            self.habitat = Habitat::from_json(&old, self.seed)?;
+            self.notes.pop();
+            return Err(e);
+        }
+        self.offline_seconds = 0;
+        Ok(())
     }
 
     pub(crate) fn population(&self) -> usize {
@@ -442,6 +483,7 @@ impl Runtime {
                         genome,
                         position,
                     } => {
+                        let genome = *genome;
                         let a = label(crawlers, parents[0]);
                         let b = label(crawlers, parents[1]);
                         let mut profile = OrganismProfile::new_for_genome(&genome, 0);
@@ -554,10 +596,93 @@ impl Runtime {
                 .collect(),
             clock,
             notes: self.notes.clone(),
+            last_unix: now_unix(),
         };
         save::checkpoint(&self.root, self.seed, &snapshot).map_err(|e| e.to_string())?;
         self.last_checkpoint = self.life.elapsed();
         Ok(())
+    }
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+pub(crate) async fn offline_choice(seconds: u64, ticks: u32) -> bool {
+    let mut pressed: Option<(u64, bool)> = None;
+    let mut armed = false;
+    loop {
+        clear_background(Color::from_rgba(14, 20, 36, 255));
+        let w = screen_width();
+        let h = screen_height();
+        let width = (w - 28.).min(520.);
+        let x = (w - width) * 0.5;
+        let top = (h * 0.30).max(18.);
+        draw_text("WHILE YOU WERE AWAY", x, top, 24., WHITE);
+        draw_text(
+            &format!(
+                "Away: {} min   /   Preview: {ticks} soil ticks",
+                seconds / 60
+            ),
+            x,
+            top + 29.,
+            16.,
+            SKYBLUE,
+        );
+        draw_text(
+            "No creatures age, breed, or die in this preview.",
+            x,
+            top + 52.,
+            (width / 23.).clamp(12., 18.),
+            WHITE,
+        );
+        let full = Rect::new(x, top + 68., width, 48.);
+        let skip = Rect::new(x, top + 122., width, 48.);
+        for (b, label) in [
+            (full, "Apply estimated weather and soil changes"),
+            (skip, "Resume unchanged"),
+        ] {
+            draw_rectangle(b.x, b.y, b.w, b.h, Color::from_rgba(33, 47, 77, 255));
+            draw_rectangle_lines(b.x, b.y, b.w, b.h, 1.2, SKYBLUE);
+            draw_text(
+                label,
+                b.x + 10.,
+                b.y + 29.,
+                (b.w / 22.).clamp(12., 18.),
+                WHITE,
+            );
+        }
+        let points = touches();
+        let dpi = macroquad::window::screen_dpi_scale().max(1.);
+        for t in &points {
+            let p = t.position / dpi;
+            match t.phase {
+                TouchPhase::Started if armed && pressed.is_none() => {
+                    pressed = if full.contains(p) {
+                        Some((t.id, true))
+                    } else if skip.contains(p) {
+                        Some((t.id, false))
+                    } else {
+                        None
+                    };
+                }
+                TouchPhase::Ended => {
+                    if let Some((id, apply)) = pressed.take() {
+                        if t.id == id && (if apply { full } else { skip }).contains(p) {
+                            return apply;
+                        }
+                    }
+                }
+                TouchPhase::Cancelled => pressed = None,
+                _ => (),
+            }
+        }
+        if points.is_empty() {
+            armed = true;
+        }
+        next_frame().await;
     }
 }
 

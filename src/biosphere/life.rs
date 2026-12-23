@@ -96,7 +96,7 @@ pub(crate) enum Event {
     Born {
         id: u64,
         parents: [u64; 2],
-        genome: Genome,
+        genome: Box<Genome>,
         position: Vec2,
     },
     Died {
@@ -591,7 +591,7 @@ impl Life {
             self.events.push(Event::Born {
                 id,
                 parents,
-                genome,
+                genome: Box::new(genome),
                 position,
             });
         }
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!(*id, genome.seed);
         assert_eq!(*position, Vec2::new(39.5, 5.));
         assert_eq!(
-            *genome,
+            **genome,
             Genome::crossbreed(
                 &life.record(1).unwrap().genome,
                 &life.record(2).unwrap().genome,

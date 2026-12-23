@@ -53,10 +53,13 @@ use creature::{interact_with_peers, Crawler, TOTAL_CATALOG_SPECIMENS};
 use lexicon::LexiconEngine;
 use macroquad::prelude::{
     clear_background, draw_circle, draw_line, draw_rectangle, draw_rectangle_lines, draw_text,
-    get_char_pressed, get_frame_time, get_screen_data, is_key_down, is_key_pressed,
-    is_mouse_button_down, is_mouse_button_pressed, mouse_position, mouse_wheel, next_frame,
-    screen_height, screen_width, set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode,
-    MouseButton, Vec2,
+    get_char_pressed, get_frame_time, get_screen_data, is_key_down, is_key_pressed, mouse_position,
+    mouse_wheel, next_frame, screen_height, screen_width, set_camera, set_default_camera, Camera2D,
+    Color, Conf, KeyCode, MouseButton, Vec2,
+};
+#[cfg(not(target_os = "android"))]
+use macroquad::prelude::{
+    is_key_down, is_key_pressed, is_mouse_button_down, is_mouse_button_pressed,
 };
 use navigation::Navigation;
 use noema_core::habitat::Habitat;
@@ -886,7 +889,7 @@ async fn run_application(
     #[cfg(target_os = "android")]
     let mut biosphere = if let (Some(root), Some(ecology)) = (biosphere_root, watch.as_mut()) {
         match biosphere::runtime::Runtime::open(root, aetherium, ecology, &mut crawlers) {
-            Ok(state) => {
+            Ok(mut state) => {
                 if crawlers.is_empty() {
                     biosphere::runtime::passage(
                         "This ecosystem went extinct",
@@ -896,6 +899,19 @@ async fn run_application(
                     return;
                 }
                 world_memory.clock = state.world_clock;
+                if let Some((seconds, ticks)) = state.offline_offer() {
+                    if biosphere::runtime::offline_choice(seconds, ticks).await
+                        && state
+                            .apply_offline(ecology, &crawlers, world_memory.clock, ticks)
+                            .is_err()
+                    {
+                        biosphere::runtime::passage(
+                            "Offline preview was not saved",
+                            "The previous world checkpoint is preserved.",
+                        )
+                        .await;
+                    }
+                }
                 Some(state)
             }
             Err(_) => {
@@ -1003,10 +1019,12 @@ async fn run_application(
             mobile_palette.begin(mode)
         };
         #[cfg(target_os = "android")]
+        let managed_population = biosphere.is_some();
+        #[cfg(target_os = "android")]
         let is_key_pressed = |code| {
             // Preserve one population authority. Sandbox spawning/import,
             // mutation and manual breeding still work outside Biosphere.
-            !(biosphere.is_some()
+            !(managed_population
                 && matches!(
                     code,
                     KeyCode::R

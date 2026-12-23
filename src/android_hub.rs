@@ -7,6 +7,7 @@ use std::path::PathBuf;
 enum Choice {
     Jar,
     ResumeJar,
+    HatchSeed,
     Library,
     Aetherium,
     Nursery,
@@ -48,7 +49,7 @@ impl HubLayout {
         } else {
             1
         };
-        let count: usize = if editing { 12 } else { 10 };
+        let count: usize = if editing { 12 } else { 11 };
         let rows = count.div_ceil(columns) as f32;
         let gap = (if compact { 5. } else { 7. }) * scale;
         let header = (if compact { 62. } else { 86. }) * scale;
@@ -198,6 +199,7 @@ pub(crate) async fn run(files: PathBuf) {
                 (Jar, "Hatch New Ecosystem"),
                 (ResumeJar, "Resume Last Ecosystem"),
                 (Library, "World Library"),
+                (HatchSeed, "Hatch from chosen seed"),
                 (Aetherium, "Enter Aetherium"),
                 (Nursery, "Grove nursery"),
                 (Seed, "World seed"),
@@ -261,11 +263,14 @@ pub(crate) async fn run(files: PathBuf) {
         }
         let Some(action) = action else { continue };
         match action {
-            Choice::Jar | Choice::ResumeJar => {
-                let result = if action == Choice::Jar {
-                    crate::watch_archive::hatch(&files)
-                } else {
-                    crate::watch_archive::resume(&files)
+            Choice::Jar | Choice::ResumeJar | Choice::HatchSeed => {
+                let result = match action {
+                    Choice::Jar => crate::watch_archive::hatch(&files),
+                    Choice::HatchSeed => digits
+                        .parse()
+                        .map_err(std::io::Error::other)
+                        .and_then(|seed| crate::watch_archive::hatch_at(&files, seed)),
+                    _ => crate::watch_archive::resume(&files),
                 };
                 match result {
                     Ok(jar) => {
@@ -361,7 +366,7 @@ mod tests {
             (700., 880.),
             (900., 704.),
         ] {
-            for (editing, count) in [(false, 10), (true, 12)] {
+            for (editing, count) in [(false, 11), (true, 12)] {
                 let layout = HubLayout::new(width, height, editing);
                 let buttons: Vec<_> = (0..count).map(|i| layout.slot(i)).collect();
                 assert!(

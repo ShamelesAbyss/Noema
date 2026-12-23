@@ -71,4 +71,4 @@ Lakes, islands, and waterways affect the terrain shader and native physical flow
 
 Use Controls → Biosphere for ecology pause/speed and the World Journal. The microscope shows full body, neural activity and organ excitation layers. In wide view the microscope sits beside the world. The World Library reopens local worlds by their own seeds. A recovered checkpoint is intentionally read-only. The separate Android package does not migrate previous tester stores or access the desktop memorial.
 
-Known scope: no unattended offline progression, no sweeping claim of Android performance, and no Vulkan renderer switch. Deep distant behavior is coarser than the near simulation and the journal does not yet graph all history.
+Known scope: the optional capped offline preview estimates climate and soil changes only, never moves or ages creatures, no sweeping claim of Android performance, and no Vulkan renderer switch. Deep distant behavior is coarser than the near simulation and the journal does not yet graph all history.
