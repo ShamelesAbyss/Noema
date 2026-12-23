@@ -992,11 +992,15 @@ async fn run_application(
     #[cfg(target_os = "android")]
     let mut android_first_frame = true;
     #[cfg(target_os = "android")]
-    let mut smoke_journal =
+    let smoke_journal_enabled =
         biosphere.is_some() && crate::android_host::smoke_world_seed().is_some();
     #[cfg(target_os = "android")]
+    let mut smoke_journal = smoke_journal_enabled;
+    #[cfg(target_os = "android")]
+    let mut previous_journal_viewport = None;
+    #[cfg(target_os = "android")]
     let mut smoke_audio =
-        smoke_journal.then(|| (std::time::Instant::now(), None::<u32>, 0.0_f32, 0.0_f32));
+        smoke_journal_enabled.then(|| (std::time::Instant::now(), None::<u32>, 0.0_f32, 0.0_f32));
     #[cfg(target_os = "android")]
     let mut android_document = None::<u64>;
     #[cfg(target_os = "android")]
@@ -3884,7 +3888,27 @@ async fn run_application(
         }
         #[cfg(target_os = "android")]
         mobile_palette.draw();
+        #[cfg(target_os = "android")]
+        let rendered_journal_viewport = if smoke_journal_enabled {
+            journal_atlas_drawn.map(|has_atlas| {
+                let dpi = macroquad::window::screen_dpi_scale().max(1.);
+                (
+                    (screen_width() * dpi).round() as u32,
+                    (screen_height() * dpi).round() as u32,
+                    has_atlas,
+                )
+            })
+        } else {
+            None
+        };
         next_frame().await;
+        #[cfg(target_os = "android")]
+        if let Some((width, height, atlas)) = rendered_journal_viewport {
+            if previous_journal_viewport != rendered_journal_viewport {
+                crate::android_host::smoke_journal_viewport(width, height, atlas);
+                previous_journal_viewport = rendered_journal_viewport;
+            }
+        }
         #[cfg(target_os = "android")]
         if std::mem::take(&mut android_first_frame) {
             let dpi = macroquad::window::screen_dpi_scale().max(1.);

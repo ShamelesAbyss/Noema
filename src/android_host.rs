@@ -203,6 +203,17 @@ pub(crate) fn smoke_audio_mark(marker: &str) {
     }
 }
 
+pub(crate) fn smoke_journal_viewport(width: u32, height: u32, has_atlas: bool) {
+    let root = files_root();
+    if root.join("noema-native-smoke-enabled").is_file() {
+        let panel = if has_atlas { "atlas" } else { "census" };
+        let _ = std::fs::write(
+            root.join("noema-native-smoke-journal-viewport"),
+            format!("{width} {height} {panel}"),
+        );
+    }
+}
+
 /// Seed override only for isolated hosted smoke. A private sentinel planted
 /// via run-as is required; normal Android hatch behavior stays random.
 pub(crate) fn smoke_world_seed() -> Option<u64> {

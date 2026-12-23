@@ -296,7 +296,7 @@ if [[ "$failed" == 0 ]]; then
   adb shell am force-stop "$pkg"
   [[ -z "$(adb shell pidof "$pkg" | tr -d '\r' || true)" ]]
   timeout 8 adb exec-out run-as "$pkg" cat "$checkpoint" > "$out/wilds-pre-restart.json"
-  adb shell "run-as $pkg rm -f files/noema-native-smoke-receipt files/noema-native-smoke-journal"
+  adb shell "run-as $pkg rm -f files/noema-native-smoke-receipt files/noema-native-smoke-journal files/noema-native-smoke-journal-viewport"
   adb shell am start -W -n "$pkg/com.shamelesabyss.noema.android.MainActivity" |
     tee "$out/resume-activity.txt"
   grep -q 'Status: ok' "$out/resume-activity.txt"
@@ -380,6 +380,87 @@ if [[ "$failed" == 0 ]]; then
   # Keep a budget margin under the 11-minute outer smoke timeout.
   { ((SECONDS < 580)) && capture_journal; } > "$out/wilds-journal-scope.txt" ||
     printf 'Journal evidence unavailable; primary smoke result is independent.\n' >> "$out/wilds-journal-scope.txt"
+fi
+
+# Supplemental rotation evidence from this disposable AVD, not a physical Fold.
+# In each orientation require a native Journal viewport and a guest screenshot.
+avd_rotation_setting() {
+  timeout 4 adb shell settings get system "$1" | tr -d '\r'
+}
+
+capture_journal_orientation() {
+  local orientation="$1" png="$2" viewport width height panel
+  local until=$((SECONDS + 15))
+  while ((SECONDS < until)); do
+    viewport="$(timeout 3 adb shell "run-as $pkg cat files/noema-native-smoke-journal-viewport" | tr -d '\r')" ||
+      viewport=
+    read -r width height panel <<< "$viewport"
+    if [[ "$width" =~ ^[1-9][0-9]{0,4}$ && "$height" =~ ^[1-9][0-9]{0,4}$ &&
+          "$panel" =~ ^(atlas|census)$ ]] &&
+       { { [[ "$orientation" == portrait ]] && ((height > width)); } ||
+         { [[ "$orientation" == landscape ]] && ((width > height)); }; }; then
+      timeout 4 adb exec-out screencap -p > "$png.partial" || return 1
+      if python3 - "$png.partial" "$orientation" <<'PYPNG'
+from pathlib import Path
+from struct import unpack
+import sys
+
+png = Path(sys.argv[1]).read_bytes()
+assert len(png) > 4000 and png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
+width, height = unpack(">II", png[16:24])
+assert (height > width) if sys.argv[2] == "portrait" else (width > height)
+print(f"guest screenshot: {width}x{height}")
+PYPNG
+      then
+        mv -- "$png.partial" "$png" || return 1
+        printf 'native presented %s journal: %sx%s (%s)\n' "$orientation" "$width" "$height" "$panel"
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+capture_journal_rotation() (
+  local initial_auto initial_rotation origin_pid final_pid
+  initial_auto="$(avd_rotation_setting accelerometer_rotation)" || return 1
+  initial_rotation="$(avd_rotation_setting user_rotation)" || return 1
+  [[ "$initial_auto" =~ ^(0|1|null)$ && "$initial_rotation" =~ ^([0-3]|null)$ ]] || return 1
+  restore_avd_orientation() {
+    local key value ok=0
+    for key in user_rotation accelerometer_rotation; do
+      value="$initial_rotation"
+      [[ "$key" != accelerometer_rotation ]] || value="$initial_auto"
+      if [[ "$value" == null ]]; then
+        timeout 4 adb shell settings delete system "$key" >/dev/null || ok=1
+      else
+        timeout 4 adb shell settings put system "$key" "$value" >/dev/null || ok=1
+      fi
+      [[ "$(avd_rotation_setting "$key")" == "$value" ]] || ok=1
+    done
+    return "$ok"
+  }
+  origin_pid="$(timeout 4 adb shell pidof "$pkg" | tr -d '\r')" || return 1
+  [[ "$origin_pid" =~ ^[0-9]+$ ]] || return 1
+  capture_journal_orientation portrait "$out/wilds-journal-rotation-before.png" || return 1
+  trap 'restore_avd_orientation || printf "AVD rotation setting restore could not be verified.\n"' EXIT
+  timeout 4 adb shell settings put system accelerometer_rotation 0 || return 1
+  timeout 4 adb shell settings put system user_rotation 1 || return 1
+  capture_journal_orientation landscape "$out/wilds-journal-landscape.png" || return 1
+  timeout 4 adb shell settings put system user_rotation 0 || return 1
+  capture_journal_orientation portrait "$out/wilds-journal-rotation-back.png" || return 1
+  final_pid="$(timeout 4 adb shell pidof "$pkg" | tr -d '\r')" || return 1
+  [[ "$origin_pid" == "$final_pid" ]] || return 1
+  restore_avd_orientation || return 1
+  trap - EXIT
+  printf 'Portrait to landscape to portrait; same native process, AVD settings restored.\n'
+)
+
+if [[ "$failed" == 0 && -s "$out/wilds-journal.png" ]]; then
+  # Leave ample budget for all three probes and restoring original settings.
+  { ((SECONDS < 490)) && capture_journal_rotation; } > "$out/wilds-rotation-scope.txt" ||
+    printf 'Hosted rotation evidence incomplete; primary smoke result is independent.\n' >> "$out/wilds-rotation-scope.txt"
 fi
 
 exit "$failed"
