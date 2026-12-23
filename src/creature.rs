@@ -107,6 +107,10 @@ pub struct Crawler {
     pub(crate) nerve: ChamberNerve,
     pub(crate) motor_pulse: MotorPulse,
     brain_tick: u64,
+    #[cfg(target_os = "android")]
+    biosphere_pace: f32,
+    #[cfg(target_os = "android")]
+    biosphere_waypoint_live: bool,
     pub(crate) thought: [f32; HIDDEN],
     voice_id: u64,
     pub(crate) individual_id: IndividualId,
@@ -323,6 +327,10 @@ impl Crawler {
             nerve: ChamberNerve::default(),
             motor_pulse: MotorPulse::default(),
             brain_tick: 0,
+            #[cfg(target_os = "android")]
+            biosphere_pace: 1.,
+            #[cfg(target_os = "android")]
+            biosphere_waypoint_live: false,
             thought: [0.; HIDDEN],
             voice_id: NEXT_VOICE_ID.fetch_add(1, Ordering::Relaxed),
             individual_id: IndividualId::fresh(),
@@ -450,6 +458,62 @@ impl Crawler {
             self.guided_for = Intent::Guided.dwell_seconds();
             self.wander_timer = 0.0;
         }
+    }
+
+    pub(crate) fn ecology_waypoint(&mut self, target: MqVec2, intent: Intent, dt: f32) {
+        if self.autonomy_due(dt) && target.is_finite() && intent != Intent::Guided {
+            self.target_pos = target;
+            self.intent = intent;
+            self.wander_timer = 1.45;
+        }
+    }
+
+    /// Expose the same neural decision that moved the simulated actor in
+    /// its existing anatomy and neural microscope. No saved genome or
+    /// specimen state changes, and no display-only behaviour is fabricated.
+    #[cfg(target_os = "android")]
+    pub(crate) fn express_biosphere_instinct(
+        &mut self,
+        readout: noema_core::temperament::InstinctReadout,
+    ) {
+        let alert = readout.vigilance.max(readout.drive).clamp(0., 1.);
+        if alert < 0.16 {
+            return;
+        }
+        self.thought = readout.activation;
+        self.nerve.impulse(0, alert * 0.73);
+        if let Some(head) = self.rig.nodes.first_mut() {
+            head.excite = head.excite.max(alert * 0.88);
+        }
+    }
+
+    /// Survival routes interrupt autonomous wandering, never direct guidance.
+    /// Pass None as soon as a tactic stops to discard its stale destination.
+    #[cfg(target_os = "android")]
+    pub(crate) fn biosphere_waypoint(&mut self, target: Option<MqVec2>) {
+        if self.guided_for > 0. {
+            self.biosphere_waypoint_live = false;
+            return;
+        }
+        if let Some(destination) = target.filter(|p| p.is_finite()) {
+            self.target_pos = destination;
+            self.intent = Intent::Revisit;
+            self.wander_timer = 0.20;
+            self.biosphere_waypoint_live = true;
+        } else if std::mem::take(&mut self.biosphere_waypoint_live) {
+            self.target_pos = self.head_pos();
+            self.intent = Intent::Drift;
+            self.wander_timer = 0.;
+        }
+    }
+
+    /// Temporary ecological stride bias, ignored while directly guided.
+    /// Reset with None when the life system has no active tactic for this rig.
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_biosphere_pace(&mut self, pace: Option<f32>) {
+        self.biosphere_pace = pace
+            .filter(|value| value.is_finite())
+            .map_or(1., |value| value.clamp(0.35, 1.65));
     }
 
     fn light_note(&mut self, cue: Cue, chamber: usize, note: usize) {
@@ -889,6 +953,7 @@ impl Crawler {
     }
 
     fn voice_contacts(&mut self, audio: &SoundEngine, center_x: f32, half_w: f32) {
+        let sparse = audio.sparse_contacts();
         for &i in &self.landed {
             let limb = &self.rig.limbs[i];
             let chamber = limb.node_idx;
@@ -896,14 +961,17 @@ impl Crawler {
             let reach = (limb.rest_reach / 130.).clamp(0., 1.);
             self.nerve.impulse(chamber, 0.42 + reach * 0.27);
             let pan = ((limb.foot_pos.x - center_x) / half_w.max(200.)).clamp(-0.9, 0.9);
-            audio.play_genome_sound(
-                NodeSoundKind::Footstep,
-                &self.genome.sonic,
-                limb.pitch_idx,
-                pan,
-                (0.27 + self.vel.length() * 0.002 + residual * 0.23).clamp(0.27, 0.72),
-            );
-            if i.is_multiple_of(2) && residual > 0.32 {
+            if audio.allow_soft_contact() {
+                audio.play_genome_sound(
+                    NodeSoundKind::Footstep,
+                    &self.genome.sonic,
+                    limb.pitch_idx,
+                    pan,
+                    (0.27 + self.vel.length() * 0.002 + residual * 0.23).clamp(0.27, 0.72)
+                        * if sparse { 0.58 } else { 1. },
+                );
+            }
+            if !sparse && i.is_multiple_of(2) && residual > 0.32 {
                 if let Some(node) = self.rig.nodes.get(chamber) {
                     audio.play_genome_sound(
                         NodeSoundKind::SpineChamber,
@@ -1018,11 +1086,18 @@ impl Crawler {
             );
         }
 
+        let speed_mul = self.genome.speed_mul;
+        #[cfg(target_os = "android")]
+        let speed_mul = if self.guided_for > 0. {
+            speed_mul
+        } else {
+            speed_mul * self.biosphere_pace
+        };
         self.vel = to_mq(self.propulsion.steer(
             to_core(self.vel),
             to_core(self.target_pos - h_pos),
             self.phase,
-            self.genome.speed_mul,
+            speed_mul,
             dt_c,
         ));
 

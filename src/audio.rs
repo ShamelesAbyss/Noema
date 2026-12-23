@@ -43,6 +43,8 @@ enum AudioEvent {
     Duet([VoiceSignal; 2]),
     Cathedral([Option<VoiceSignal>; 4]),
     SpatialWaystone([Option<VoiceSignal>; 3], f32),
+    #[cfg(any(target_os = "android", test))]
+    SpatialDuet([([Option<VoiceSignal>; 3], f32); 2]),
     ToneExchange([VoiceSignal; 3], Option<[VoiceSignal; 3]>),
     SetDroneMood {
         root_freq: f32,
@@ -66,6 +68,15 @@ struct VoiceSignal {
     fm_ratio: f32,
     noise_mix: f32,
     delay_ms: u16,
+}
+
+// Calibrated mobile-only makeup gain, ahead of the existing soft limiter
+// and application master. Desktop sound and offline captures retain unity.
+#[cfg(any(target_os = "android", test))]
+const ANDROID_LIVE_GAIN: f32 = 2.75;
+
+fn limited_channel(input: f32, gain: f32, master: f32) -> f32 {
+    ((input * gain).tanh() * 0.85 * master).clamp(-0.85, 0.85)
 }
 
 const MAX_QUEUED_VOICES: usize = 64;
@@ -390,6 +401,8 @@ struct TactileSynthSource {
     drone_warmth: f32,
     muted: bool,
     master_volume: f32,
+    live_gain: f32,
+    isolated: bool,
     delay_l: Vec<f32>,
     delay_r: Vec<f32>,
     delay_idx_l: usize,
@@ -424,6 +437,8 @@ impl TactileSynthSource {
             drone_warmth: 0.4,
             muted,
             master_volume: finite_clamp(master_volume, 0.0, 1.0, 0.0),
+            live_gain: 1.0,
+            isolated: false,
             delay_l: vec![0.0; 14112],
             delay_r: vec![0.0; 19845],
             delay_idx_l: 0,
@@ -548,6 +563,14 @@ impl TactileSynthSource {
                     self.start_filtered_transient(signal, brightness);
                 }
             }
+            #[cfg(any(target_os = "android", test))]
+            AudioEvent::SpatialDuet(parts) => {
+                for (voices, brightness) in parts {
+                    for signal in voices.into_iter().flatten() {
+                        self.start_filtered_transient(signal, brightness);
+                    }
+                }
+            }
             AudioEvent::ToneExchange(call, reply) => self.start_exchange(call, reply),
             AudioEvent::SetDroneMood {
                 root_freq,
@@ -590,8 +613,10 @@ impl TactileSynthSource {
                 * 0.52
                 + overtone * (0.24 * self.drone_warmth);
         let drone_amp = 0.015 * (0.65 + 0.35 * lfo);
-        mix_l += drone * drone_amp;
-        mix_r += drone * drone_amp;
+        if !self.isolated {
+            mix_l += drone * drone_amp;
+            mix_r += drone * drone_amp;
+        }
 
         for v in &mut self.voices {
             if !v.active {
@@ -645,6 +670,11 @@ impl TactileSynthSource {
         self.delay_idx_r = (self.delay_idx_r + 1) % self.delay_r.len();
 
         let (bed_l, bed_r, blend) = self.aeterna.next(self.aeterna_controls);
+        let (bed_l, bed_r, blend) = if self.isolated {
+            (0., 0., 0.)
+        } else {
+            (bed_l, bed_r, blend)
+        };
         // Keep the habitat mix and its tails alive, but inaudible behind the
         // memorial. The same master limiter and mute apply to both scenes.
         let outside = 1.0 - blend;
@@ -670,13 +700,13 @@ impl TactileSynthSource {
             (0.0, 0.0)
         } else if blend == 0.0 && bed_l == 0.0 && bed_r == 0.0 {
             (
-                ((mix_l + dl * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
-                ((mix_r + dr * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
+                limited_channel(mix_l + dl * 0.28, self.live_gain, vol),
+                limited_channel(mix_r + dr * 0.28, self.live_gain, vol),
             )
         } else {
             (
-                (((mix_l + dl * 0.28) * outside + bed_l).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
-                (((mix_r + dr * 0.28) * outside + bed_r).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
+                limited_channel((mix_l + dl * 0.28) * outside + bed_l, self.live_gain, vol),
+                limited_channel((mix_r + dr * 0.28) * outside + bed_r, self.live_gain, vol),
             )
         }
     }
@@ -717,6 +747,8 @@ struct OutputProbe {
     peak: AtomicU32,
     test_requested: std::sync::atomic::AtomicBool,
     frontier_output_closed: std::sync::atomic::AtomicBool,
+    scene_epoch: AtomicU32,
+    scene_mode: AtomicU32,
 }
 
 fn write_device_frames<T: SizedSample + FromSample<f32>>(
@@ -768,16 +800,52 @@ fn native_stream<T: SizedSample + FromSample<f32>>(
     let channels = usize::from(config.channels);
     let rate = config.sample_rate.0;
     let mut audition = 0;
+    let mut scene_epoch = 0;
     let failures = Arc::clone(&probe);
     device.build_output_stream(
         config,
         move |output: &mut [T], _| {
+            let epoch = probe.scene_epoch.load(Ordering::Acquire);
+            let mode = probe.scene_mode.load(Ordering::Relaxed);
+            if epoch != scene_epoch {
+                scene_epoch = epoch;
+                // Drop the old listening scene's queued transients and reverb
+                // without reopening the device or allocating on its callback.
+                for _ in 0..MAX_QUEUED_VOICES {
+                    if synth.rx.try_recv().is_err() {
+                        break;
+                    }
+                }
+                synth.voices.fill(Voice::default());
+                synth.delay_l.fill(0.);
+                synth.delay_r.fill(0.);
+            }
+            synth.isolated = mode == 2;
+            let scene_gain = match mode {
+                1 => 0.46,
+                2 => 0.69,
+                _ => 1.,
+            };
             if probe.test_requested.swap(false, Ordering::Relaxed) {
                 audition = rate;
             }
             let closed = probe.frontier_output_closed.load(Ordering::Acquire);
+            #[cfg(target_os = "android")]
+            let closed = closed || !crate::android_host::audio_allowed();
+            if closed {
+                // Do not replay an audition held during a background/surface gap.
+                audition = 0;
+                if let Some(meter) = &synth.aeterna_meter {
+                    if meter.load(Ordering::Relaxed) != 0 {
+                        meter.store(0, Ordering::Relaxed);
+                    }
+                }
+                synth.meter_frames = 0;
+                synth.meter_peak = 0.0;
+            }
             let peak = write_frontier_guarded_frames(output, channels, closed, || {
                 let (left, right) = synth.synthesize_stereo_frame();
+                let (left, right) = (left * scene_gain, right * scene_gain);
                 if audition == 0 {
                     return (left, right);
                 }
@@ -822,6 +890,10 @@ pub struct SoundEngine {
     mood_tx: Option<SyncSender<AudioEvent>>,
     aeterna_controls: Cell<AeternaControls>,
     aeterna_meter: Arc<AtomicU32>,
+    #[cfg(target_os = "android")]
+    scene_key: Cell<(u64, u32)>,
+    #[cfg(target_os = "android")]
+    last_soft_contact: Cell<Option<Instant>>,
     pub muted: bool,
     pub master_volume: f32,
 }
@@ -845,6 +917,10 @@ impl SoundEngine {
             mood_tx: None,
             aeterna_controls: Cell::default(),
             aeterna_meter: Arc::default(),
+            #[cfg(target_os = "android")]
+            scene_key: Cell::new((0, 0)),
+            #[cfg(target_os = "android")]
+            last_soft_contact: Cell::new(None),
             muted,
             master_volume: finite_clamp(master_volume, 0.0, 1.0, 0.0),
         }
@@ -868,6 +944,10 @@ impl SoundEngine {
         let mut synth = TactileSynthSource::new(rx, mood_rx, self.muted, self.master_volume);
         let rate = config.sample_rate.0;
         synth.sample_rate = rate;
+        #[cfg(target_os = "android")]
+        {
+            synth.live_gain = ANDROID_LIVE_GAIN;
+        }
         synth.delay_l.resize((f64::from(rate) * 0.32) as usize, 0.);
         synth.delay_r.resize((f64::from(rate) * 0.45) as usize, 0.);
         synth.aeterna = Soundscape::new(rate);
@@ -932,11 +1012,21 @@ impl SoundEngine {
             self.output_detail = error;
             eprintln!("NOEMA audio: {}", self.output_detail);
         }
+        #[cfg(target_os = "android")]
+        crate::android_host::set_audio_wanted(
+            self.stream.is_some() && !self.muted && self.master_volume > 0.001,
+            true,
+        );
     }
 
     /// Read callback liveness only. Reopen the device on explicit request;
     /// some platform drivers may block while opening a device.
     pub(crate) fn poll_output(&mut self) {
+        #[cfg(target_os = "android")]
+        crate::android_host::set_audio_wanted(
+            self.stream.is_some() && !self.muted && self.master_volume > 0.001,
+            false,
+        );
         let callback = self.output_probe.callbacks.load(Ordering::Relaxed);
         let now = Instant::now();
         if callback != self.last_callback {
@@ -972,6 +1062,10 @@ impl SoundEngine {
         }
         if self.output_probe.callbacks.load(Ordering::Relaxed) == 0 {
             return format!("Waiting for device callback · {}", self.output_detail);
+        }
+        #[cfg(target_os = "android")]
+        if !crate::android_host::audio_allowed() {
+            return "Audio paused by Android · retry to resume".into();
         }
         format!("Output active · {}", self.output_detail)
     }
@@ -1229,6 +1323,20 @@ impl SoundEngine {
     }
 
     /// Stage the soundscape controls for the next drone/control update.
+    #[cfg(target_os = "android")]
+    pub(crate) fn encounter_spatial(
+        &self,
+        speakers: [(&Genome, f32, AcousticPath); 2],
+        closeness: f32,
+    ) -> bool {
+        !self.muted
+            && self.master_volume > 0.001
+            && self
+                .tx
+                .as_ref()
+                .is_some_and(|tx| tx.try_send(spatial_duet_event(speakers, closeness)).is_ok())
+    }
+
     pub(crate) fn update_aeterna(&self, active: bool, settings: crate::aeterna::GardenSettings) {
         self.aeterna_controls.set(AeternaControls {
             active,
@@ -1281,10 +1389,58 @@ impl SoundEngine {
     }
 
     pub(crate) fn output_available(&self) -> bool {
+        #[cfg(target_os = "android")]
+        if !crate::android_host::audio_allowed() {
+            return false;
+        }
         self.stream.is_some()
             && !self.stalled
             && self.output_probe.callbacks.load(Ordering::Relaxed) != 0
             && !self.output_probe.failed.load(Ordering::Relaxed)
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_wilds_scene(&self, scene: (u64, u32)) {
+        // Recreated output probes start in mode zero; restore the current
+        // mode even if the game-world focus key has not changed.
+        let changed = self.scene_key.replace(scene) != scene;
+        let old = self
+            .output_probe
+            .scene_mode
+            .swap(scene.1, Ordering::Relaxed);
+        if changed || old != scene.1 {
+            self.last_soft_contact.set(None);
+            self.output_probe
+                .scene_epoch
+                .fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn sparse_contacts(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            self.output_probe.scene_mode.load(Ordering::Relaxed) != 0
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn allow_soft_contact(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            if self.sparse_contacts() {
+                let now = Instant::now();
+                if self.last_soft_contact.get().is_some_and(|last| {
+                    now.saturating_duration_since(last) < Duration::from_millis(145)
+                }) {
+                    return false;
+                }
+                self.last_soft_contact.set(Some(now));
+            }
+        }
+        true
     }
 
     /// Most recent procedural bed peak (before limiting, after master gain).
@@ -1323,6 +1479,26 @@ fn frontier_score_controls(profile: Option<crate::frontier_sound::Profile>) -> A
 /// engine path drives gain, stereo position, a low-pass, and two bounded
 /// early reflections through the existing voice pool (one queue item).
 fn spatial_waystone_event(signal: VoiceSignal, path: AcousticPath) -> AudioEvent {
+    let (voices, brightness) = spatial_packet(signal, path);
+    AudioEvent::SpatialWaystone(voices, brightness)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn spatial_duet_event(
+    mut speakers: [(&Genome, f32, AcousticPath); 2],
+    closeness: f32,
+) -> AudioEvent {
+    // encounter_voices orders by genetic seed, so keep the acoustic paths
+    // attached to the correct speakers in that same order.
+    if speakers[0].0.seed > speakers[1].0.seed {
+        speakers.swap(0, 1);
+    }
+    let [a, b] = speakers;
+    let [first, second] = encounter_voices((a.0, a.1), (b.0, b.1), closeness);
+    AudioEvent::SpatialDuet([spatial_packet(first, a.2), spatial_packet(second, b.2)])
+}
+
+fn spatial_packet(signal: VoiceSignal, path: AcousticPath) -> ([Option<VoiceSignal>; 3], f32) {
     let pan = finite_clamp(path.pan, -1., 1., 0.);
     let gain = finite_clamp(path.occlusion_gain, 0.04, 1., 1.);
     let brightness = finite_clamp(path.brightness, 0.08, 1., 1.);
@@ -1342,12 +1518,12 @@ fn spatial_waystone_event(signal: VoiceSignal, path: AcousticPath) -> AudioEvent
                 pan: (direct.pan + offset).clamp(-0.95, 0.95),
                 amplitude: direct.amplitude * weight * enclosure,
                 decay_sec: direct.decay_sec * 0.76,
-                delay_ms,
+                delay_ms: direct.delay_ms.saturating_add(delay_ms),
                 ..direct
             });
         }
     }
-    AudioEvent::SpatialWaystone(voices, brightness)
+    (voices, brightness)
 }
 
 fn cathedral_event(sonic: &SonicGenome, strike: Strike) -> AudioEvent {
@@ -1488,18 +1664,8 @@ pub(crate) fn capture_aftertones(path: &Path) -> io::Result<()> {
     let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
     let (_mood, moods) = mpsc::sync_channel(1);
     let engine = SoundEngine {
-        stream: None,
-        output_probe: Arc::default(),
-        output_detail: String::new(),
-        callback_deadline: None,
-        stalled: false,
-        last_callback: 0,
         tx: Some(tx),
-        mood_tx: None,
-        aeterna_controls: Cell::default(),
-        aeterna_meter: Arc::default(),
-        muted: false,
-        master_volume: 0.75,
+        ..SoundEngine::disconnected(0.75, false)
     };
     let genome = Genome::from_seed(19);
     let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
@@ -1615,18 +1781,9 @@ pub(crate) fn capture_brush(
     let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
     let (mood_tx, moods) = mpsc::sync_channel(1);
     let engine = SoundEngine {
-        stream: None,
-        output_probe: Arc::default(),
-        output_detail: String::new(),
-        callback_deadline: None,
-        stalled: false,
-        last_callback: 0,
         tx: Some(tx),
         mood_tx: Some(mood_tx),
-        aeterna_controls: Cell::default(),
-        aeterna_meter: Arc::default(),
-        muted: false,
-        master_volume: 0.77,
+        ..SoundEngine::disconnected(0.77, false)
     };
     let source = TactileSynthSource::new(rx, moods, false, 0.77);
     write_stereo(
@@ -1793,6 +1950,76 @@ fn write_stereo(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn focused_mix_is_silent_until_an_allowed_note_and_keeps_master_mute() {
+        let (_notes, rx) = mpsc::sync_channel(1);
+        let (_controls, moods) = mpsc::sync_channel(1);
+        let mut source = TactileSynthSource::new(rx, moods, false, 0.8);
+        source.aeterna_controls = AeternaControls {
+            active: true,
+            underlay: true,
+            cue: 0,
+            nature: true,
+            gain: 0.8,
+            ..AeternaControls::default()
+        };
+        source.isolated = true;
+        for _ in 0..22050 {
+            assert_eq!(source.synthesize_stereo_frame(), (0., 0.));
+        }
+        source.process_event(AudioEvent::TriggerVoice {
+            freq: 392.,
+            freq_end: 392.,
+            pan: 0.,
+            amplitude: 0.20,
+            decay_sec: 0.30,
+            fm_index: 0.,
+            fm_ratio: 1.,
+            noise_mix: 0.,
+        });
+        let peak = (0..2048).fold(0.0_f32, |peak, _| {
+            let (l, r) = source.synthesize_stereo_frame();
+            peak.max(l.abs().max(r.abs()))
+        });
+        assert!(peak > 0.01, "one allowed note remains audible");
+        source.muted = true;
+        for _ in 0..64 {
+            assert_eq!(source.synthesize_stereo_frame(), (0., 0.));
+        }
+
+        let (_notes, rx) = mpsc::sync_channel(1);
+        let (_controls, moods) = mpsc::sync_channel(1);
+        let mut overview = TactileSynthSource::new(rx, moods, false, 0.8);
+        overview.aeterna_controls = source.aeterna_controls;
+        let peak = (0..2048).fold(0.0_f32, |peak, _| {
+            let (l, r) = overview.synthesize_stereo_frame();
+            peak.max(l.abs().max(r.abs()))
+        });
+        assert!(peak > 0.001, "overview still has its background mix");
+    }
+
+    #[test]
+    fn android_live_gain_makes_quiet_output_clearer_without_overriding_master() {
+        for input in [0.007_f32, 0.02, 0.04, 0.08] {
+            let old = limited_channel(input, 1.0, 0.78);
+            let mobile = limited_channel(input, ANDROID_LIVE_GAIN, 0.78);
+            assert!(
+                (2.7..2.76).contains(&(mobile / old)),
+                "{input}: {old} -> {mobile}"
+            );
+        }
+        for master in [0.0_f32, 0.3, 0.78, 1.0] {
+            assert_eq!(
+                limited_channel(100.0, ANDROID_LIVE_GAIN, master),
+                0.85 * master
+            );
+            assert_eq!(
+                limited_channel(-100.0, ANDROID_LIVE_GAIN, master),
+                -0.85 * master
+            );
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -1969,18 +2196,8 @@ mod tests {
         .unwrap();
         let (tx, rx) = mpsc::sync_channel(1);
         let mut engine = SoundEngine {
-            stream: None,
-            output_probe: Arc::default(),
-            output_detail: String::new(),
-            callback_deadline: None,
-            stalled: false,
-            last_callback: 0,
             tx: Some(tx),
-            mood_tx: None,
-            aeterna_controls: Cell::default(),
-            aeterna_meter: Arc::default(),
-            muted: true,
-            master_volume: 0.75,
+            ..SoundEngine::disconnected(0.75, true)
         };
         assert!(!engine.cathedral(&signature(), strike) && rx.try_recv().is_err());
         engine.muted = false;
@@ -2008,6 +2225,42 @@ mod tests {
         ];
         assert_eq!(seen, expected);
         assert!((0.01..0.48).contains(&room_peak));
+    }
+
+    #[test]
+    fn wilds_duet_keeps_each_speaker_path_and_reply_onset_in_one_native_packet() {
+        use eidolith::{
+            resonance_acoustics::trace_acoustic_path,
+            worldforge::cosmogenesis::materials::CosmoMatter,
+        };
+        let dry = trace_acoustic_path(-5, 0, 0, 0, |_, _| CosmoMatter::Air);
+        let canopy = trace_acoustic_path(5, 0, 0, 0, |x, y| {
+            if (1..=8).contains(&x) && (-4..=4).contains(&y) {
+                CosmoMatter::Timber
+            } else {
+                CosmoMatter::Air
+            }
+        });
+        let a = Genome::from_seed(41);
+        let b = Genome::from_seed(97);
+        let vanilla = encounter_voices((&a, -0.5), (&b, 0.4), 0.65);
+        let AudioEvent::SpatialDuet([(first, clear), (reply, sheltered)]) =
+            spatial_duet_event([(&b, 0.4, canopy), (&a, -0.5, dry)], 0.65)
+        else {
+            panic!("expected one spatial chorus packet");
+        };
+        let direct_a = first[0].unwrap();
+        let direct_b = reply[0].unwrap();
+        assert_eq!(direct_a.freq, vanilla[0].freq);
+        assert_eq!(direct_b.freq, vanilla[1].freq);
+        assert_eq!(direct_a.delay_ms, vanilla[0].delay_ms);
+        assert_eq!(direct_b.delay_ms, vanilla[1].delay_ms);
+        assert!(direct_a.pan < 0. && direct_b.pan > 0.);
+        assert_eq!(clear, 1.);
+        assert!(sheltered < clear && direct_b.amplitude < vanilla[1].amplitude);
+        for reflection in reply[1..].iter().flatten() {
+            assert!(reflection.delay_ms > direct_b.delay_ms);
+        }
     }
 
     #[test]
@@ -2145,18 +2398,8 @@ mod tests {
     fn anatomical_keys_ticks_and_membranes_form_three_distinct_native_voices() {
         let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
         let engine = SoundEngine {
-            stream: None,
-            output_probe: Arc::default(),
-            output_detail: String::new(),
-            callback_deadline: None,
-            stalled: false,
-            last_callback: 0,
             tx: Some(tx),
-            mood_tx: None,
-            aeterna_controls: Cell::default(),
-            aeterna_meter: Arc::default(),
-            muted: false,
-            master_volume: 0.75,
+            ..SoundEngine::disconnected(0.75, false)
         };
         let tune = signature();
         for kind in [
@@ -2291,18 +2534,9 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         let (mood_tx, moods) = mpsc::sync_channel(1);
         let engine = SoundEngine {
-            stream: None,
-            output_probe: Arc::default(),
-            output_detail: String::new(),
-            callback_deadline: None,
-            stalled: false,
-            last_callback: 0,
             tx: Some(tx),
             mood_tx: Some(mood_tx),
-            aeterna_controls: Cell::default(),
-            aeterna_meter: Arc::default(),
-            muted: false,
-            master_volume: 0.77,
+            ..SoundEngine::disconnected(0.77, false)
         };
         let g = Genome::from_seed(771);
         let mut call = noema_core::phoneme::compose(&g, noema_core::phoneme::Cue::Invite, 0.);
@@ -2395,18 +2629,8 @@ mod tests {
     fn locomotion_adds_a_quiet_pitched_voice_without_replacing_the_contact() {
         let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
         let engine = SoundEngine {
-            stream: None,
-            output_probe: Arc::default(),
-            output_detail: String::new(),
-            callback_deadline: None,
-            stalled: false,
-            last_callback: 0,
             tx: Some(tx),
-            mood_tx: None,
-            aeterna_controls: Cell::default(),
-            aeterna_meter: Arc::default(),
-            muted: false,
-            master_volume: 0.78,
+            ..SoundEngine::disconnected(0.78, false)
         };
         engine.play_genome_sound(NodeSoundKind::Footstep, &signature(), 2, -0.4, 0.45);
         match (rx.try_recv().unwrap(), rx.try_recv().unwrap()) {

@@ -5,7 +5,7 @@
 [![Stable release](https://img.shields.io/github/v/release/ShamelesAbyss/Noema?label=STABLE&color=a88be8&style=flat-square)](https://github.com/ShamelesAbyss/Noema/releases/latest)
 [![CI](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamelesAbyss/Noema/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/ENGINE-Rust-8bc9cf?style=flat-square&logo=rust&logoColor=white)](Cargo.toml)
-[![Platforms](https://img.shields.io/badge/PLATFORMS-Windows%20%7C%20Linux%20%7C%20Chromium-687dba?style=flat-square)](#enter-the-world)
+[![Platforms](https://img.shields.io/badge/PLATFORMS-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20Chromium-687dba?style=flat-square)](#enter-the-world)
 [![License](https://img.shields.io/badge/LICENSE-MIT-b69add?style=flat-square)](LICENSE)
 
 **A world of geometric life, where bodies make music and encounters leave traces.**
@@ -29,6 +29,8 @@ AETHERIUM is home: a connected landscape where a creature can drift with a river
 | **1,111** | **8** | **8** | **48 voices · 12 scales · 6 timbres** | **5** |
 
 ## Enter the world
+
+**Wilds Adaptive for Android** puts eleven EIDOLITH-backed biomes in one native, local world. Creatures learn from real meals and remember recent forage sites; offspring inherit feeding traits, not memories. The in-world atlas, steady inspector, and focused listening let you follow a creature without leaving the simulation. Install the ARM64 APK from the [latest release](https://github.com/ShamelesAbyss/Noema/releases/latest). It installs alongside earlier Android testers and keeps their worlds separate. [Android field guide](android/README.md).
 
 **Frontier Wayledger** lets you return to the last world you saved without losing the districts you mapped. Start with `noema --create-frontier-journal-v1 41 ./wayledger-41` in a new local directory, then use `--open-frontier-journal-v1` with the same seed and folder. **F5** saves, up to 31 times. [Launch instructions and limits](docs/frontier-expedition-journal-prototype.md).
 

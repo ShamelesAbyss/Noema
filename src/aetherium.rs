@@ -8,6 +8,9 @@ mod exceptional;
 pub mod forest;
 pub mod history;
 mod shelter;
+pub(crate) mod watch_display;
+pub(crate) mod watch_ecology;
+pub(crate) mod watch_session;
 pub(crate) mod waymarks;
 
 use crate::{creature::Crawler, persistence::AppSettings, visual::View, web::KnowledgeWeb};
@@ -121,21 +124,43 @@ void main() {
 pub struct Terrain {
     material: Option<Material>,
     atlas_seed: std::cell::Cell<Option<u64>>,
+    #[cfg(target_os = "android")]
+    wilds_palette_seed: std::cell::Cell<Option<u64>>,
     atlas_job: std::cell::RefCell<eidolith_atlas::Preparation>,
 }
 impl Terrain {
     pub fn new() -> Self {
+        #[cfg(target_os = "android")]
+        let fragment = concat!(
+            "#define NOEMA_WILDS_TEXTURE\n",
+            include_str!("aetherium/terrain.glsl")
+        );
+        #[cfg(not(target_os = "android"))]
+        let fragment = include_str!("aetherium/terrain.glsl");
         let mat = load_material(
             ShaderSource::Glsl {
                 vertex: VERTEX,
-                fragment: include_str!("aetherium/terrain.glsl"),
+                fragment,
             },
             MaterialParams {
                 uniforms: vec![
                     UniformDesc::new("Geography", UniformType::Float4),
                     UniformDesc::new("Lighting", UniformType::Float4),
+                    UniformDesc::new("JarIdentity", UniformType::Float4),
+                    UniformDesc::new("Channel", UniformType::Float4),
+                    UniformDesc::new("Banks", UniformType::Float2),
+                    UniformDesc::new("LakeA", UniformType::Float4),
+                    UniformDesc::new("LakeB", UniformType::Float4),
+                    UniformDesc::new("HabitatNorth", UniformType::Float4),
+                    UniformDesc::new("HabitatSouth", UniformType::Float4),
+                    #[cfg(target_os = "android")]
+                    UniformDesc::new("WildsPaletteReady", UniformType::Float1),
                 ],
-                textures: vec!["EngineAtlas".into()],
+                textures: vec![
+                    "EngineAtlas".into(),
+                    #[cfg(target_os = "android")]
+                    "WildsPalette".into(),
+                ],
                 ..Default::default()
             },
         )
@@ -144,13 +169,62 @@ impl Terrain {
         Self {
             material: mat,
             atlas_seed: std::cell::Cell::new(None),
+            #[cfg(target_os = "android")]
+            wilds_palette_seed: std::cell::Cell::new(None),
             atlas_job: Default::default(),
         }
     }
+    #[cfg(target_os = "android")]
+    pub(crate) fn prepare_wilds_palette(&self, seed: u64, pixels: impl FnOnce() -> Vec<u8>) {
+        if self.wilds_palette_seed.get() != Some(seed) {
+            if let Some(material) = &self.material {
+                let edge = crate::biosphere::engine_field::SIDE as u16;
+                let texture = Texture2D::from_rgba8(edge, edge, &pixels());
+                texture.set_filter(FilterMode::Linear);
+                material.set_texture("WildsPalette", texture);
+                self.wilds_palette_seed.set(Some(seed));
+            }
+        }
+    }
+
     pub(crate) fn shader_ready(&self) -> bool {
         self.material.is_some()
     }
     pub fn draw(&self, world: World, shelters: &Shelters, view: View, time: f32, detailed: bool) {
+        self.draw_with_identity(world, shelters, view, time, detailed, Vec4::ZERO);
+    }
+
+    pub(crate) fn draw_living(
+        &self,
+        world: World,
+        shelters: &Shelters,
+        view: View,
+        time: f32,
+        detailed: bool,
+    ) {
+        self.draw_with_identity(
+            world,
+            shelters,
+            view,
+            time,
+            detailed,
+            living_identity(world.seed),
+        );
+    }
+
+    fn draw_with_identity(
+        &self,
+        world: World,
+        shelters: &Shelters,
+        view: View,
+        time: f32,
+        detailed: bool,
+        identity: Vec4,
+    ) {
+        #[cfg(target_os = "android")]
+        let wilds = identity.x > 0. && self.wilds_palette_seed.get() == Some(world.seed);
+        #[cfg(not(target_os = "android"))]
+        let wilds = false;
         if let Some(mat) = &self.material {
             if self.atlas_seed.get() != Some(world.seed) {
                 if let Some(data) = self.atlas_job.borrow_mut().poll(world.seed) {
@@ -180,6 +254,21 @@ impl Terrain {
                     if engine_ready { 1. } else { 0. },
                 ),
             );
+            mat.set_uniform("JarIdentity", identity);
+            #[cfg(target_os = "android")]
+            mat.set_uniform("WildsPaletteReady", if wilds { 1. } else { 0. });
+            let ([a, b, c, d], [base, swell]) = world.channel_profile();
+            let [forest, grove, expanse, cathedral] = world.habitat_anchors();
+            mat.set_uniform("Channel", vec4(a, b, c, d));
+            mat.set_uniform("Banks", vec2(base, swell));
+            let [a, b] = world.lakes();
+            mat.set_uniform("LakeA", Vec4::from_array(a));
+            mat.set_uniform("LakeB", Vec4::from_array(b));
+            mat.set_uniform(
+                "HabitatNorth",
+                vec4(forest.x, forest.y, cathedral.x, cathedral.y),
+            );
+            mat.set_uniform("HabitatSouth", vec4(grove.x, grove.y, expanse.x, expanse.y));
             gl_use_material(mat);
             draw_rectangle(
                 view.min.x - 4.,
@@ -199,13 +288,54 @@ impl Terrain {
             );
         }
         flow_lights(world, view, time);
-        flora(world, shelters, view, time, detailed);
-        shelter::draw(shelters, view, time, detailed);
+        // Wilds draws plants separately from the authoritative food stock.
+        // The old decorative flora can be mistaken for harvestable plants.
+        if !wilds {
+            flora(world, shelters, view, time, detailed);
+        }
+        shelter::draw(
+            shelters,
+            view,
+            time,
+            detailed,
+            if wilds { 0.52 } else { 1. },
+        );
         exceptional::draw(world, view, time, detailed);
         let cathedral = as_mq(world.landmark(Region::Cathedral));
         if view.around(cathedral, 570.) {
             cathedral_form(cathedral, view.scale, time);
         }
+    }
+}
+
+// One inexpensive, reproducible style choice per terrain draw. The atlas and
+// field geometry still use the entire seed independently of this palette.
+fn living_identity(seed: u64) -> Vec4 {
+    let mut rng = SplitMix64::new(seed ^ 0x4a41_525f_5049_474d);
+    vec4(
+        1. + rng.range_f32(0., 3.).floor().min(2.),
+        rng.range_f32(-160., 160.),
+        rng.range_f32(-160., 160.),
+        rng.range_f32(0.72, 1.42),
+    )
+}
+
+#[cfg(test)]
+mod living_pigments_tests {
+    use super::*;
+
+    #[test]
+    fn seeded_jars_get_reproducible_local_materials_and_diverse_families() {
+        let mut families = [false; 3];
+        for seed in 0..128 {
+            let p = living_identity(seed);
+            assert_eq!(p, living_identity(seed));
+            assert_ne!(p, living_identity(seed + 1));
+            assert!((1. ..=3.).contains(&p.x));
+            assert!((0.72..=1.42).contains(&p.w));
+            families[p.x as usize - 1] = true;
+        }
+        assert!(families.into_iter().all(|shown| shown));
     }
 }
 
@@ -1078,18 +1208,22 @@ mod tests {
         // separately compiles and draws the actual shader on both platforms.
         let terrain = include_str!("aetherium/terrain.glsl");
         assert!(terrain.contains("float breadth=cos(world.x*.0021+tc);"));
-        assert!(terrain.contains("float rw=138.0+58.0*(breadth*breadth);"));
+        assert!(terrain.contains("float rw=Banks.x+Banks.y*(breadth*breadth);"));
         let (mut positive, mut negative) = (false, false);
         for seed in [0, 1, 42, u64::MAX] {
-            let world = World::new(seed);
-            for i in -400..=400 {
-                let x = i as f32 * 13.;
-                let breadth = (x * 0.0021 + world.phase).cos();
-                positive |= breadth > 0.;
-                negative |= breadth < 0.;
-                let shader_width = 138. + 58. * (breadth * breadth);
-                assert!((138. ..=196.).contains(&shader_width));
-                assert!((shader_width - world.river_width(x)).abs() <= 2e-5);
+            let classic = World::new(seed);
+            assert_eq!(classic.channel_profile().1, [138., 58.]);
+            for world in [classic, World::living(seed)] {
+                let (_, [base, swell]) = world.channel_profile();
+                for i in -400..=400 {
+                    let x = i as f32 * 13.;
+                    let breadth = (x * 0.0021 + world.phase).cos();
+                    positive |= breadth > 0.;
+                    negative |= breadth < 0.;
+                    let shader_width = base + swell * (breadth * breadth);
+                    assert!((base..=base + swell).contains(&shader_width));
+                    assert!((shader_width - world.river_width(x)).abs() <= 2e-5);
+                }
             }
         }
         assert!(positive && negative);

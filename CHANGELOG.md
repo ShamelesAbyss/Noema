@@ -2,6 +2,15 @@
 
 All notable NOEMA changes are recorded here. Versions follow Semantic Versioning.
 
+## [0.25.0] — Wilds Adaptive
+
+- Include a native, separately installed ARM64 Android build in the release.
+- Connect eleven EIDOLITH-backed habitats, with seeded world saves and a tappable Journal atlas.
+- Add flexible food choices, paid-meal learning, individual place memories, and inherited feeding traits.
+- Generate more diverse founder body structures in fresh worlds without changing saved genomes.
+- Separate overview, nearby, and solo inspection audio; steady the inspector and put frequently used controls directly on the world screen.
+- Preserve readable history after an ecosystem dies out and retain the existing desktop, extension, and memorial experiences.
+
 ## [0.24.0] — SYMBIOGENESIS · Frontier Wayledger
 
 - Add opt-in desktop journal create and open commands in a dedicated local folder. F5 saves the settled world and exact surveyed district IDs for all three Frontier worlds.

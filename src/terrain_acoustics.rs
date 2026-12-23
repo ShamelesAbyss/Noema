@@ -1,5 +1,4 @@
-//! RESONANCE path sampling for AETHERIUM's top-down geography. Only world
-//! waystone notes use this adapter; the memorial and language synthesizer do not.
+//! RESONANCE path sampling for AETHERIUM's top-down geography. World waystones and feeding calls use this adapter; the memorial and language synthesizer do not.
 use eidolith::{
     resonance_acoustics::{trace_acoustic_path, AcousticPath},
     worldforge::cosmogenesis::materials::CosmoMatter,
@@ -20,7 +19,7 @@ fn tile(v: f32) -> i32 {
 
 fn acoustic_material(world: World, shelters: &Shelters, x: i32, y: i32) -> CosmoMatter {
     let p = Vec2::new((x as f32 + 0.5) * CELL, (y as f32 + 0.5) * CELL);
-    if (world.river(p.x) - p.y).abs() < world.river_width(p.x) {
+    if world.water_ratio(p) < 1. {
         CosmoMatter::Water
     } else if shelters.cover(p) >= 0.64 {
         // The dense core of a canopy is a porous timber proxy for acoustics,

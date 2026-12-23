@@ -2,7 +2,14 @@ mod aeterna;
 mod aeterna_audio;
 mod aetherium;
 mod aftertones;
+#[cfg(target_os = "android")]
+mod android_panels;
 mod audio;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod biosphere;
+#[cfg(target_os = "android")]
+mod biosphere_audio;
 mod chart;
 mod chorus_study;
 mod circuit_scope;
@@ -16,6 +23,8 @@ mod frontier_resident_art;
 mod frontier_sound;
 mod grove_nursery;
 mod individual;
+#[cfg(target_os = "android")]
+mod inspection_closeup;
 mod lexicon;
 mod live_frame_study;
 mod marginalia;
@@ -34,8 +43,12 @@ mod thresholds;
 mod trail;
 mod visual;
 mod voiceprint;
+#[cfg(any(target_os = "android", test))]
+mod watch_archive;
 mod wayfinder;
 mod web;
+#[cfg(any(target_os = "android", test))]
+mod wilds_listening;
 mod witness;
 
 use ::rand::Rng;
@@ -44,10 +57,13 @@ use creature::{interact_with_peers, Crawler, TOTAL_CATALOG_SPECIMENS};
 use lexicon::LexiconEngine;
 use macroquad::prelude::{
     clear_background, draw_circle, draw_line, draw_rectangle, draw_rectangle_lines, draw_text,
-    get_char_pressed, get_frame_time, get_screen_data, is_key_down, is_key_pressed,
-    is_mouse_button_down, is_mouse_button_pressed, mouse_position, mouse_wheel, next_frame,
+    get_char_pressed, get_frame_time, get_screen_data, mouse_position, mouse_wheel, next_frame,
     screen_height, screen_width, set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode,
     MouseButton, Vec2,
+};
+#[cfg(not(target_os = "android"))]
+use macroquad::prelude::{
+    is_key_down, is_key_pressed, is_mouse_button_down, is_mouse_button_pressed,
 };
 use navigation::Navigation;
 use noema_core::habitat::Habitat;
@@ -57,8 +73,7 @@ use persistence::{
     copy_to_clipboard, read_from_clipboard, unix_timestamp_now, PersistenceStore, SavedCollection,
 };
 use render::{
-    draw_crawler_view, draw_gallery_overlay, draw_inspection_overlay, draw_lineage_overlay,
-    draw_settings_overlay, quality_preset_names_used,
+    draw_crawler_view, draw_gallery_overlay, draw_lineage_overlay, quality_preset_names_used,
 };
 use web::{open_url_in_browser, KnowledgeWeb};
 
@@ -280,7 +295,19 @@ fn main() {
     macroquad::Window::from_config(window_conf(), run_desktop());
 }
 
+#[cfg(target_os = "android")]
+mod android_controls;
+#[cfg(any(target_os = "android", test))]
+mod android_gestures;
+
 async fn run_desktop() {
+    run_application(None, None).await;
+}
+
+async fn run_application(
+    mobile_nursery_root: Option<std::path::PathBuf>,
+    mobile_jar: Option<(std::path::PathBuf, u64)>,
+) {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
     if subcommand.as_deref() == Some("--benchmark-aeterna-geometry") {
@@ -672,6 +699,27 @@ async fn run_desktop() {
     } else {
         None
     };
+    let jar = if subcommand.as_deref() == Some("--living-jar") {
+        let seed = args
+            .next()
+            .expect("Supply --living-jar SEED DIRECTORY")
+            .parse::<u64>()
+            .expect("World seed must be an unsigned integer");
+        let folder = args.next().expect("Supply --living-jar SEED DIRECTORY");
+        assert!(
+            args.next().is_none(),
+            "Supply exactly one Living Jar directory"
+        );
+        let root = aetherium::watch_session::isolated_root(std::path::Path::new(&folder), seed)
+            .expect("Open isolated Living Jar");
+        Some((root, seed))
+    } else {
+        mobile_jar
+    };
+    #[cfg(target_os = "android")]
+    let biosphere_root = jar.as_ref().map(|(root, _)| root.clone());
+    let jar_seed = jar.as_ref().map(|(_, seed)| *seed);
+    let living_jar = jar_seed.is_some();
     let capture_demo_dir = parse_capture_demo_arg();
     if let Some(dir) = &capture_demo_dir {
         std::fs::create_dir_all(dir).expect("Set up native capture");
@@ -681,7 +729,8 @@ async fn run_desktop() {
         )
         .expect("Record packaged executable version");
     }
-    let nursery_enabled = nursery_root.is_some();
+    let nursery_root = nursery_root.or(mobile_nursery_root);
+    let nursery_enabled = nursery_root.is_some() || (living_jar && !cfg!(target_os = "android"));
     let store = capture_demo_dir
         .as_ref()
         .map_or_else(PersistenceStore::new, |dir| {
@@ -694,6 +743,7 @@ async fn run_desktop() {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
     let store = nursery_root.map_or(store, PersistenceStore::with_root);
+    let store = jar.map_or(store, |(root, _)| PersistenceStore::with_root(root));
     let study_population = study_case.as_ref().map(|(_, population)| *population);
     let mut live_study =
         study_case.map(|(dir, _)| live_frame_study::Study::new(dir, background_batch_study));
@@ -721,8 +771,20 @@ async fn run_desktop() {
     let demo_chart = capture_demo_dir.as_ref().map(|_| trail::Trail::demo());
     let mut chart_edges = demo_chart.as_ref().unwrap_or(&trail).connections();
     let mut lexicon = LexiconEngine::new();
-    let mut web = KnowledgeWeb::new(&mut lexicon);
+    let mut web = if living_jar {
+        KnowledgeWeb::isolated(&mut lexicon)
+    } else {
+        KnowledgeWeb::new(&mut lexicon)
+    };
+    if living_jar && collection.active_sanctuary.is_empty() {
+        settings.max_organisms = 8;
+        settings.garden.region_music = true;
+    }
     let mut audio = SoundEngine::new(settings.master_volume, settings.muted);
+    #[cfg(target_os = "android")]
+    let silent_ecology_audio = SoundEngine::disconnected(0., true);
+    #[cfg(target_os = "android")]
+    let mut wilds_listening = wilds_listening::Listening::default();
 
     let mut crawlers: Vec<Crawler> = if capture_demo_dir.is_none()
         && !collection.active_sanctuary.is_empty()
@@ -734,9 +796,21 @@ async fn run_desktop() {
             .enumerate()
             .map(|(i, active)| {
                 let offset = Vec2::new(-120.0 + i as f32 * 140.0, -110.0 + (i % 2) as f32 * 70.0);
-                Crawler::from_active(active.clone(), offset)
+                let start = jar_seed.map_or(offset, |seed| {
+                    aetherium::watch_session::perching_spot(
+                        noema_core::aetherium::World::living(seed),
+                        i,
+                    )
+                });
+                Crawler::from_active(active.clone(), start)
             })
             .collect()
+    } else if cfg!(target_os = "android") && living_jar {
+        // Native Biosphere creates its own balanced, distributed founders.
+        // The branch above still preserves explicitly carried specimens.
+        Vec::new()
+    } else if let Some(seed) = jar_seed {
+        aetherium::watch_session::population(noema_core::aetherium::World::living(seed))
     } else if capture_demo_dir.is_some() {
         vec![
             Crawler::from_catalog_id(7, Vec2::new(-120.0, -130.0)),
@@ -810,7 +884,72 @@ async fn run_desktop() {
             ),
         },
     };
-    let aetherium = noema_core::aetherium::World::new(world_memory.seed);
+    if let Some(seed) = jar_seed {
+        world_memory.seed = seed;
+    }
+    let aetherium = if living_jar {
+        noema_core::aetherium::World::living(world_memory.seed)
+    } else {
+        noema_core::aetherium::World::new(world_memory.seed)
+    };
+    let mut watch = living_jar.then(|| {
+        use aetherium::watch_ecology::WatchEcology;
+        navigation.center_observation(aetherium::watch_session::home(aetherium));
+        WatchEcology::new(&aetherium::watch_session::sites(aetherium))
+    });
+    let mut watch_display = aetherium::watch_display::WatchDisplay::default();
+    #[cfg(target_os = "android")]
+    let mut biosphere = if let (Some(root), Some(ecology)) = (biosphere_root, watch.as_mut()) {
+        match biosphere::runtime::Runtime::open(root, aetherium, ecology, &mut crawlers) {
+            Ok(mut state) => {
+                if crawlers.is_empty() {
+                    state.extinct_history(true).await;
+                    return;
+                }
+                world_memory.clock = state.world_clock;
+                if let Some((seconds, ticks)) = state.offline_offer() {
+                    if biosphere::runtime::offline_choice(seconds, ticks).await
+                        && state
+                            .apply_offline(ecology, &crawlers, world_memory.clock, ticks)
+                            .is_err()
+                    {
+                        biosphere::runtime::passage(
+                            "Offline preview was not saved",
+                            "The previous world checkpoint is preserved.",
+                        )
+                        .await;
+                    }
+                }
+                Some(state)
+            }
+            Err(_) => {
+                biosphere::runtime::passage(
+                    "This ecosystem could not open",
+                    "The saved world was not changed.",
+                )
+                .await;
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(target_os = "android")]
+    let mut biosphere_paused = false;
+    #[cfg(target_os = "android")]
+    let mut biosphere_speed = 1.;
+    #[cfg(target_os = "android")]
+    let mut biosphere_journal = false;
+    #[cfg(target_os = "android")]
+    let biome_atlas = biosphere
+        .as_ref()
+        .map(|state| android_panels::BiomeAtlas::new(|at| state.engine_sample(at)));
+    #[cfg(target_os = "android")]
+    let mut shown_tactic_revision = None;
+    #[cfg(target_os = "android")]
+    let mut biosphere_mixer = biosphere_audio::Mixer::default();
+    #[cfg(target_os = "android")]
+    let mut wilds_bed = biosphere_audio::WildsBed::default();
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = world_mode.then(aetherium::Terrain::new);
     let atlas = aetherium::Atlas::new(aetherium);
@@ -828,6 +967,10 @@ async fn run_desktop() {
     let mut modal = ModalInput::None;
     let mut modal_buffer = String::new();
     let mut show_inspector = false;
+    #[cfg(target_os = "android")]
+    let mut specimen_view = inspection_closeup::Session::default();
+    #[cfg(target_os = "android")]
+    let mut specimen_layer = inspection_closeup::Layer::Anatomy;
     let mut turn_floor = noema_core::turn_floor::TurnFloor::default();
     let mut chorus = aetherium::chorus::Chorus::default();
     let mut show_sound_scope = false;
@@ -835,7 +978,9 @@ async fn run_desktop() {
     let mut show_lineage = false;
     let mut show_settings = false;
     let mut thresholds = None::<thresholds::Directory>;
-    let mut toast_message = String::from(if nursery_enabled {
+    let mut toast_message = String::from(if living_jar {
+        "Living Jar | This grove keeps moving while you watch."
+    } else if nursery_enabled {
         "Grove nursery enabled | Guide two mature companions beneath a Genesis Grove canopy."
     } else {
         "Welcome to Aetherium | F10 opens Thresholds"
@@ -848,9 +993,104 @@ async fn run_desktop() {
     let mut autosave_timer: f32 = 0.0;
     macroquad::input::prevent_quit();
 
+    #[cfg(target_os = "android")]
+    let mut mobile_palette = android_controls::Palette::new();
+    #[cfg(target_os = "android")]
+    let mut android_first_frame = true;
+    #[cfg(target_os = "android")]
+    let smoke_journal_enabled =
+        biosphere.is_some() && crate::android_host::smoke_world_seed().is_some();
+    #[cfg(target_os = "android")]
+    let mut smoke_journal = smoke_journal_enabled;
+    #[cfg(target_os = "android")]
+    let mut previous_journal_viewport = None;
+    #[cfg(target_os = "android")]
+    let mut smoke_audio =
+        smoke_journal_enabled.then(|| (std::time::Instant::now(), None::<u32>, 0.0_f32, 0.0_f32));
+    #[cfg(target_os = "android")]
+    let mut android_document = None::<u64>;
+    #[cfg(target_os = "android")]
+    let mut ecology_document = None::<u64>;
+
     loop {
         if !world_mode || garden.is_some() || memory_room.is_some() {
             nursery.pause();
+        }
+        #[cfg(target_os = "android")]
+        let touch_frame = {
+            use android_controls::Mode;
+            let mode = if modal != ModalInput::None {
+                Mode::Text
+            } else if show_chart {
+                Mode::Chart
+            } else if biosphere_journal {
+                Mode::Journal
+            } else if memory_room.is_some() || scope.is_some() || thresholds.is_some() {
+                Mode::BackOnly
+            } else if garden.is_some() {
+                Mode::Garden
+            } else if show_settings {
+                Mode::Settings
+            } else if show_world_map {
+                Mode::Atlas
+            } else if show_gallery {
+                Mode::Gallery
+            } else if show_lineage {
+                Mode::Lineage
+            } else if show_inspector {
+                Mode::Inspector
+            } else if biosphere.is_some() && world_mode {
+                Mode::Wilds
+            } else {
+                Mode::World
+            };
+            mobile_palette.begin(mode)
+        };
+        #[cfg(target_os = "android")]
+        let managed_population = biosphere.is_some();
+        #[cfg(target_os = "android")]
+        let is_key_pressed = |code| {
+            // Preserve one population authority. Sandbox spawning/import,
+            // mutation and manual breeding still work outside Biosphere.
+            !(managed_population
+                && matches!(
+                    code,
+                    KeyCode::R
+                        | KeyCode::X
+                        | KeyCode::J
+                        | KeyCode::I
+                        | KeyCode::G
+                        | KeyCode::Equal
+                        | KeyCode::Minus
+                        | KeyCode::U
+                        | KeyCode::A
+                        | KeyCode::D
+                        | KeyCode::Left
+                        | KeyCode::Right
+                        | KeyCode::L
+                        | KeyCode::F4
+                        | KeyCode::F8
+                        | KeyCode::F9
+                        | KeyCode::F10
+                        | KeyCode::F12
+                        | KeyCode::Tab
+                        | KeyCode::O
+                ))
+                && touch_frame.pressed(code)
+        };
+        #[cfg(target_os = "android")]
+        let is_key_down = |code| touch_frame.down(code);
+        #[cfg(target_os = "android")]
+        let is_mouse_button_pressed = |button| {
+            !touch_frame.captures_pointer && macroquad::input::is_mouse_button_pressed(button)
+        };
+        #[cfg(target_os = "android")]
+        let is_mouse_button_down = |button| {
+            !touch_frame.captures_pointer && macroquad::input::is_mouse_button_down(button)
+        };
+        #[cfg(target_os = "android")]
+        if touch_frame.biosphere == Some(android_controls::BiosphereAction::Layer) {
+            specimen_layer = specimen_layer.next();
         }
         let closing = macroquad::input::is_quit_requested();
         if closing {
@@ -866,6 +1106,106 @@ async fn run_desktop() {
                 world_warning = Some(error);
             }
             record_persist_result(receipt.storage_result, &mut storage_warning);
+        }
+        #[cfg(target_os = "android")]
+        if let Some(state) = biosphere.as_ref() {
+            use android_controls::BiosphereAction;
+            if let Some(reply) = ecology_document.and_then(android_documents::take) {
+                ecology_document = None;
+                toast_message = match reply {
+                    android_documents::Reply::Exported => "Ecology report saved.".into(),
+                    android_documents::Reply::Cancelled => "Ecology export cancelled.".into(),
+                    _ => "Could not save the ecology report to the chosen location.".into(),
+                };
+                toast_timer = 4.;
+            }
+            match touch_frame.biosphere {
+                Some(BiosphereAction::Pause) => biosphere_paused = !biosphere_paused,
+                Some(BiosphereAction::Speed) => {
+                    biosphere_speed = if biosphere_speed > 1. { 1. } else { 4. };
+                }
+                Some(BiosphereAction::Journal) => biosphere_journal = !biosphere_journal,
+                Some(BiosphereAction::NextResident | BiosphereAction::PreviousResident) => {
+                    if !crawlers.is_empty() {
+                        let n = crawlers.len();
+                        let step = if touch_frame.biosphere == Some(BiosphereAction::NextResident) {
+                            1
+                        } else {
+                            n - 1
+                        };
+                        focal_idx = (focal_idx + step) % n;
+                        navigation.following = true;
+                        toast_message = format!("Focused {}", crawlers[focal_idx].display_name());
+                        toast_timer = 2.;
+                    }
+                }
+                Some(BiosphereAction::ExportObservation) => {
+                    if ecology_document.is_none() {
+                        match state
+                            .observation_report()
+                            .and_then(|report| android_documents::export_observation(&report))
+                        {
+                            Ok(request) => ecology_document = Some(request),
+                            Err(reason) => {
+                                toast_message = reason;
+                                toast_timer = 4.;
+                            }
+                        }
+                    }
+                }
+                Some(BiosphereAction::Layer) | None => (),
+            }
+            if biosphere_journal && is_key_pressed(KeyCode::Escape) {
+                biosphere_journal = false;
+            }
+        }
+        #[cfg(target_os = "android")]
+        if let (Some(state), Some(ecology)) = (biosphere.as_mut(), watch.as_ref()) {
+            if (closing || touch_frame.return_to_hub)
+                && state
+                    .checkpoint(ecology, &crawlers, world_memory.clock, true)
+                    .is_err()
+            {
+                if !closing {
+                    biosphere::runtime::passage(
+                        "Could not checkpoint this world",
+                        "No older world was overwritten.",
+                    )
+                    .await;
+                    continue;
+                }
+            }
+        }
+        #[cfg(target_os = "android")]
+        if touch_frame.return_to_hub {
+            // Commit the current local session before releasing the native world.
+            // A storage error keeps the session open for retry and inspection.
+            store.drain_autosave();
+            let save = store
+                .save_collection(&collection_with_active(&collection, &crawlers))
+                .and_then(|()| store.save_settings(&settings))
+                .and_then(|()| {
+                    if world_mode {
+                        store.save_aetherium(&world_memory)
+                    } else {
+                        Ok(())
+                    }
+                });
+            match save {
+                Ok(()) => {
+                    if let Some(request) = android_document.take() {
+                        android_documents::abandon(request);
+                    }
+                    if let Some(request) = ecology_document.take() {
+                        android_documents::abandon(request);
+                    }
+                    return;
+                }
+                Err(error) => {
+                    toast_message = format!("Could not return to hub: {error}");
+                    toast_timer = 6.;
+                }
+            }
         }
         if closing {
             if let Some(out_dir) = &first_launch_probe {
@@ -962,14 +1302,23 @@ async fn run_desktop() {
         if let Some(view) = &mut garden {
             if let Some(room) = &mut memory_room {
                 view.draw(Vec2::new(sw, sh), settings.garden, audio.aeterna_level());
-                if room.frame(Vec2::new(sw, sh)) {
+                #[cfg(target_os = "android")]
+                let close_memory_room =
+                    touch_frame.captures_pointer && is_key_pressed(KeyCode::Escape);
+                #[cfg(not(target_os = "android"))]
+                let close_memory_room = false;
+                if close_memory_room || room.frame(Vec2::new(sw, sh)) {
                     memory_room = None;
                 }
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
             if !garden_listening && is_key_pressed(KeyCode::I) {
                 memory_room = Some(memory_room::Room::open());
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
@@ -988,6 +1337,8 @@ async fn run_desktop() {
                     return_transition = Some(aeterna::Dissolve::new());
                 }
                 last_mouse_screen = Vec2::from(mouse_position());
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
@@ -1046,11 +1397,14 @@ async fn run_desktop() {
             view.draw(viewport, config, audio.aeterna_level());
             if garden_listening {
                 aeterna::listening_panel(viewport, config);
+                #[cfg(not(target_os = "android"))]
                 draw_audio_controls(&audio, viewport);
             } else {
                 aeterna::listening_hint(viewport);
             }
             aeterna::veil(viewport, garden_transition.veil());
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -1079,12 +1433,26 @@ async fn run_desktop() {
             if is_key_pressed(KeyCode::Escape) || world_shortcut {
                 thresholds = None;
                 last_mouse_screen = Vec2::from(mouse_position());
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
-            destination = directory.input(viewport, scale);
+            #[cfg(target_os = "android")]
+            let allow_directory_input = !touch_frame.captures_pointer;
+            #[cfg(not(target_os = "android"))]
+            let allow_directory_input = true;
+            if allow_directory_input {
+                destination = directory.input(viewport, scale);
+            }
+            #[cfg(target_os = "android")]
+            if let Some(tap) = touch_frame.world_tap {
+                destination = thresholds::Directory::tapped(viewport, tap / scale);
+            }
             if destination.is_none() {
                 directory.draw(viewport, current_place);
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
@@ -1096,6 +1464,8 @@ async fn run_desktop() {
                 let directory = thresholds::Directory::default();
                 directory.draw(Vec2::new(sw, sh) / settings.ui_scale, current_place);
                 thresholds = Some(directory);
+                #[cfg(target_os = "android")]
+                mobile_palette.draw();
                 next_frame().await;
                 continue;
             }
@@ -1142,10 +1512,13 @@ async fn run_desktop() {
         if destination.is_some_and(|p| p != Place::Garden) {
             // The click or Enter belongs to the directory, not the chosen habitat.
             last_mouse_screen = Vec2::from(mouse_position());
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
-        if capture_demo_dir.is_none()
+        if !cfg!(target_os = "android")
+            && capture_demo_dir.is_none()
             && modal == ModalInput::None
             && scope.is_none()
             && !show_chart
@@ -1159,6 +1532,8 @@ async fn run_desktop() {
             view.draw(viewport, settings.garden, 0.);
             aeterna::veil(viewport, garden_transition.veil());
             garden = Some(view);
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -1176,10 +1551,18 @@ async fn run_desktop() {
                 scope = None;
                 last_mouse_screen = Vec2::from(mouse_position());
             } else {
-                view.input(&mut crawlers[focal_idx], viewport, dt, &audio, &store);
+                #[cfg(target_os = "android")]
+                let allow_scope_input = !touch_frame.captures_pointer;
+                #[cfg(not(target_os = "android"))]
+                let allow_scope_input = true;
+                if allow_scope_input {
+                    view.input(&mut crawlers[focal_idx], viewport, dt, &audio, &store);
+                }
                 view.draw(&crawlers[focal_idx], &web, &settings, viewport);
             }
             frame_meter.draw(viewport.x);
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -1197,6 +1580,8 @@ async fn run_desktop() {
             );
             view.draw(&crawlers[focal_idx], &web, &settings, viewport);
             scope = Some(view);
+            #[cfg(target_os = "android")]
+            mobile_palette.draw();
             next_frame().await;
             continue;
         }
@@ -1230,12 +1615,15 @@ async fn run_desktop() {
             if is_key_pressed(KeyCode::Backspace) {
                 modal_buffer.pop();
             }
-            if modal == ModalInput::SeedEntry
+            if (modal == ModalInput::SeedEntry || cfg!(target_os = "android"))
                 && (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
                 && is_key_pressed(KeyCode::V)
             {
                 if let Ok(clip) = read_from_clipboard() {
-                    modal_buffer = clip.chars().take(48).collect();
+                    let chars = clip.chars();
+                    #[cfg(target_os = "android")]
+                    let chars = chars.filter(|c| !c.is_control());
+                    modal_buffer = chars.take(48).collect();
                 }
             }
             if is_key_pressed(KeyCode::Enter) {
@@ -1650,6 +2038,9 @@ async fn run_desktop() {
                 let bundle = crawlers[focal_idx].to_bundle();
                 match store.export_bundle(&bundle) {
                     Ok(path) => {
+                        #[cfg(target_os = "android")]
+                        let document = (is_key_pressed(KeyCode::E) && android_document.is_none())
+                            .then(|| android_documents::export(&bundle));
                         PersistenceStore::upsert_specimen(&mut collection, bundle);
                         persist_now(
                             &store,
@@ -1659,6 +2050,18 @@ async fn run_desktop() {
                             &mut storage_warning,
                         );
                         toast_message = format!("Saved DNA {}", path.display());
+                        #[cfg(target_os = "android")]
+                        if let Some(document) = document {
+                            match document {
+                                Ok(request) => {
+                                    android_document = Some(request);
+                                    toast_message =
+                                        "DNA saved locally. Choose a destination for a copy."
+                                            .into();
+                                }
+                                Err(error) => toast_message = format!("DNA saved locally. {error}"),
+                            }
+                        }
                     }
                     Err(e) => toast_message = e,
                 }
@@ -1686,8 +2089,41 @@ async fn run_desktop() {
                 };
                 toast_timer = 4.5;
             }
-            if !shift && is_key_pressed(KeyCode::I) {
-                match store.import_latest_export() {
+            #[cfg(not(target_os = "android"))]
+            let import =
+                (!shift && is_key_pressed(KeyCode::I)).then(|| store.import_latest_export());
+            #[cfg(target_os = "android")]
+            let import = {
+                let mut import = None;
+                if let Some(request) = android_document {
+                    if let Some(reply) = android_documents::take(request) {
+                        android_document = None;
+                        use android_documents::Reply;
+                        match reply {
+                            Reply::Imported(bundle) => import = Some(bundle),
+                            Reply::Cancelled => toast_message = "Document picker cancelled.".into(),
+                            Reply::Exported => toast_message = "DNA copy exported.".into(),
+                            Reply::ExportFailed => {
+                                toast_message =
+                                    "Could not write the chosen copy. Local DNA was kept.".into()
+                            }
+                        }
+                        toast_timer = 4.0;
+                    }
+                }
+                if !shift && is_key_pressed(KeyCode::I) && android_document.is_none() {
+                    match android_documents::import() {
+                        Ok(id) => android_document = Some(id),
+                        Err(error) => {
+                            toast_message = error;
+                            toast_timer = 4.0;
+                        }
+                    }
+                }
+                import
+            };
+            if let Some(import) = import {
+                match import {
                     Ok(bundle) => {
                         let pos = crawlers[focal_idx].head_pos() + Vec2::new(70.0, 40.0);
                         if let Some((index, active)) = crawlers
@@ -1942,9 +2378,40 @@ async fn run_desktop() {
         }
         let text_habitat = !pelagic_view && !world_mode;
         if world_mode {
+            #[cfg(target_os = "android")]
+            let dt = if biosphere.is_some() && biosphere_paused {
+                0.
+            } else {
+                dt * biosphere_speed
+            };
             world_memory.advance(dt);
         }
         let mouse_screen = Vec2::from(mouse_position());
+        #[cfg(target_os = "android")]
+        let journal_was_open = biosphere_journal;
+        #[cfg(not(target_os = "android"))]
+        let journal_was_open = false;
+        #[cfg(target_os = "android")]
+        if journal_was_open {
+            if let Some(at) = touch_frame.world_tap.and_then(|tap| {
+                biosphere
+                    .as_ref()
+                    .zip(biome_atlas.as_ref())
+                    .and_then(|(state, atlas)| {
+                        let scale = settings.ui_scale;
+                        android_panels::journal_target(
+                            state,
+                            Vec2::new(sw, sh) / scale,
+                            tap / scale,
+                            atlas,
+                            |at| state.engine_sample(at).biome,
+                        )
+                    })
+            }) {
+                navigation.center_observation(at);
+                biosphere_journal = false;
+            }
+        }
         let map_was_open = show_world_map;
         if show_world_map
             && modal == ModalInput::None
@@ -1964,12 +2431,35 @@ async fn run_desktop() {
         if !show_chart && !show_world_map && modal == ModalInput::None && !show_settings {
             let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             navigation.wheel(raw_wheel, ctrl, mouse_screen, Vec2::new(sw, sh));
+            #[cfg(target_os = "android")]
+            if let Some(gesture) = touch_frame.gesture.filter(|_| !show_inspector) {
+                navigation.touch_camera(
+                    gesture.pan,
+                    gesture.zoom,
+                    gesture.midpoint,
+                    Vec2::new(sw, sh),
+                );
+            }
+
             if is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle)
             {
                 navigation.drag(mouse_screen - last_mouse_screen, sw);
             }
         }
         navigation.update(dt, web.scroll_limit_y, crawlers[focal_idx].head_pos());
+        #[cfg(target_os = "android")]
+        if !show_inspector
+            && touch_frame
+                .gesture
+                .is_some_and(|g| g.pan != Vec2::ZERO && g.zoom == 1.)
+            && navigation.position.distance(camera_before_input) > 0.5
+        {
+            crate::android_host::smoke_mark(&format!(
+                "touch-camera-drag delta={:.3}",
+                navigation.position.distance(camera_before_input)
+            ));
+        }
+
         let (cam_target, cam_zoom) = if capture_demo_dir.is_some() && demo_frame == 6 {
             (crawlers[focal_idx].centroid(), 0.00245)
         } else {
@@ -2044,26 +2534,57 @@ async fn run_desktop() {
             stone_press = false;
         }
 
-        if is_mouse_button_pressed(MouseButton::Left)
+        #[cfg(target_os = "android")]
+        let world_tap = touch_frame.world_tap;
+        #[cfg(target_os = "android")]
+        let allow_manual_guidance = !managed_population;
+        #[cfg(not(target_os = "android"))]
+        let allow_manual_guidance = true;
+        #[cfg(not(target_os = "android"))]
+        let world_tap = None::<Vec2>;
+        #[cfg(target_os = "android")]
+        let click_screen = world_tap.unwrap_or(mouse_screen);
+        #[cfg(not(target_os = "android"))]
+        let click_screen = mouse_screen;
+        if (world_tap.is_some() || is_mouse_button_pressed(MouseButton::Left))
             && modal == ModalInput::None
             && !show_chart
             && !map_was_open
+            && !journal_was_open
             && !show_settings
-            && (settings.minimal_hud || !text_habitat || mouse_screen.y > 106.0 * settings.ui_scale)
+            && (world_tap.is_none() || (!show_inspector && !show_gallery && !show_lineage))
+            && (!living_jar || click_screen.y > 90. * settings.ui_scale)
+            && (settings.minimal_hud || !text_habitat || click_screen.y > 106.0 * settings.ui_scale)
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-            let clicked_crawler = crawlers
-                .iter()
-                .enumerate()
-                .find(|(_, c)| {
+            let mouse_world = camera.screen_to_world(click_screen);
+            let clicked_crawler = if world_tap.is_some() {
+                let radius = (sw.min(sh) * 0.045).clamp(14., 32.);
+                crawlers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| {
+                        let d = camera
+                            .world_to_screen(c.head_pos())
+                            .distance(click_screen)
+                            .min(camera.world_to_screen(c.centroid()).distance(click_screen));
+                        (d <= radius).then_some((i, d))
+                    })
+                    .min_by(|(_, a), (_, b)| a.total_cmp(b))
+                    .map(|(i, _)| i)
+            } else {
+                crawlers.iter().position(|c| {
                     c.head_pos().distance(mouse_world) < 58.0
                         || c.centroid().distance(mouse_world) < 58.0
                 })
-                .map(|(i, _)| i);
+            };
 
             stone_route = None;
             if let Some(idx) = clicked_crawler {
                 focal_idx = idx;
+                if world_tap.is_some() {
+                    show_inspector = true;
+                }
                 toast_message = format!(
                     "Focused {} ({})",
                     crawlers[focal_idx].display_name(),
@@ -2076,7 +2597,9 @@ async fn run_desktop() {
             {
                 stone_route = Some((crawlers[focal_idx].voice_id(), site, 24.));
                 stone_press = true;
-            } else if !text_habitat || !web.check_hyperlink_click(mouse_world, ctrl_held) {
+            } else if allow_manual_guidance
+                && (!text_habitat || !web.check_hyperlink_click(mouse_world, ctrl_held))
+            {
                 crawlers[focal_idx].guide_to(mouse_world);
             }
         }
@@ -2089,6 +2612,171 @@ async fn run_desktop() {
             *slot = (crawler.voice_id(), crawler.head_pos());
         }
         let positions = &positions[..crawlers.len().min(positions.len())];
+        #[cfg(target_os = "android")]
+        let listening = if biosphere.is_some() && world_mode {
+            let mut emitters = [(0, Vec2::ZERO); 8];
+            for (slot, c) in emitters.iter_mut().zip(&crawlers) {
+                *slot = (c.genome.seed, c.head_pos());
+            }
+            let inspect = show_inspector
+                .then(|| {
+                    crawlers
+                        .get(focal_idx)
+                        .map(|c| (c.genome.seed, c.head_pos()))
+                })
+                .flatten();
+            wilds_listening = wilds_listening::Listening::resolve(
+                wilds_listening,
+                inspect,
+                cam_target,
+                camera_half_w,
+                &emitters[..crawlers.len().min(emitters.len())],
+            );
+            audio.set_wilds_scene(wilds_listening.scene());
+            Some(wilds_listening)
+        } else {
+            wilds_listening = wilds_listening::Listening::default();
+            audio.set_wilds_scene((0, 0));
+            None
+        };
+        #[cfg(target_os = "android")]
+        let scene_allows = |id, at| listening.is_none_or(|scope| scope.admits(id, at));
+        #[cfg(target_os = "android")]
+        let crowd_audio = if listening.is_some() {
+            &silent_ecology_audio
+        } else {
+            &audio
+        };
+        #[cfg(not(target_os = "android"))]
+        let crowd_audio = &audio;
+
+        if let Some(ecology) = watch.as_mut().filter(|_| world_mode) {
+            use aetherium::watch_ecology::ActorSample;
+            let mut actors = [ActorSample {
+                id: 0,
+                position: Vec2::ZERO,
+            }; 8];
+            for (slot, &(id, position)) in actors.iter_mut().zip(positions) {
+                *slot = ActorSample { id, position };
+            }
+            #[cfg(target_os = "android")]
+            if let Some(state) = biosphere.as_ref() {
+                state.prepare(ecology);
+            }
+            #[cfg(target_os = "android")]
+            let ecology_dt = if biosphere.is_some() && biosphere_paused {
+                0.
+            } else {
+                dt * biosphere_speed
+            };
+            #[cfg(not(target_os = "android"))]
+            let ecology_dt = dt;
+            aetherium::watch_session::observe(
+                ecology,
+                ecology_dt,
+                &actors[..positions.len()],
+                &crawlers,
+            );
+            watch_display.observe(
+                dt,
+                ecology.events(),
+                |id| positions.iter().find(|x| x.0 == id).map(|x| x.1),
+                |id| {
+                    crawlers
+                        .iter()
+                        .find(|c| c.voice_id() == id)
+                        .map(Crawler::display_name)
+                },
+            );
+            for event in ecology.events() {
+                #[cfg(target_os = "android")]
+                if biosphere.is_some() {
+                    if event.kind == aetherium::watch_ecology::EventKind::Chorus {
+                        let caller = crawlers.iter().find(|c| c.voice_id() == event.actor);
+                        let peer = event
+                            .peer
+                            .and_then(|id| crawlers.iter().find(|c| c.voice_id() == id));
+                        if let (Some(caller), Some(peer)) = (caller, peer) {
+                            if !listening.is_none_or(|scope| {
+                                scope.admits_pair(
+                                    (caller.genome.seed, caller.head_pos()),
+                                    (peer.genome.seed, peer.head_pos()),
+                                )
+                            }) {
+                                continue;
+                            }
+                            biosphere_mixer.play_chorus(
+                                &audio,
+                                (aetherium, &shelters),
+                                cam_target,
+                                Vec2::new(camera_half_w, camera_half_w * sh / sw.max(1.)),
+                                [
+                                    (&caller.genome, caller.head_pos()),
+                                    (&peer.genome, peer.head_pos()),
+                                ],
+                            );
+                        }
+                    }
+                    continue; // Live forage/hunt/hatch cues use the shared resource event queue.
+                }
+                aetherium::watch_session::sound(
+                    event,
+                    &crawlers,
+                    &audio,
+                    cam_target,
+                    camera_half_w,
+                    (aetherium, &shelters),
+                );
+            }
+        }
+
+        #[cfg(target_os = "android")]
+        if let (Some(state), Some(ecology)) =
+            (biosphere.as_mut(), watch.as_ref().filter(|_| world_mode))
+        {
+            if !biosphere_paused {
+                let followed = crawlers.get(focal_idx).map(|c| c.genome.seed);
+                state.advance(dt * biosphere_speed, &mut crawlers, aetherium, &shelters);
+                let default_view = Vec2::new(camera_half_w, camera_half_w * sh / sw.max(1.));
+                let (listener_at, listener_view) =
+                    listening.map_or((cam_target, default_view), |m| m.listener(default_view));
+                biosphere_mixer.play_frame(
+                    &audio,
+                    (aetherium, &shelters),
+                    listener_at,
+                    listener_view,
+                    dt,
+                    state.drain_pulses().filter(|p| scene_allows(p.actor, p.at)),
+                );
+                let inspected = followed.filter(|_| show_inspector);
+                state.visible(&mut crawlers, cam_target, inspected);
+                if let Some(ix) =
+                    followed.and_then(|id| crawlers.iter().position(|c| c.genome.seed == id))
+                {
+                    focal_idx = ix;
+                } else if inspected.is_some() {
+                    // Never silently swap the Inspector to a different animal.
+                    show_inspector = false;
+                    toast_message = "The inspected specimen is no longer available.".into();
+                    toast_timer = 4.;
+                }
+                if crawlers.is_empty() {
+                    let archived = state
+                        .checkpoint(ecology, &crawlers, world_memory.clock, true)
+                        .is_ok();
+                    state.extinct_history(archived).await;
+                    return;
+                }
+                focal_idx = focal_idx.min(crawlers.len() - 1);
+                if let Err(message) =
+                    state.checkpoint(ecology, &crawlers, world_memory.clock, false)
+                {
+                    toast_message = format!("Biosphere checkpoint: {message}");
+                    toast_timer = 4.;
+                }
+            }
+        }
+
         let mut survey_claims = [None; 8];
         if text_habitat {
             for (slot, crawler) in survey_claims.iter_mut().zip(&crawlers) {
@@ -2128,6 +2816,13 @@ async fn run_desktop() {
         } else {
             chorus = aetherium::chorus::Chorus::default();
         }
+        #[cfg(target_os = "android")]
+        let refresh_instinct = {
+            let revision = biosphere.as_ref().map(|state| state.tactic_revision());
+            let changed = shown_tactic_revision != revision;
+            shown_tactic_revision = revision;
+            changed
+        };
         for (i, crawler) in crawlers.iter_mut().enumerate() {
             if capture_demo_dir.is_some() && show_lineage {
                 crawler.guide_to(Vec2::new(
@@ -2191,14 +2886,60 @@ async fn run_desktop() {
                         })
                 })
                 .flatten();
+            if let Some(ecology) = watch.as_ref().filter(|_| world_mode) {
+                #[cfg(target_os = "android")]
+                {
+                    let tactic = biosphere
+                        .as_ref()
+                        .and_then(|state| state.tactic(crawler.genome.seed));
+                    crawler.set_biosphere_pace(tactic.map(|plan| plan.speed));
+                    if refresh_instinct {
+                        if let Some(plan) = tactic {
+                            crawler.express_biosphere_instinct(plan.readout);
+                        }
+                    }
+                    let survival_goal = tactic.and_then(|plan| plan.goal).or_else(|| {
+                        biosphere
+                            .as_ref()
+                            .and_then(|state| state.courtship_goal(crawler.genome.seed))
+                    });
+                    crawler.biosphere_waypoint(survival_goal);
+                    if survival_goal.is_none() {
+                        if let Some(target) =
+                            biosphere.as_ref().and_then(|state| state.target(crawler))
+                        {
+                            crawler.ecology_waypoint(
+                                target,
+                                noema_core::behavior::Intent::Revisit,
+                                dt,
+                            );
+                        } else {
+                            aetherium::watch_session::apply_intent(ecology, crawler, dt);
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
+                aetherium::watch_session::apply_intent(ecology, crawler, dt);
+            }
+            let pointer_focal = i == focal_idx && !map_was_open && !stone_press;
+            #[cfg(target_os = "android")]
+            let pointer_focal = pointer_focal && !touch_frame.captures_pointer;
+            #[cfg(target_os = "android")]
+            let creature_audio = if scene_allows(crawler.genome.seed, crawler.head_pos()) {
+                &audio
+            } else {
+                &silent_ecology_audio
+            };
+            #[cfg(not(target_os = "android"))]
+            let creature_audio = &audio;
             crawler.update(
                 dt,
                 mouse_world,
                 mouse_vel,
-                i == focal_idx && !map_was_open && !stone_press,
+                pointer_focal,
                 &mut web,
                 &mut lexicon,
-                &audio,
+                creature_audio,
                 cam_target,
                 camera_half_w,
                 sample,
@@ -2229,7 +2970,15 @@ async fn run_desktop() {
                             creature::to_core(site.position),
                             creature::to_core(cam_target),
                         );
-                        audio.play_spatial_waystone(
+                        #[cfg(target_os = "android")]
+                        let local_audio = if scene_allows(c.genome.seed, site.position) {
+                            &audio
+                        } else {
+                            &silent_ecology_audio
+                        };
+                        #[cfg(not(target_os = "android"))]
+                        let local_audio = &audio;
+                        local_audio.play_spatial_waystone(
                             audio::NodeSoundKind::SpineChamber,
                             &c.genome.sonic,
                             (site.id % 7) as usize,
@@ -2289,10 +3038,18 @@ async fn run_desktop() {
                             (site, visits, experience),
                             &visitors[..count],
                             &mut turn_floor,
-                            (&audio, pan),
+                            (crowd_audio, pan),
                         );
                         if invitation.is_none() {
-                            audio.play_waymark(
+                            #[cfg(target_os = "android")]
+                            let local_audio = if scene_allows(c.genome.seed, site.position) {
+                                &audio
+                            } else {
+                                &silent_ecology_audio
+                            };
+                            #[cfg(not(target_os = "android"))]
+                            let local_audio = &audio;
+                            local_audio.play_waymark(
                                 experience,
                                 &c.genome.sonic,
                                 (site.id % 7) as usize,
@@ -2339,7 +3096,7 @@ async fn run_desktop() {
         interact_with_peers(
             &mut crawlers,
             &mut turn_floor,
-            &audio,
+            crowd_audio,
             cam_target,
             camera_half_w,
         );
@@ -2423,7 +3180,53 @@ async fn run_desktop() {
                 region_sound = region_sound::RegionSound::default();
                 None
             };
+            #[cfg(target_os = "android")]
+            let palette = if let Some(state) = biosphere.as_ref() {
+                if settings.garden.region_music && !listening.is_some_and(|scope| scope.close()) {
+                    wilds_bed
+                        .update(
+                            state.engine_sample(cam_target).biome,
+                            (aetherium, &shelters),
+                            cam_target,
+                            world_memory.clock,
+                            dt,
+                        )
+                        .map(|palette| palette.with_preferences(settings.garden))
+                } else {
+                    None
+                }
+            } else {
+                palette
+            };
             audio.update_region_score(palette);
+            // In the synthetic hosted route, observe the real device callback
+            // and the procedural bed meter without recording or playing a test
+            // tone. No probe is active during normal use.
+            #[cfg(target_os = "android")]
+            if let Some((started, baseline, peak, bed_peak)) = &mut smoke_audio {
+                let (callbacks, output) = audio.output_probe();
+                if palette.is_some() {
+                    let first = *baseline.get_or_insert(callbacks);
+                    if callbacks.wrapping_sub(first) > 0 {
+                        *peak = peak.max(output);
+                        *bed_peak = bed_peak.max(audio.aeterna_level());
+                    }
+                }
+                let count = baseline.map_or(0, |first| callbacks.wrapping_sub(first));
+                if (count >= 2 && *peak >= 0.000_1 && *bed_peak >= 0.000_1)
+                    || started.elapsed() >= std::time::Duration::from_secs(8)
+                {
+                    crate::android_host::smoke_audio_mark(&format!(
+                        "bed_active={} output_available={} callbacks={} output_peak={:.7} bed_peak={:.7}",
+                        palette.is_some(),
+                        audio.output_available(),
+                        count,
+                        peak,
+                        bed_peak,
+                    ));
+                    smoke_audio = None;
+                }
+            }
         } else {
             region_sound = region_sound::RegionSound::default();
             audio.update_region_score(None);
@@ -2536,19 +3339,39 @@ async fn run_desktop() {
         let view = visual::View::camera(&camera, sw, sh);
         if world_mode {
             if let Some(t) = &terrain {
-                t.draw(
-                    aetherium,
-                    &shelters,
-                    view,
-                    world_memory.clock,
-                    settings.quality != persistence::QualityPreset::Low,
-                );
+                let detailed = settings.quality != persistence::QualityPreset::Low;
+                #[cfg(target_os = "android")]
+                if let Some(state) = biosphere.as_ref() {
+                    t.prepare_wilds_palette(aetherium.seed, || state.palette_atlas());
+                }
+                if living_jar {
+                    t.draw_living(aetherium, &shelters, view, world_memory.clock, detailed);
+                } else {
+                    t.draw(aetherium, &shelters, view, world_memory.clock, detailed);
+                }
             }
         } else {
             draw_current(habitat, habitat_time, Some(view));
         }
         if world_mode {
             forest.draw(view, world_memory.clock, &world_memory);
+            if let Some(ecology) = &watch {
+                #[cfg(target_os = "android")]
+                if let Some(state) = &biosphere {
+                    biosphere::forage_view::draw(
+                        view,
+                        aetherium,
+                        ecology.sites(),
+                        |at| state.climate(at),
+                        |at| state.engine_sample(at),
+                    );
+                    watch_display.draw_world(view, &[], world_memory.clock);
+                } else {
+                    watch_display.draw_world(view, ecology.sites(), world_memory.clock);
+                }
+                #[cfg(not(target_os = "android"))]
+                watch_display.draw_world(view, ecology.sites(), world_memory.clock);
+            }
             if nursery_enabled {
                 nursery.draw();
             }
@@ -2607,7 +3430,53 @@ async fn run_desktop() {
             sound_scope::draw_legend(&turn_floor, Vec2::new(16., (sh - 155.).max(24.)), sw);
         }
 
-        if world_mode && !settings.minimal_hud {
+        if world_mode
+            && living_jar
+            && !settings.minimal_hud
+            && !show_world_map
+            && !show_chart
+            && !show_settings
+            && !show_inspector
+            && !show_gallery
+            && !show_lineage
+            && modal == ModalInput::None
+        {
+            #[cfg(target_os = "android")]
+            let draw_legacy_hud = biosphere.is_none();
+            #[cfg(not(target_os = "android"))]
+            let draw_legacy_hud = true;
+            if draw_legacy_hud {
+                aetherium::watch_session::hud(
+                    sw,
+                    sh,
+                    crawlers.len(),
+                    aetherium::region(aetherium, cam_target),
+                    watch_display.latest(),
+                );
+            }
+            #[cfg(target_os = "android")]
+            if let Some(state) = biosphere.as_ref() {
+                android_panels::habitat(
+                    state,
+                    Vec2::new(sw, sh),
+                    cam_target,
+                    biosphere_paused,
+                    biosphere_speed,
+                    state.engine_sample(cam_target).biome,
+                    watch_display.latest(),
+                );
+                if !biosphere_journal {
+                    android_panels::field_behavior(
+                        state,
+                        &crawlers,
+                        Vec2::new(sw, sh),
+                        &camera,
+                        settings.ui_scale,
+                    );
+                }
+            }
+        }
+        if world_mode && !living_jar && !settings.minimal_hud {
             aetherium::hud(aetherium, cam_target, world_memory.clock, sw);
             aetherium::field_panel(
                 aetherium::environment(
@@ -2631,7 +3500,9 @@ async fn run_desktop() {
                 forest.card(Vec2::new(sw, sh), &world_memory, Some(focal.individual_id));
             }
         }
-        if world_mode
+        if !cfg!(target_os = "android")
+            && world_mode
+            && !living_jar
             && !settings.minimal_hud
             && !show_world_map
             && !show_settings
@@ -2799,8 +3670,37 @@ async fn run_desktop() {
             );
         }
 
+        #[cfg(target_os = "android")]
+        if !show_inspector {
+            specimen_view.close();
+        }
         if show_inspector {
-            draw_inspection_overlay(focal, sw, sh);
+            #[cfg(target_os = "android")]
+            {
+                specimen_view.focus(focal);
+                if let Some(gesture) = touch_frame.gesture {
+                    specimen_view.gesture(
+                        gesture.zoom,
+                        gesture.pan / settings.ui_scale,
+                        Vec2::new(sw, sh),
+                    );
+                }
+                android_panels::inspect(
+                    focal,
+                    Vec2::new(sw, sh),
+                    macroquad::time::get_time() as f32,
+                    &specimen_view,
+                    specimen_layer,
+                    android_panels::InspectEcology {
+                        runtime: biosphere.as_ref(),
+                        diet: biosphere
+                            .as_ref()
+                            .and_then(|state| state.diet_readout(focal.genome.seed)),
+                    },
+                );
+            }
+            #[cfg(not(target_os = "android"))]
+            crate::render::draw_inspection_overlay(focal, sw, sh);
         }
         if show_gallery {
             draw_gallery_overlay(&collection, &crawlers, focal_idx, sw, sh);
@@ -2809,10 +3709,28 @@ async fn run_desktop() {
             draw_lineage_overlay(focal, &collection, &crawlers, sw, sh);
         }
         if show_settings {
-            draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
-            draw_audio_controls(&audio, Vec2::new(sw, sh));
+            #[cfg(target_os = "android")]
+            android_panels::settings(&audio, &settings, Vec2::new(sw, sh));
+            #[cfg(not(target_os = "android"))]
+            {
+                crate::render::draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
+                draw_audio_controls(&audio, Vec2::new(sw, sh));
+            }
         }
 
+        #[cfg(target_os = "android")]
+        let mut journal_atlas_drawn = None;
+        #[cfg(target_os = "android")]
+        if biosphere_journal {
+            if let Some((state, atlas)) = biosphere.as_ref().zip(biome_atlas.as_ref()) {
+                journal_atlas_drawn = Some(android_panels::journal(
+                    state,
+                    Vec2::new(sw, sh),
+                    atlas,
+                    |at| state.engine_sample(at).biome,
+                ));
+            }
+        }
         if show_chart {
             chart::draw(
                 demo_chart.as_ref().unwrap_or(&trail),
@@ -3092,7 +4010,65 @@ async fn run_desktop() {
                 toast_timer = 4.0;
             }
         }
+        #[cfg(target_os = "android")]
+        mobile_palette.draw();
+        #[cfg(target_os = "android")]
+        let rendered_journal_viewport = if smoke_journal_enabled {
+            journal_atlas_drawn.map(|has_atlas| {
+                let dpi = macroquad::window::screen_dpi_scale().max(1.);
+                (
+                    (screen_width() * dpi).round() as u32,
+                    (screen_height() * dpi).round() as u32,
+                    has_atlas,
+                )
+            })
+        } else {
+            None
+        };
         next_frame().await;
+        #[cfg(target_os = "android")]
+        if let Some((width, height, atlas)) = rendered_journal_viewport {
+            if previous_journal_viewport != rendered_journal_viewport {
+                crate::android_host::smoke_journal_viewport(width, height, atlas);
+                previous_journal_viewport = rendered_journal_viewport;
+            }
+        }
+        #[cfg(target_os = "android")]
+        if std::mem::take(&mut android_first_frame) {
+            let dpi = macroquad::window::screen_dpi_scale().max(1.);
+            crate::android_host::smoke_mark(&format!(
+                "aetherium-rendered {:.0} {:.0} {:.0}",
+                screen_width() * 0.5 * dpi,
+                screen_height() * 0.5 * dpi,
+                screen_width() * 0.18 * dpi,
+            ));
+            if smoke_journal {
+                if let Some((controls, journal)) =
+                    android_controls::Palette::smoke_journal_controls()
+                {
+                    crate::android_host::smoke_journal_mark(&format!(
+                        "open {:.0} {:.0} {:.0} {:.0}",
+                        controls.x * dpi,
+                        controls.y * dpi,
+                        journal.x * dpi,
+                        journal.y * dpi,
+                    ));
+                } else {
+                    crate::android_host::smoke_journal_mark("controls layout too short");
+                }
+            }
+        }
+        #[cfg(target_os = "android")]
+        if smoke_journal {
+            if let Some(has_atlas) = journal_atlas_drawn {
+                crate::android_host::smoke_journal_mark(if has_atlas {
+                    "rendered atlas"
+                } else {
+                    "rendered census"
+                });
+                smoke_journal = false;
+            }
+        }
     }
 }
 
@@ -3120,6 +4096,7 @@ fn draw_current(habitat: Habitat, time: f32, view: Option<visual::View>) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn draw_audio_controls(audio: &SoundEngine, viewport: Vec2) {
     let width = (viewport.x - 20.0).clamp(1.0, 700.0);
     let x = (viewport.x - width) * 0.5;

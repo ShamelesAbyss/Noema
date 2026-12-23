@@ -35,6 +35,27 @@ pub struct Choice {
     pub hidden: [f32; HIDDEN],
 }
 
+/// Normalized observations from the synthetic ecosystem. Visibility and
+/// reachability belong to its spatial layer, not the neural circuit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InstinctSenses {
+    pub hunger: f32,
+    pub threat: f32,
+    pub quarry: f32,
+    pub refuge: f32,
+    pub alarm_memory: f32,
+}
+
+/// Physiology-biased response. Habitat and role still constrain what an actor
+/// can actually do; these scores never create a target or resolve an attack.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InstinctReadout {
+    pub vigilance: f32,
+    pub drive: f32,
+    pub cover_bias: f32,
+    pub activation: [f32; HIDDEN],
+}
+
 fn squash(x: f32) -> f32 {
     x / (1.0 + x.abs())
 }
@@ -87,6 +108,57 @@ impl TinyBrain {
             projections,
             ear,
             voice,
+        }
+    }
+
+    /// An opt-in sensory lane for digital ecology. The existing genome-derived
+    /// weights color responses, without changing legacy dialogue or wandering.
+    pub fn instinct(&self, senses: InstinctSenses) -> InstinctReadout {
+        fn strength(value: f32) -> f32 {
+            if value.is_finite() {
+                value.clamp(0., 1.)
+            } else {
+                0.
+            }
+        }
+        let hunger = strength(senses.hunger);
+        let threat = strength(senses.threat);
+        let quarry = strength(senses.quarry);
+        let refuge = strength(senses.refuge);
+        let memory = strength(senses.alarm_memory);
+        let alarm = (threat + memory * 0.36).clamp(0., 1.);
+        let hunt = hunger * quarry;
+        let inputs = [hunger, threat, quarry, refuge, memory];
+        let activation = std::array::from_fn(|i| {
+            let inherited = inputs
+                .into_iter()
+                .zip(self.sensors[i][3..8].iter())
+                .map(|(value, weight)| value * weight)
+                .sum::<f32>();
+            let sensory_drive = match i % 3 {
+                0 => alarm,
+                1 => hunt,
+                _ => alarm * refuge,
+            };
+            squash(inherited * 0.51 + sensory_drive * 0.83)
+        });
+        let project = |index: usize| {
+            squash(
+                activation
+                    .into_iter()
+                    .zip(self.projections[index])
+                    .map(|(value, weight)| value * weight)
+                    .sum::<f32>()
+                    + self.projections[index][HIDDEN],
+            )
+        };
+        // Inheritance varies how strongly instincts are expressed, but cannot
+        // reverse survival cues or manufacture danger/prey from empty senses.
+        InstinctReadout {
+            vigilance: (alarm * (0.91 + 0.23 * project(5))).clamp(0., 1.),
+            drive: (hunt * (1.00 + 0.29 * project(6)) * (1. - 0.51 * threat)).clamp(0., 1.),
+            cover_bias: (refuge * alarm * (0.90 + 0.28 * project(7))).clamp(0., 1.),
+            activation,
         }
     }
 
@@ -312,6 +384,91 @@ impl TinyBrain {
 mod tests {
     use super::*;
     use crate::{microfauna::Form, OrganismProfile};
+
+    #[test]
+    fn ecology_lane_is_inherited_reproducible_and_does_not_create_targets() {
+        let a = Form::Mantis.generate(44);
+        let b = Form::Mantis.generate(1234);
+        let brain = TinyBrain::from_genome(&a);
+        let senses = InstinctSenses {
+            hunger: 0.8,
+            threat: 0.56,
+            quarry: 0.89,
+            refuge: 0.9,
+            alarm_memory: 0.4,
+        };
+        let first = brain.instinct(senses);
+        assert_eq!(first, TinyBrain::from_genome(&a).instinct(senses));
+        assert_ne!(first, TinyBrain::from_genome(&b).instinct(senses));
+        let mixed = Genome::crossbreed(&a, &b, 3381);
+        assert_ne!(first, TinyBrain::from_genome(&mixed).instinct(senses));
+        assert_eq!(
+            brain
+                .instinct(InstinctSenses {
+                    hunger: 1.,
+                    ..InstinctSenses::default()
+                })
+                .drive,
+            0.,
+        );
+        assert_eq!(
+            brain
+                .instinct(InstinctSenses {
+                    refuge: 1.,
+                    ..InstinctSenses::default()
+                })
+                .cover_bias,
+            0.,
+        );
+    }
+
+    #[test]
+    fn ecology_lane_responds_to_threat_hunger_and_learned_alarm() {
+        for seed in 0..64 {
+            let brain = TinyBrain::from_genome(&Form::Beetle.generate(seed));
+            let safe = InstinctSenses {
+                hunger: 0.4,
+                quarry: 0.8,
+                refuge: 0.9,
+                ..Default::default()
+            };
+            let baseline = brain.instinct(safe);
+            let danger = brain.instinct(InstinctSenses {
+                threat: 0.84,
+                ..safe
+            });
+            let after = brain.instinct(InstinctSenses {
+                alarm_memory: 0.60,
+                ..safe
+            });
+            let hungry = brain.instinct(InstinctSenses {
+                hunger: 0.84,
+                ..safe
+            });
+            assert!(danger.vigilance > after.vigilance && after.vigilance > baseline.vigilance);
+            assert!(danger.cover_bias > baseline.cover_bias && danger.drive < baseline.drive);
+            assert!(hungry.drive > baseline.drive);
+            assert!(danger
+                .activation
+                .iter()
+                .all(|value| (-1. ..=1.).contains(value)));
+        }
+    }
+
+    #[test]
+    fn ecology_lane_treats_bad_inputs_as_no_evidence() {
+        let brain = TinyBrain::from_genome(&Form::Moth.generate(51));
+        assert_eq!(
+            brain.instinct(InstinctSenses {
+                hunger: f32::NAN,
+                threat: f32::INFINITY,
+                quarry: f32::NEG_INFINITY,
+                refuge: -3.,
+                alarm_memory: f32::NAN,
+            }),
+            InstinctReadout::default(),
+        );
+    }
 
     #[test]
     fn same_dna_gives_same_circuit_after_save_and_children_are_not_clones() {

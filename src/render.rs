@@ -1160,6 +1160,56 @@ pub fn draw_rotated_rect(
 }
 
 pub fn draw_inspection_overlay(crawler: &Crawler, sw: f32, sh: f32) {
+    // The desktop anatomy sheet is fixed-width. On phones, keep a
+    // lightweight field card on-screen instead of clipping the full sheet.
+    #[cfg(target_os = "android")]
+    if sw < 440. || sh < 580. {
+        use macroquad::prelude::{measure_text, WHITE};
+
+        let width = (sw - 24.).clamp(1., 412.);
+        let x = (sw - width - 12.).max(0.);
+        let y = if sh < 370. { 12. } else { 94. };
+        let (r, g, b) = crawler.primary_rgb();
+        let ink = Color::new(r, g, b, 0.95);
+        draw_rectangle(x, y, width, 118., Color::new(0.035, 0.024, 0.081, 0.97));
+        draw_rectangle_lines(x, y, width, 118., 1.4, ink);
+        let lines = [
+            crawler.display_name().to_string(),
+            format!(
+                "{}  /  generation {}",
+                crawler.hex_seed(),
+                crawler.genome.generation
+            ),
+            format!(
+                "{} · {}",
+                crawler.genome.topology.label(),
+                crawler.genome.material.label()
+            ),
+            format!(
+                "{} · {:.0} Hz",
+                crawler.intent.label(),
+                crawler.genome.sonic.root_freq
+            ),
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            let mut end = line.len();
+            let size = if i == 0 { 20 } else { 15 };
+            while measure_text(&line[..end], None, size, 1.).width > width - 24. && end > 0 {
+                end = line[..end]
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(index, _)| index);
+            }
+            draw_text(
+                &line[..end],
+                x + 12.,
+                y + 25. + i as f32 * 23.,
+                size as f32,
+                if i == 0 { ink } else { WHITE },
+            );
+        }
+        return;
+    }
     let (pr, pg, pb) = crawler.primary_rgb();
     let panel_w = 370.0;
     let panel_h = (sh - 200.0).min(590.0);

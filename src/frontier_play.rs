@@ -20,6 +20,8 @@ use noema_core::{aetherium::shelter::MotionField, microfauna::Form};
 use std::{collections::BTreeSet, path::PathBuf};
 
 pub(crate) mod journal;
+#[cfg(target_os = "android")]
+mod mobile;
 
 const VERIFY_TICKS: u32 = 360;
 
@@ -208,18 +210,40 @@ async fn run_mode(
     let mut life = FrontierLife::default();
     let mut life_enabled = verify_life;
     let mut scale: f32 = 0.95;
+    #[cfg(target_os = "android")]
+    let mut touch_bar = mobile::TouchBar::new();
     loop {
-        if is_key_pressed(KeyCode::Escape) {
+        #[cfg(target_os = "android")]
+        let touch = touch_bar.input();
+        let command = |key| {
+            #[cfg(target_os = "android")]
+            {
+                let action = match key {
+                    KeyCode::Escape => Some(mobile::Action::Back),
+                    KeyCode::M => Some(mobile::Action::Sound),
+                    KeyCode::L => Some(mobile::Action::Life),
+                    KeyCode::I => Some(mobile::Action::Inspect),
+                    KeyCode::E => Some(mobile::Action::Cross),
+                    KeyCode::F5 => Some(mobile::Action::Save),
+                    _ => None,
+                };
+                if action.is_some() && touch.action == action && evidence.is_none() {
+                    return true;
+                }
+            }
+            is_key_pressed(key)
+        };
+        if command(KeyCode::Escape) {
             break;
         }
-        if is_key_pressed(KeyCode::M) {
+        if command(KeyCode::M) {
             frontier_audio.toggle();
         }
-        if evidence.is_none() && is_key_pressed(KeyCode::L) {
+        if evidence.is_none() && command(KeyCode::L) {
             life_enabled = !life_enabled;
             life.clear_view();
         }
-        if evidence.is_none() && life_enabled && is_key_pressed(KeyCode::I) {
+        if evidence.is_none() && life_enabled && command(KeyCode::I) {
             life.next();
         }
         let detailed_now = art.refresh();
@@ -236,7 +260,7 @@ async fn run_mode(
                                 .is_some_and(|gate| gate.to == target.to)
                     })
                 });
-        if synthetic_cross || (evidence.is_none() && is_key_pressed(KeyCode::E)) {
+        if synthetic_cross || (evidence.is_none() && command(KeyCode::E)) {
             if let Some(network) = network.as_mut() {
                 let from = network.index();
                 let departure = scout.head_pos();
@@ -299,19 +323,42 @@ async fn run_mode(
         if evidence.is_some() || is_key_down(KeyCode::F) {
             center = scout.head_pos();
         }
-        center = center.clamp(Vec2::ZERO, bounds);
         let (sw, sh) = (screen_width().max(1.), screen_height().max(1.));
+        #[cfg(target_os = "android")]
+        if evidence.is_none() {
+            if let Some(gesture) = touch.camera {
+                let anchor = top_down_camera(center, scale, sw, sh)
+                    .screen_to_world(gesture.midpoint - gesture.pan);
+                scale = (scale * gesture.zoom).clamp(0.22, 2.5);
+                let after =
+                    top_down_camera(center, scale, sw, sh).screen_to_world(gesture.midpoint);
+                center += anchor - after;
+            }
+            if touch_bar.follow {
+                center = scout.head_pos();
+            }
+        }
+        center = center.clamp(Vec2::ZERO, bounds);
         let camera = top_down_camera(center, scale, sw, sh);
-        let target = camera.screen_to_world(Vec2::from(mouse_position()));
+        #[cfg(not(target_os = "android"))]
+        let (pointer_screen, steering) = (
+            Vec2::from(mouse_position()),
+            is_mouse_button_down(MouseButton::Left),
+        );
+        #[cfg(target_os = "android")]
+        let (pointer_screen, steering) =
+            (touch.tap.unwrap_or(vec2(sw, sh) * 0.5), touch.tap.is_some());
+        let target = camera.screen_to_world(pointer_screen);
+        #[cfg(target_os = "android")]
+        let steering = steering
+            && (!life_enabled || !life.inspect_at(&camera, pointer_screen, sw.min(sh) * 0.035));
         if let Some((_, goal)) = hydraulic {
             scout.guide_to(Vec2::from_array(goal));
         } else if let Some(proof) = proof.as_ref() {
             if let Some(gate) = proof.target(network.as_ref().unwrap()) {
                 scout.guide_to(Vec2::from_array(gate.position));
             }
-        } else if is_mouse_button_down(MouseButton::Left)
-            && surface.sample(target.x, target.y).is_some()
-        {
+        } else if steering && surface.sample(target.x, target.y).is_some() {
             scout.guide_to(target);
         }
         let p = scout.head_pos();
@@ -393,9 +440,14 @@ async fn run_mode(
         set_default_camera();
         if life_enabled {
             life.draw_hud(sw, sh);
-        } else if evidence.is_none() && sw >= 390. && sh >= 330. {
+        } else if cfg!(not(target_os = "android")) && evidence.is_none() && sw >= 390. && sh >= 330.
+        {
             draw_text("L: observe ecology", sw - 181., 133., 16., WHITE);
         }
+        #[cfg(target_os = "android")]
+        let overlay_bottom = sh - mobile::TouchBar::reserved_height();
+        #[cfg(not(target_os = "android"))]
+        let overlay_bottom = sh;
         draw_hud(
             sw,
             sh,
@@ -414,7 +466,7 @@ async fn run_mode(
                     )
                 },
             );
-            let y = sh - 66.;
+            let y = overlay_bottom - 66.;
             draw_rectangle(
                 12.,
                 y - 18.,
@@ -422,8 +474,10 @@ async fn run_mode(
                 33.,
                 Color::from_rgba(13, 9, 27, 221),
             );
+            #[cfg(target_os = "android")]
+            let prompt = prompt.replace("E: cross", "Cross");
             draw_text(
-                prompt,
+                &prompt,
                 23.,
                 y + 4.,
                 18.,
@@ -432,13 +486,30 @@ async fn run_mode(
         }
         if evidence.is_none() {
             if let (Some(journal), Some(network)) = (journal.as_mut(), network.as_ref()) {
-                if is_key_pressed(KeyCode::F5) {
+                if command(KeyCode::F5) {
                     if let Err(error) = journal.save(network) {
                         eprintln!("Frontier journal is read-only: {error}");
                     }
                 }
-                draw_text(journal.status, 23., sh - 22., 16., WHITE);
+                #[cfg(target_os = "android")]
+                let status = journal.status.replace("F5: save", "Save");
+                #[cfg(not(target_os = "android"))]
+                let status = journal.status;
+                #[cfg(target_os = "android")]
+                draw_text(&status, 23., overlay_bottom - 22., 16., WHITE);
+                #[cfg(not(target_os = "android"))]
+                draw_text(status, 23., overlay_bottom - 22., 16., WHITE);
             }
+        }
+        #[cfg(target_os = "android")]
+        if evidence.is_none() {
+            touch_bar.draw(
+                network
+                    .as_ref()
+                    .is_some_and(|n| n.reachable(scout.head_pos().to_array()).is_some()),
+                life_enabled,
+                journal.is_some(),
+            );
         }
         if let Some(out) = evidence.as_ref() {
             fixed_ticks += 1;

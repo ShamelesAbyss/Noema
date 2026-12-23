@@ -7,6 +7,7 @@ use macroquad::prelude::{
 };
 use serde::Deserialize;
 use std::collections::HashMap;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -289,6 +290,10 @@ impl WikiBridge {
 pub fn open_url_in_browser(title: &str) {
     let encoded = encode_query_component(&title.trim().replace(' ', "_"));
     let url = format!("https://en.wikipedia.org/wiki/{encoded}");
+    #[cfg(target_os = "android")]
+    if let Err(err) = open_android_article(&url) {
+        eprintln!("NOEMA article browser unavailable: {err}");
+    }
     #[cfg(target_os = "windows")]
     {
         let _ = Command::new("cmd").args(["/C", "start", "", &url]).spawn();
@@ -301,6 +306,46 @@ pub fn open_url_in_browser(title: &str) {
     {
         let _ = Command::new("xdg-open").arg(&url).spawn();
     }
+}
+
+#[cfg(target_os = "android")]
+fn open_android_article(url: &str) -> jni::errors::Result<()> {
+    use jni::objects::{JObject, JValue};
+    let (vm, app) = crate::android_host::app_context();
+    let mut env = vm.attach_current_thread()?;
+    let target = JObject::from(env.new_string(url)?);
+    let uri = env
+        .call_static_method(
+            "android/net/Uri",
+            "parse",
+            "(Ljava/lang/String;)Landroid/net/Uri;",
+            &[JValue::Object(&target)],
+        )?
+        .l()?;
+    let view = JObject::from(env.new_string("android.intent.action.VIEW")?);
+    let intent = env.new_object(
+        "android/content/Intent",
+        "(Ljava/lang/String;Landroid/net/Uri;)V",
+        &[JValue::Object(&view), JValue::Object(&uri)],
+    )?;
+    const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
+    env.call_method(
+        &intent,
+        "addFlags",
+        "(I)Landroid/content/Intent;",
+        &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
+    )?;
+    let launched = env.call_method(
+        app.as_obj(),
+        "startActivity",
+        "(Landroid/content/Intent;)V",
+        &[JValue::Object(&intent)],
+    );
+    if env.exception_check()? {
+        env.exception_clear()?;
+    }
+    launched?;
+    Ok(())
 }
 
 pub struct KnowledgeWeb {
