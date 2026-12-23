@@ -503,14 +503,23 @@ impl JournalLayout {
                 card_h,
             )
         });
+        const MAP_MIN: f32 = 76.;
+        const MAP_TOP: f32 = 23.;
+        const NOTES_TOP: f32 = 18.;
+        const NOTE_LINE: f32 = 23.;
+        const BOTTOM_PAD: f32 = 7.;
         let cards_bottom = cards[JOURNAL_CARDS - 1].bottom();
-        let map_side = (panel.bottom() - cards_bottom - 84.)
-            .min(160.)
-            .min(inner * 0.58);
-        let atlas = (map_side >= 92.)
-            .then(|| Rect::new(panel.x + 12., cards_bottom + 23., map_side, map_side));
-        let notes_start = atlas.map_or(cards_bottom, |map| map.bottom()) + 18.;
-        let note_count = ((panel.bottom() - notes_start - 7.) / 23.).floor().max(0.) as usize;
+        let room = panel.bottom() - cards_bottom - MAP_TOP - BOTTOM_PAD;
+        // Preserve a recent note when it fits without shrinking the map
+        // below its usable cover-screen touch size. Never shrink the cards.
+        let with_notes = (room - NOTES_TOP - NOTE_LINE).max(MAP_MIN);
+        let map_side = room.min(with_notes).min(160.).min(inner * 0.58);
+        let atlas = (map_side >= MAP_MIN)
+            .then(|| Rect::new(panel.x + 12., cards_bottom + MAP_TOP, map_side, map_side));
+        let notes_start = atlas.map_or(cards_bottom, |map| map.bottom()) + NOTES_TOP;
+        let note_count = ((panel.bottom() - notes_start - BOTTOM_PAD) / NOTE_LINE)
+            .floor()
+            .max(0.) as usize;
         Self {
             panel,
             cards,
@@ -666,15 +675,17 @@ pub(crate) fn journal(
         text_fit("BIOME ATLAS", map.x, map.y - 5., map.w, 14, EDGE);
         let side = map.right() + 12.;
         let available = (r.right() - side - 12.).max(1.);
-        for (index, line) in [
-            "Tap the map to travel.",
-            "Colors match biome cards.",
-            "Dots are living residents.",
-            "Explore even empty habitats.",
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        let captions: &[&str] = if map.h < 96. || available < 130. {
+            &["Tap map to travel.", "Dots: living residents."]
+        } else {
+            &[
+                "Tap the map to travel.",
+                "Colors match biome cards.",
+                "Dots are living residents.",
+                "Explore even empty habitats.",
+            ]
+        };
+        for (index, line) in captions.iter().copied().enumerate() {
             text_fit(
                 line,
                 side,
@@ -784,6 +795,34 @@ mod journal_tests {
         assert_eq!(census[idx(BiomeKind::GlassMeadow)].target, Some(near));
         assert_eq!(census[idx(BiomeKind::Sporewood)].target, Some(other));
         assert_eq!(census[idx(BiomeKind::OpenWater)].target, None);
+    }
+
+    #[test]
+    fn compact_cover_fits_an_atlas_without_shrinking_cards() {
+        for (view, should_show_notes) in [
+            // 320px hosted/android-cover shape after system bars and UI scaling.
+            (vec2(320., 592.) / 1.2, true),
+            (vec2(320., 580.) / 1.3, false),
+            (vec2(390., 844.) / 1.2, true),
+        ] {
+            let layout = JournalLayout::new(surface_bounds(view));
+            let map = layout.atlas.expect("safe portrait atlas space");
+            assert!(map.w >= 76. && map.w <= 160.);
+            assert!(map.bottom() <= layout.panel.bottom() - 7.);
+            assert!(layout.cards.iter().all(|r| r.h == 46. && !r.overlaps(&map)));
+            assert!(layout.notes_start >= map.bottom() + 18.);
+            assert_eq!(layout.note_count > 0, should_show_notes);
+            // The same draw rectangle selects the matching edge cells.
+            for cell in [(0, 0), (SIDE - 1, 0), (0, SIDE - 1), (SIDE - 1, SIDE - 1)] {
+                let point = BiomeAtlas::center(cell.0, cell.1);
+                let tap = BiomeAtlas::project(map, point).unwrap();
+                assert_eq!(BiomeAtlas::map_target(map, tap), Some(point));
+            }
+        }
+        for view in [vec2(680., 310.), vec2(320., 468.) / 1.2] {
+            let layout = JournalLayout::new(surface_bounds(view));
+            assert!(layout.atlas.is_none(), "short viewport remains census-only");
+        }
     }
 
     #[test]
