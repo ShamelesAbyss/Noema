@@ -53,9 +53,9 @@ use creature::{interact_with_peers, Crawler, TOTAL_CATALOG_SPECIMENS};
 use lexicon::LexiconEngine;
 use macroquad::prelude::{
     clear_background, draw_circle, draw_line, draw_rectangle, draw_rectangle_lines, draw_text,
-    get_char_pressed, get_frame_time, get_screen_data, is_key_down, is_key_pressed, mouse_position,
-    mouse_wheel, next_frame, screen_height, screen_width, set_camera, set_default_camera, Camera2D,
-    Color, Conf, KeyCode, MouseButton, Vec2,
+    get_char_pressed, get_frame_time, get_screen_data, mouse_position, mouse_wheel, next_frame,
+    screen_height, screen_width, set_camera, set_default_camera, Camera2D, Color, Conf, KeyCode,
+    MouseButton, Vec2,
 };
 #[cfg(not(target_os = "android"))]
 use macroquad::prelude::{
