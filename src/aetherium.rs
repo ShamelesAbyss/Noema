@@ -1157,18 +1157,22 @@ mod tests {
         // separately compiles and draws the actual shader on both platforms.
         let terrain = include_str!("aetherium/terrain.glsl");
         assert!(terrain.contains("float breadth=cos(world.x*.0021+tc);"));
-        assert!(terrain.contains("float rw=138.0+58.0*(breadth*breadth);"));
+        assert!(terrain.contains("float rw=Banks.x+Banks.y*(breadth*breadth);"));
         let (mut positive, mut negative) = (false, false);
         for seed in [0, 1, 42, u64::MAX] {
-            let world = World::new(seed);
-            for i in -400..=400 {
-                let x = i as f32 * 13.;
-                let breadth = (x * 0.0021 + world.phase).cos();
-                positive |= breadth > 0.;
-                negative |= breadth < 0.;
-                let shader_width = 138. + 58. * (breadth * breadth);
-                assert!((138. ..=196.).contains(&shader_width));
-                assert!((shader_width - world.river_width(x)).abs() <= 2e-5);
+            let classic = World::new(seed);
+            assert_eq!(classic.channel_profile().1, [138., 58.]);
+            for world in [classic, World::living(seed)] {
+                let (_, [base, swell]) = world.channel_profile();
+                for i in -400..=400 {
+                    let x = i as f32 * 13.;
+                    let breadth = (x * 0.0021 + world.phase).cos();
+                    positive |= breadth > 0.;
+                    negative |= breadth < 0.;
+                    let shader_width = base + swell * (breadth * breadth);
+                    assert!((base..=base + swell).contains(&shader_width));
+                    assert!((shader_width - world.river_width(x)).abs() <= 2e-5);
+                }
             }
         }
         assert!(positive && negative);
