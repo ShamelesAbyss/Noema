@@ -997,6 +997,8 @@ async fn run_application(
     let mut android_first_frame = true;
     #[cfg(target_os = "android")]
     let mut android_document = None::<u64>;
+    #[cfg(target_os = "android")]
+    let mut ecology_document = None::<u64>;
 
     loop {
         if !world_mode || garden.is_some() || memory_room.is_some() {
@@ -1079,14 +1081,37 @@ async fn run_application(
             record_persist_result(receipt.storage_result, &mut storage_warning);
         }
         #[cfg(target_os = "android")]
-        if biosphere.is_some() {
+        if let Some(state) = biosphere.as_ref() {
             use android_controls::BiosphereAction;
+            if let Some(reply) = ecology_document.and_then(android_documents::take) {
+                ecology_document = None;
+                toast_message = match reply {
+                    android_documents::Reply::Exported => "Ecology report saved.".into(),
+                    android_documents::Reply::Cancelled => "Ecology export cancelled.".into(),
+                    _ => "Could not save the ecology report to the chosen location.".into(),
+                };
+                toast_timer = 4.;
+            }
             match touch_frame.biosphere {
                 Some(BiosphereAction::Pause) => biosphere_paused = !biosphere_paused,
                 Some(BiosphereAction::Speed) => {
                     biosphere_speed = if biosphere_speed > 1. { 1. } else { 4. };
                 }
                 Some(BiosphereAction::Journal) => biosphere_journal = !biosphere_journal,
+                Some(BiosphereAction::ExportObservation) => {
+                    if ecology_document.is_none() {
+                        match state
+                            .observation_report()
+                            .and_then(|report| android_documents::export_observation(&report))
+                        {
+                            Ok(request) => ecology_document = Some(request),
+                            Err(reason) => {
+                                toast_message = reason;
+                                toast_timer = 4.;
+                            }
+                        }
+                    }
+                }
                 Some(BiosphereAction::Layer) | None => (),
             }
             if biosphere_journal && is_key_pressed(KeyCode::Escape) {
@@ -1128,6 +1153,9 @@ async fn run_application(
             match save {
                 Ok(()) => {
                     if let Some(request) = android_document.take() {
+                        android_documents::abandon(request);
+                    }
+                    if let Some(request) = ecology_document.take() {
                         android_documents::abandon(request);
                     }
                     return;
@@ -3263,13 +3291,19 @@ async fn run_application(
             && !show_lineage
             && modal == ModalInput::None
         {
-            aetherium::watch_session::hud(
-                sw,
-                sh,
-                crawlers.len(),
-                aetherium::region(aetherium, cam_target),
-                watch_display.latest(),
-            );
+            #[cfg(target_os = "android")]
+            let draw_legacy_hud = biosphere.is_none();
+            #[cfg(not(target_os = "android"))]
+            let draw_legacy_hud = true;
+            if draw_legacy_hud {
+                aetherium::watch_session::hud(
+                    sw,
+                    sh,
+                    crawlers.len(),
+                    aetherium::region(aetherium, cam_target),
+                    watch_display.latest(),
+                );
+            }
             #[cfg(target_os = "android")]
             if let Some(state) = biosphere.as_ref() {
                 android_panels::habitat(
@@ -3279,6 +3313,7 @@ async fn run_application(
                     biosphere_paused,
                     biosphere_speed,
                     state.engine_sample(cam_target).biome,
+                    watch_display.latest(),
                 );
                 if !biosphere_journal {
                     android_panels::field_behavior(

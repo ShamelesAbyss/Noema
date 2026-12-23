@@ -175,6 +175,7 @@ pub(crate) fn habitat(
     paused: bool,
     speed: f32,
     biome: BiomeKind,
+    recent_call: Option<&str>,
 ) {
     let sample = state.climate(scene);
     let phase = state.phase_label(scene);
@@ -189,22 +190,33 @@ pub(crate) fn habitat(
         format!("{phase} · open water · {mode}")
     } else {
         format!(
-            "{phase} · forage {:.0}% of stock scale · {mode}",
-            f32::from(sample.producer) / 40.96,
+            "{phase} · forage {:.0}% · {mode}",
+            100. * (f32::from(sample.producer)
+                / f32::from(state.engine_sample(scene).producer_capacity().max(1)))
+            .min(1.),
         )
     };
     let w = (view.x - 24.).clamp(1., 405.);
-    let y = if view.y < 360. { 77. } else { 83. };
-    draw_rectangle(12., y, w, 43., Color::from_rgba(12, 19, 32, 235));
+    let y = 10.;
+    draw_rectangle(12., y, w, 70., Color::from_rgba(12, 19, 32, 235));
+    draw_rectangle_lines(12., y, w, 70., 1., Color::from_rgba(124, 204, 194, 170));
     text_fit(
         &format!("{} · {} alive world-wide", biome.name(), state.population()),
         21.,
-        y + 18.,
+        y + 23.,
         w - 18.,
         16,
         EDGE,
     );
-    text_fit(&local, 21., y + 35., w - 18., 14, QUIET);
+    text_fit(&local, 21., y + 42., w - 18., 14, QUIET);
+    text_fit(
+        recent_call.unwrap_or("World Journal · map and lineages"),
+        21.,
+        y + 60.,
+        w - 18.,
+        13,
+        QUIET,
+    );
 }
 
 #[derive(Clone, Copy)]

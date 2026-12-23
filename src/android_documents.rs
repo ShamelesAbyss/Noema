@@ -93,7 +93,7 @@ fn open(
 
 fn request(operation: &str, filename: &str, bytes: Option<&[u8]>) -> Result<u64, String> {
     if bytes.is_some_and(|data| data.is_empty() || data.len() > MAX_BYTES) {
-        return Err("DNA is outside the Android document size limit.".into());
+        return Err("The export exceeds the Android document size limit.".into());
     }
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     if ACTIVE_REQUEST
@@ -120,6 +120,14 @@ pub(crate) fn export(bundle: &SpecimenBundle) -> Result<u64, String> {
     );
     let text = bundle.to_json_pretty()?;
     request("export", &name, Some(text.as_bytes()))
+}
+
+pub(crate) fn export_observation(text: &str) -> Result<u64, String> {
+    request(
+        "export",
+        "NOEMA-Wilds-observation.json",
+        Some(text.as_bytes()),
+    )
 }
 
 pub(crate) fn take(request: u64) -> Option<Reply> {

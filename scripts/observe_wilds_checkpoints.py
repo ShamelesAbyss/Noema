@@ -95,6 +95,7 @@ def read_checkpoint(path):
         sorted(s["genome"]["seed"] for s in state["profiles"]) == sorted(living),
         "active profile roster and resident roster disagree",
     )
+    living_founders = sum(generations[k] == 0 for k in living)
     sector_sizes = Counter(cell(pos) for pos in living.values())
     notes = state["notes"]
     expect(isinstance(notes, list) and all(isinstance(x, str) for x in notes), "invalid journal")
@@ -103,6 +104,8 @@ def read_checkpoint(path):
         "habitat_tick": tick,
         "living": len(living),
         "founders_in_history": len(founders),
+        "living_founders": living_founders,
+        "living_descendants": len(living) - living_founders,
         "founder_sectors": len(set(map(cell, founders))),
         "occupied_sectors": len(sector_sizes),
         "largest_sector_living": max(sector_sizes.values(), default=0),

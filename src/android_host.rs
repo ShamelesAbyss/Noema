@@ -187,3 +187,18 @@ pub(crate) fn smoke_mark(marker: &str) {
         let _ = std::fs::write(root.join("noema-native-smoke-receipt"), marker);
     }
 }
+
+/// Seed override only for isolated hosted smoke. A private sentinel planted
+/// via run-as is required; normal Android hatch behavior stays random.
+pub(crate) fn smoke_world_seed() -> Option<u64> {
+    let root = files_root();
+    if !root.join("noema-native-smoke-enabled").is_file() {
+        return None;
+    }
+    let path = root.join("noema-native-smoke-seed");
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 21 {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}

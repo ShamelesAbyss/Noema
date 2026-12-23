@@ -247,7 +247,10 @@ pub(crate) async fn run(files: PathBuf) {
         match action {
             Choice::Jar | Choice::ResumeJar | Choice::HatchSeed => {
                 let result = match action {
-                    Choice::Jar => crate::watch_archive::hatch(&files),
+                    Choice::Jar => match crate::android_host::smoke_world_seed() {
+                        Some(seed) => crate::watch_archive::hatch_at(&files, seed),
+                        None => crate::watch_archive::hatch(&files),
+                    },
                     Choice::HatchSeed => digits
                         .parse()
                         .map_err(std::io::Error::other)

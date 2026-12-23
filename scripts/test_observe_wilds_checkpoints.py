@@ -56,6 +56,8 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(result["checkpoints"][0]["founder_sectors"], 32)
         self.assertEqual(result["checkpoints"][1]["catches_in_recent_journal"], 1)
         self.assertEqual(result["checkpoints"][1]["deepest_living_generation"], 1)
+        self.assertEqual(result["checkpoints"][1]["living_founders"], 31)
+        self.assertEqual(result["checkpoints"][1]["living_descendants"], 1)
         self.assertNotIn("id", result["checkpoints"][1])
 
     def test_static_clump_and_foreign_world_are_not_success(self):

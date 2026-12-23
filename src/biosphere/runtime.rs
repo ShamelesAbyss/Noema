@@ -233,9 +233,9 @@ impl Runtime {
         // checkpoint. This preview advances only climate/soil, not births,
         // deaths, or actual creature trajectories.
         let old = self.habitat.to_json()?;
-        let ran = self.habitat.advance_with_capacity(ticks.min(120), |x, y| {
-            self.environment.sample(x, y).producer_capacity()
-        });
+        let ran = self
+            .habitat
+            .advance_wilds(ticks.min(120), &self.environment);
         self.note(format!(
             "Estimated soil and weather recovery ({ran} ticks); residents unchanged"
         ));
@@ -271,6 +271,21 @@ impl Runtime {
             TacticMode::Hiding => "Taking cover",
             TacticMode::Recover => "Recovering",
         })
+    }
+
+    pub(crate) fn observation_report(&self) -> Result<String, String> {
+        let recent_catches = self
+            .notes
+            .iter()
+            .filter(|note| note.contains(" caught ") && note.ends_with("% energy)"))
+            .count();
+        super::diagnostics::export(
+            &self.life,
+            &self.habitat,
+            &self.environment,
+            self.read_only,
+            recent_catches,
+        )
     }
 
     pub(crate) fn population(&self) -> usize {
@@ -551,9 +566,7 @@ impl Runtime {
             self.accumulator -= STEP;
             self.ticks = self.ticks.saturating_add(1);
             if self.ticks.is_multiple_of(10) {
-                self.habitat.advance_with_capacity(1, |x, y| {
-                    self.environment.sample(x, y).producer_capacity()
-                });
+                self.habitat.advance_wilds(1, &self.environment);
             }
             if self.ticks.is_multiple_of(4) {
                 self.advance_trophic(crawlers, world, shelters);

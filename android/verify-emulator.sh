@@ -82,6 +82,10 @@ cat "$out/network-state.txt"
 adb install -t android/app/build/verified/NOEMA-0.24.0-android-test-x86_64.apk
 adb shell "run-as $pkg mkdir -p files"
 adb shell "run-as $pkg touch files/noema-native-smoke-enabled"
+# Repeat the exact first successful offline world, including its drought.
+smoke_seed=5952368954641599961
+printf '%s\n' "$smoke_seed" | adb shell -T "run-as $pkg sh -c 'cat > files/noema-native-smoke-seed'"
+
 adb shell am start -W -n "$pkg/com.shamelesabyss.noema.android.MainActivity" | tee "$out/activity.txt"
 grep -q 'Status: ok' "$out/activity.txt"
 
@@ -155,7 +159,8 @@ if [[ "$world" =~ ^files/[A-Za-z0-9_./-]+/biosphere-v1[.]previous[.]json$ ]]; th
   if ! { timeout 8 adb exec-out run-as "$pkg" cat "$world" > "$out/wilds-early.json" &&
          timeout 8 adb exec-out run-as "$pkg" cat "${world%/*}/biosphere-v1.json" > "$out/wilds-late.json" &&
          python3 android/verify-wilds-progress.py "$out/wilds-early.json" "$out/wilds-late.json" |
-           tee "$out/wilds-progress.json"; }; then
+           tee "$out/wilds-progress.json" &&
+         python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["seed"] == int(sys.argv[2])' "$out/wilds-progress.json" "$smoke_seed"; }; then
     failed=1
   fi
 else

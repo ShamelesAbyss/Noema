@@ -318,7 +318,7 @@ impl Habitat {
     /// Advances at most 120 ticks. Returns the number consumed, so a scheduler
     /// can retain excess elapsed ticks instead of silently losing them.
     pub fn advance(&mut self, ticks: u32) -> u32 {
-        self.advance_with_capacity(ticks, |_, _| STOCK_MAX)
+        self.advance_with_soil(ticks, |_, _| (STOCK_MAX, 0, 0))
     }
 
     pub(super) fn seed_producers(&mut self, stock: impl Fn(f32, f32) -> u16) {
@@ -328,10 +328,25 @@ impl Habitat {
         }
     }
 
-    pub(super) fn advance_with_capacity(
+    pub(super) fn advance_wilds(
         &mut self,
         ticks: u32,
-        capacity: impl Fn(f32, f32) -> u16,
+        field: &super::engine_field::EngineField,
+    ) -> u32 {
+        self.advance_with_soil(ticks, |x, y| {
+            let cell = field.sample(x, y);
+            // Canopy retains rain, and fertile/lower ground receives bounded
+            // groundwater recharge. Exposed mineral basins still dry down.
+            let shade_retention = cell.canopy / 380;
+            let equilibrium = 240u16 + cell.fertility / 2 + cell.canopy / 3;
+            (cell.producer_capacity(), shade_retention, equilibrium)
+        })
+    }
+
+    fn advance_with_soil(
+        &mut self,
+        ticks: u32,
+        habitat: impl Fn(f32, f32) -> (u16, u16, u16),
     ) -> u32 {
         let count = ticks
             .min(MAX_TICKS_PER_CALL)
@@ -340,12 +355,17 @@ impl Habitat {
             let (rain, evaporation, growth, _) = weather(self.seed, self.tick);
             for (index, site) in self.sites.iter_mut().enumerate() {
                 let (x, y) = cell_center(index);
+                let (capacity, shade, equilibrium) = habitat(x, y);
+                let recharge = equilibrium
+                    .saturating_sub(site.moisture)
+                    .div_ceil(36)
+                    .min(30);
                 evolve(
                     site,
-                    rain,
-                    evaporation,
+                    rain + recharge,
+                    evaporation.saturating_sub(shade),
                     growth,
-                    capacity(x, y).min(STOCK_MAX),
+                    capacity.min(STOCK_MAX),
                 );
             }
             self.tick += 1;
@@ -492,6 +512,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn observed_drought_seed_preserves_forage_refuges_without_feeding_barrens() {
+        use super::super::engine_field::{BiomeKind, EngineField};
+        let seed = 5_952_368_954_641_599_961;
+        let field = EngineField::build(seed);
+        let mut baseline = Habitat::with_hydrology(seed, |x, y| {
+            let p = world_point(x, y);
+            let banks = World::living(seed).water_ratio(p);
+            ((1. - (banks - 0.65).max(0.) * 0.54).clamp(0., 1.) * f32::from(STOCK_MAX)) as u16
+        });
+        baseline.seed_producers(|x, y| field.sample(x, y).initial_producer());
+        let mut diversified = baseline.clone();
+        for _ in 0..3 {
+            baseline.advance_with_soil(112, |x, y| (field.sample(x, y).producer_capacity(), 0, 0));
+            diversified.advance_wilds(112, &field);
+        }
+        let growing = |habitat: &Habitat| {
+            habitat
+                .sites
+                .iter()
+                .filter(|site| site.producer > 0)
+                .count()
+        };
+        assert!(growing(&diversified) >= growing(&baseline) + 180);
+        let mut moist_canopy = 0;
+        let mut exposed_dry = 0;
+        for i in 0..SIDE * SIDE {
+            let (x, y) = cell_center(i);
+            let biome = field.sample(x, y).biome;
+            let site = diversified.sample(x, y);
+            moist_canopy += usize::from(
+                biome == BiomeKind::LanternCanopy && site.moisture > 1_100 && site.producer > 0,
+            );
+            exposed_dry += usize::from(biome == BiomeKind::BasaltWastes && site.moisture < 1_000);
+            if biome == BiomeKind::OpenWater {
+                assert_eq!(site.producer, 0);
+            }
+        }
+        assert!(moist_canopy > 0 && exposed_dry > 0);
+        assert_eq!(diversified.tick(), baseline.tick());
+    }
+
+    #[test]
     fn living_colonies_prefer_distinct_engine_biomes() {
         use super::super::engine_field::{BiomeKind, EngineField};
         for seed in [0, 1, 41, 771, u64::MAX] {
@@ -526,7 +588,7 @@ mod tests {
         let json = habitat.to_json().unwrap();
         let mut restored = Habitat::from_json(&json, 41).unwrap();
         assert_eq!(restored.sample(0.2, 0.2).producer, above_cap);
-        restored.advance_with_capacity(1, |_, _| 0);
+        restored.advance_with_soil(1, |_, _| (0, 0, 0));
         let remaining = restored.sample(0.2, 0.2).producer;
         assert!(remaining <= above_cap && remaining >= above_cap - 7);
         assert_eq!(restored.sample(0.8, 0.2).producer, 0);

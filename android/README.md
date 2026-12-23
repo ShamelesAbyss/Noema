@@ -110,3 +110,12 @@ RESONANCE shapes each voice's acoustic path. Ambient sound follows the
 viewed biome and does not switch at every small boundary crossing. This
 build still uses NOEMA's existing Android graphics backend; feeding
 EIDOLITH biome fields to the terrain shader is not a Vulkan cutover.
+
+**Observe a world without sharing a save.** Open **Controls → Biosphere →
+Export ecology report**, then choose a destination in Android Files. The
+report contains the playable world's seed, elapsed simulation time, live
+counts and lineage depth per biome, producer stock and aggregate events.
+It does not include a save, creature names, IDs, DNA, raw journal text, or
+device information. A world can send nothing unless you choose to share the
+export. The new forage budget also preserves wetter pockets through a drought
+without giving exposed regions free plant stock.

@@ -35,6 +35,7 @@ pub(crate) enum BiosphereAction {
     Pause,
     Speed,
     Journal,
+    ExportObservation,
     Layer,
 }
 
@@ -75,6 +76,7 @@ const WORLD: &[Group] = &[
             biosphere("Pause / Resume", BiosphereAction::Pause),
             biosphere("Ecology speed", BiosphereAction::Speed),
             biosphere("World Journal", BiosphereAction::Journal),
+            biosphere("Export ecology report", BiosphereAction::ExportObservation),
         ],
     ),
     Group(
