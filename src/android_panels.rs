@@ -41,6 +41,65 @@ fn surface(view: Vec2) -> Rect {
     r
 }
 
+/// Short, already interpreted labels from the live simulation. A meal may be
+/// supplied only after the resident actually got food, not when it planned to.
+pub(crate) struct DietReadout<'a> {
+    pub(crate) preference: &'a str,
+    pub(crate) last_food: Option<&'a str>,
+    pub(crate) action: Option<&'a str>,
+}
+
+impl<'a> DietReadout<'a> {
+    fn observation(&self, tactic: Option<&'a str>) -> Option<(&'static str, &'a str)> {
+        self.last_food
+            .map(|meal| ("Last ate", meal))
+            .or_else(|| self.action.or(tactic).map(|action| ("Now", action)))
+    }
+}
+
+pub(crate) struct InspectEcology<'a> {
+    pub(crate) runtime: Option<&'a crate::biosphere::runtime::Runtime>,
+    pub(crate) diet: Option<DietReadout<'a>>,
+}
+
+struct InspectorRows {
+    diet: Option<f32>,
+    observed: Option<f32>,
+    optic: Option<f32>,
+    body_top: f32,
+}
+
+impl InspectorRows {
+    fn new(height: f32, show_diet: bool, show_observation: bool, show_optic: bool) -> Self {
+        let short = height < 285.;
+        let (mut baseline, mut body_top) = if short { (80., 64.) } else { (121., 119.) };
+        // Reserve the live Nerves line before spending space on diet details.
+        // A compact panel still keeps 72 logical px for the specimen itself.
+        let maximum = height - 90.; // body (72), bottom (10), line-to-body (8)
+        let optic = show_optic && baseline <= maximum;
+        let diet_limit = maximum - if optic { 19. } else { 0. };
+        let mut take = |requested, limit| {
+            if requested && baseline <= limit {
+                let top = baseline;
+                baseline += 19.;
+                body_top = top + 8.;
+                Some(top)
+            } else {
+                None
+            }
+        };
+        let diet = take(show_diet, diet_limit);
+        let observed = take(show_observation, diet_limit);
+        let optic = take(optic, maximum);
+        Self {
+            diet,
+            observed,
+            optic,
+            body_top,
+        }
+    }
+}
+
 pub(crate) fn inspect(
     crawler: &Crawler,
     view: Vec2,
@@ -48,8 +107,12 @@ pub(crate) fn inspect(
     zoom: f32,
     pan: Vec2,
     layer: crate::inspection_closeup::Layer,
-    biosphere: Option<&crate::biosphere::runtime::Runtime>,
+    ecology: InspectEcology<'_>,
 ) {
+    let InspectEcology {
+        runtime: biosphere,
+        diet,
+    } = ecology;
     let wide = view.x > 760. && view.x > view.y * 1.17;
     let r = if wide {
         let w = (view.x * 0.46).clamp(340., 640.);
@@ -68,12 +131,9 @@ pub(crate) fn inspect(
     } else {
         None
     };
-    let head = match (short, optic.is_some()) {
-        (true, false) => 64.,
-        (true, true) => 89.,
-        (false, false) => 119.,
-        (false, true) => 139.,
-    };
+    let tactic = biosphere.and_then(|bio| bio.instinct_label(crawler.genome.seed));
+    let observed = diet.as_ref().and_then(|diet| diet.observation(tactic));
+    let rows = InspectorRows::new(r.h, diet.is_some(), observed.is_some(), optic.is_some());
     text_fit(
         &format!("{}  /  PINCH  {zoom:.1}×", layer.label()),
         x,
@@ -100,20 +160,15 @@ pub(crate) fn inspect(
                 crate::biosphere::life::Role::Predator => "Predator",
                 crate::biosphere::life::Role::Scavenger => "Scavenger",
             };
-            text_fit(
-                &format!(
-                    "{role} · {stage} · {} · {:.0}% reserve",
-                    biosphere
-                        .and_then(|bio| bio.instinct_label(crawler.genome.seed))
-                        .unwrap_or("Foraging"),
-                    energy * 100.,
-                ),
-                x,
-                r.y + 81.,
-                w,
-                16,
-                INK,
-            );
+            let reserve = format!("{stage} · {:.0}% reserve", energy * 100.);
+            let summary = if diet.is_some() {
+                reserve
+            } else if let Some(tactic) = tactic {
+                format!("{role} · {tactic} · {reserve}")
+            } else {
+                format!("{role} · {reserve}")
+            };
+            text_fit(&summary, x, r.y + 81., w, 16, INK);
             let (parents, children) = biosphere
                 .expect("the same active Biosphere")
                 .descendants(crawler.genome.seed);
@@ -134,12 +189,24 @@ pub(crate) fn inspect(
             text_fit(&format!("{line} · {family}"), x, r.y + 101., w, 15, QUIET);
         }
     }
-    if let Some(tactic) = optic {
+    if let Some((diet, y)) = diet.as_ref().zip(rows.diet) {
+        text_fit(
+            &format!("Diet · {}", diet.preference),
+            x,
+            r.y + y,
+            w,
+            15,
+            INK,
+        );
+    }
+    if let Some(((label, value), y)) = observed.zip(rows.observed) {
+        text_fit(&format!("{label} · {value}"), x, r.y + y, w, 15, QUIET);
+    }
+    if let Some((tactic, y)) = optic.zip(rows.optic) {
         // These are live outputs used by the survival decision, not a
         // visualization of organ brightness or a diagnosis of a creature.
         let readout = tactic.readout;
         let percent = |value: f32| (value.clamp(0., 1.) * 100.).round() as u32;
-        let y = r.y + if short { 80. } else { 123. };
         text_fit(
             &format!(
                 "Instinct · alert {}% / hunt {}% / cover {}%",
@@ -148,7 +215,7 @@ pub(crate) fn inspect(
                 percent(readout.cover_bias),
             ),
             x,
-            y,
+            r.y + y,
             w,
             15,
             EDGE,
@@ -158,15 +225,61 @@ pub(crate) fn inspect(
         crawler,
         Rect::new(
             r.x + 7.,
-            r.y + head,
+            r.y + rows.body_top,
             (r.w - 14.).max(1.),
-            (r.h - head - 10.).max(1.),
+            (r.h - rows.body_top - 10.).max(1.),
         ),
         time,
         zoom,
         pan,
         layer,
     );
+}
+
+#[cfg(test)]
+mod diet_inspector_tests {
+    use super::*;
+
+    #[test]
+    fn behavior_does_not_count_as_a_completed_meal() {
+        let mut diet = DietReadout {
+            preference: "Plants first · scavenges",
+            last_food: None,
+            action: None,
+        };
+        assert_eq!(diet.observation(None), None);
+        assert_eq!(diet.observation(Some("Evading")), Some(("Now", "Evading")));
+        diet.action = Some("Seeking forage");
+        assert_eq!(
+            diet.observation(Some("Surveying")),
+            Some(("Now", "Seeking forage"))
+        );
+        diet.last_food = Some("Reed shoots");
+        assert_eq!(
+            diet.observation(Some("Surveying")),
+            Some(("Last ate", "Reed shoots"))
+        );
+    }
+
+    #[test]
+    fn cover_inner_and_compact_landscape_keep_a_readable_specimen() {
+        // A 220px landscape panel still shows all three evidence rows.
+        for height in [220., 315., 410., 660.] {
+            let rows = InspectorRows::new(height, true, true, true);
+            let (a, b, c) = (
+                rows.diet.unwrap(),
+                rows.observed.unwrap(),
+                rows.optic.unwrap(),
+            );
+            assert!(a + 15. <= b && b + 15. <= c && rows.body_top > c);
+            assert!(height - rows.body_top - 10. >= 72.);
+        }
+        // In the tightest Nerves view, live instinct outranks extra detail.
+        let tiny = InspectorRows::new(175., true, true, true);
+        assert!(tiny.diet.is_none() && tiny.observed.is_none() && tiny.optic.is_some());
+        let tight = InspectorRows::new(175., true, true, false);
+        assert!(tight.diet.is_some() && tight.observed.is_none() && tight.optic.is_none());
+    }
 }
 
 pub(crate) fn habitat(

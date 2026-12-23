@@ -3572,7 +3572,12 @@ async fn run_application(
                     specimen_view.1,
                     specimen_view.2,
                     specimen_layer,
-                    biosphere.as_ref(),
+                    android_panels::InspectEcology {
+                        runtime: biosphere.as_ref(),
+                        diet: biosphere
+                            .as_ref()
+                            .and_then(|state| state.diet_readout(focal.genome.seed)),
+                    },
                 );
             }
             #[cfg(not(target_os = "android"))]

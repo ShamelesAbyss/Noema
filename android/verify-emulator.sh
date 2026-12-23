@@ -323,6 +323,14 @@ if [[ "$failed" == 0 ]]; then
     "$out/wilds-pre-restart.json" "$out/wilds-post-restart.json" |
     tee "$out/wilds-resume-summary.json"
 fi
+# Observe actual food payments across authoritative save receipts, not intent.
+if [[ "$failed" == 0 ]]; then
+  diet_frames=("$out/wilds-early.json" "$out/wilds-late.json")
+  for f in "$out"/wilds-soak-*s.json "$out/wilds-pre-restart.json" "$out/wilds-post-restart.json"; do
+    [[ ! -s "$f" ]] || diet_frames+=("$f")
+  done
+  python3 scripts/observe_wilds_diets.py "${diet_frames[@]}" > "$out/wilds-diet-evidence.json"
+fi
 # Ensure the real runtime observation did not silently return online.
 verify_guest_offline | tee "$out/network-state-after.txt" || {
   timeout 8 adb shell dumpsys connectivity > "$out/network-qualification-failure.txt" || true

@@ -743,6 +743,7 @@ pub(crate) struct Catch {
     pub(crate) hunter: u64,
     pub(crate) prey: u64,
     pub(crate) energy: f32,
+    pub(crate) gained: f32,
 }
 
 struct Mind {
@@ -979,11 +980,23 @@ impl Life {
     /// Update everyone perceptually before applying a single strike per victim.
     /// No new fields enter the checkpoint: an opened world cannot resume an old
     /// attack mid-strike, and its existing genomes are not regenerated.
+    #[cfg(test)]
     pub(crate) fn advance_trophic(
         &mut self,
         dt: f32,
         samples: &[TrophicSample],
+        refuge: impl FnMut(Vec2) -> Option<f32>,
+    ) -> Vec<Catch> {
+        self.advance_trophic_with_diet(dt, samples, refuge, |_, role| role, |_, _| true)
+    }
+
+    pub(crate) fn advance_trophic_with_diet(
+        &mut self,
+        dt: f32,
+        samples: &[TrophicSample],
         mut refuge: impl FnMut(Vec2) -> Option<f32>,
+        current_role: impl Fn(u64, Role) -> Role,
+        can_take_prey: impl Fn(u64, u64) -> bool,
     ) -> Vec<Catch> {
         if !dt.is_finite() || dt <= 0. {
             return Vec::new();
@@ -996,7 +1009,8 @@ impl Life {
             .filter_map(|s| {
                 let i = *self.index.get(&s.id)?;
                 let r = &self.state.records[i];
-                (r.death.is_none() && r.energy > 0.).then_some((s.id, (i, *s, Role::of(&r.genome))))
+                (r.death.is_none() && r.energy > 0.)
+                    .then(|| (s.id, (i, *s, current_role(s.id, Role::of(&r.genome)))))
             })
             .collect();
         // A withheld/invalid sample revokes its old steering and contact.
@@ -1066,7 +1080,8 @@ impl Life {
                 }
                 let dist = squared.sqrt();
                 let (rank, signal) = if hunting {
-                    if other.water || cover01(other.cover) >= REFUGE {
+                    if other.water || cover01(other.cover) >= REFUGE || !can_take_prey(id, other.id)
+                    {
                         continue;
                     }
                     (
@@ -1081,6 +1096,7 @@ impl Life {
                     )
                 } else {
                     if other.water
+                        || !can_take_prey(other.id, id)
                         || other_record.energy > 0.89
                         || other_record.stage() == Stage::Juvenile
                     {
@@ -1225,11 +1241,12 @@ impl Life {
         for (hunter, prey, _, amount) in queued {
             let energy = -self.adjust_energy(prey, -amount).unwrap_or(0.);
             if energy > 0. {
-                self.adjust_energy(hunter, energy * 0.70);
+                let gained = self.adjust_energy(hunter, energy * 0.70).unwrap_or(0.);
                 events.push(Catch {
                     hunter,
                     prey,
                     energy,
+                    gained,
                 });
             }
         }
@@ -1558,6 +1575,48 @@ mod tests {
         life.register(2, Form::Moth.generate(2)).unwrap();
         life.adjust_energy(1, -0.25);
         life
+    }
+
+    #[test]
+    fn adaptive_hunter_requires_a_real_eligible_contact_and_single_transfer() {
+        let mut life = Life::new(77);
+        life.register(1, Form::Moth.generate(1)).unwrap();
+        life.register(2, Form::Gnat.generate(2)).unwrap();
+        life.adjust_energy(1, -0.25);
+        assert_eq!(life.role(1), Some(Role::Grazer));
+        let choose = |id, _| {
+            if id == 1 {
+                Role::Predator
+            } else {
+                Role::Grazer
+            }
+        };
+        let samples = [
+            habitat_sample(1, 0., 0., false),
+            habitat_sample(2, 19., 0., false),
+        ];
+        for _ in 0..6 {
+            assert!(life
+                .advance_trophic_with_diet(0.2, &samples, |_| Some(0.), choose, |_, _| false)
+                .is_empty());
+        }
+        let before = life.record(1).unwrap().energy;
+        let mut catches = Vec::new();
+        for _ in 0..6 {
+            catches.extend(life.advance_trophic_with_diet(
+                0.2,
+                &samples,
+                |_| Some(0.),
+                choose,
+                |a, b| a == 1 && b == 2,
+            ));
+        }
+        let [caught] = catches.as_slice() else {
+            panic!("expected one committed catch")
+        };
+        assert_eq!(caught.hunter, 1);
+        assert_eq!(caught.gained, life.record(1).unwrap().energy - before);
+        assert!((caught.gained - caught.energy * 0.70).abs() < 0.00001);
     }
 
     #[test]

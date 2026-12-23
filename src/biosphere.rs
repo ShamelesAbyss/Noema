@@ -3,6 +3,12 @@ mod adaptation;
 #[cfg(any(target_os = "android", test))]
 mod diagnostics;
 #[cfg(any(target_os = "android", test))]
+mod diet_decision;
+#[cfg(any(target_os = "android", test))]
+mod diet_snapshot;
+#[cfg(any(target_os = "android", test))]
+mod diet_traits;
+#[cfg(any(target_os = "android", test))]
 pub(crate) mod engine_field;
 #[cfg(target_os = "android")]
 pub(crate) mod forage_view;
@@ -10,6 +16,8 @@ pub(crate) mod forage_view;
 mod grazing;
 mod habitat;
 pub(crate) mod life;
+#[cfg(any(target_os = "android", test))]
+mod opportunity;
 #[cfg(any(target_os = "android", test))]
 mod refuge;
 #[cfg(target_os = "android")]

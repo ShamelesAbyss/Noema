@@ -1,10 +1,13 @@
 //! Android Biosphere wires the real NOEMA rigs to one survival/carrion/climate state.
 use super::{
-    adaptation::{grazer_patch_score, Fitness, Phenotype, Pressure},
+    adaptation::{Fitness, Phenotype, Pressure},
+    diet_decision::{DietDecision, DietMemory, DietPolicy, DietSenses, Food},
+    diet_snapshot::DietSnapshot,
     engine_field::{EngineField, FieldSample},
     grazing::{bite, STOCK_PER_BITE},
     habitat::{Habitat, HabitatSample, STOCK_MAX},
     life::{Event as LifeEvent, Life, Observation, Role, Tactic, TacticMode, TrophicSample},
+    opportunity::{self, Demand, Patch, Prey},
     refuge, save,
 };
 use crate::{
@@ -18,6 +21,8 @@ use noema_core::{
     aetherium::{shelter::Shelters, World, RADIUS},
     microfauna::Form,
     profile::OrganismProfile,
+    temperament::TinyBrain,
+    Genome,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -58,6 +63,59 @@ struct Snapshot {
     notes: Vec<String>,
     #[serde(default)]
     last_unix: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    diet_memories: Vec<(u64, DietSnapshot)>,
+}
+
+struct Forager {
+    policy: DietPolicy,
+    brain: TinyBrain,
+    memory: DietMemory,
+    meals: [u32; 3],
+    choice: Option<DietDecision>,
+    goal: Option<Vec2>,
+}
+
+impl Forager {
+    fn new(genome: &Genome) -> Self {
+        Self {
+            policy: DietPolicy::from_genome(genome),
+            brain: TinyBrain::from_genome(genome),
+            memory: DietMemory::default(),
+            meals: [0; 3],
+            choice: None,
+            goal: None,
+        }
+    }
+    fn intent(&self) -> Option<Food> {
+        self.choice.and_then(|d| d.choice)
+    }
+
+    fn consumed(&mut self, food: Food, gain: f32) -> bool {
+        if !gain.is_finite() || gain <= 0. {
+            return false;
+        }
+        let first = self.meals[food.index()] == 0;
+        self.meals[food.index()] = self.meals[food.index()].saturating_add(1);
+        self.memory.record_consumed(food, gain);
+        first
+    }
+}
+
+fn food_label(food: Food) -> &'static str {
+    match food {
+        Food::Graze => "Plants",
+        Food::Scavenge => "Carrion",
+        Food::Hunt => "Prey",
+    }
+}
+
+fn diet_action(food: Food) -> &'static str {
+    match food {
+        Food::Graze => "Seeking plants",
+        Food::Scavenge => "Seeking carrion",
+        Food::Hunt => "Tracking prey",
+    }
 }
 
 pub(crate) struct Runtime {
@@ -71,6 +129,7 @@ pub(crate) struct Runtime {
     environment: EngineField,
     world: World,
     phenotypes: BTreeMap<u64, Phenotype>,
+    foragers: BTreeMap<u64, Forager>,
     read_only: bool,
     distant: Vec<ActiveSpecimen>,
     last_checkpoint: f64,
@@ -97,6 +156,7 @@ impl Runtime {
         let environment = EngineField::build(seed);
         let opened = save::load::<Snapshot>(&root, seed).map_err(|e| e.to_string())?;
         let recovered = matches!(&opened, save::Open::Recovered(_));
+        let mut saved_diets = Vec::new();
         let (life, habitat, notes, world_clock, distant, last_unix) = match opened {
             save::Open::Fresh => {
                 let mut life = Life::with_capacity(seed, POPULATION);
@@ -177,6 +237,7 @@ impl Runtime {
                     return Err("Missing active Biosphere resident record".into());
                 }
                 candidates.clear();
+                saved_diets = s.diet_memories;
                 (life, habitat, s.notes, s.clock, restored, s.last_unix)
             }
         };
@@ -185,6 +246,23 @@ impl Runtime {
             .active_records()
             .map(|r| (r.id, Phenotype::of(&r.genome)))
             .collect();
+        let mut foragers: BTreeMap<_, _> = life
+            .active_records()
+            .map(|r| (r.id, Forager::new(&r.genome)))
+            .collect();
+        if saved_diets.len() > foragers.len() {
+            return Err("Too many individual food memories".into());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (id, saved) in saved_diets {
+            if !seen.insert(id) {
+                return Err("Duplicate individual food memory".into());
+            }
+            let forager = foragers
+                .get_mut(&id)
+                .ok_or("Food memory is not for a living resident")?;
+            (forager.memory, forager.meals) = saved.restore();
+        }
         let mut state = Self {
             root,
             seed,
@@ -196,6 +274,7 @@ impl Runtime {
             environment,
             world,
             phenotypes,
+            foragers,
             read_only: recovered,
             distant,
             last_checkpoint,
@@ -513,86 +592,80 @@ impl Runtime {
         });
     }
 
-    // Returns a terrain-aware pursuit or scavenging waypoint, never a teleport.
+    // A food choice is only a waypoint; no stock moves until feeding.
     pub(crate) fn target(&self, c: &Crawler) -> Option<Vec2> {
-        let me = self.life.record(c.genome.seed)?;
-        if me.energy > 0.77 {
-            return None;
-        }
-        let head = c.head_pos();
-        match self.life.role(me.id)? {
-            Role::Predator => None,
-            Role::Grazer => self.forage_goal(me.id, head),
-            Role::Scavenger => {
-                let here = self.climate(head);
-                if here.detritus >= 90 {
-                    return Some(head);
-                }
-                let delta = RADIUS * 2. / super::habitat::SIDE as f32;
-                [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
-                    .map(|dir| {
-                        (head + dir * delta).clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS))
-                    })
-                    .into_iter()
-                    .filter(|at| self.climate(*at).detritus >= 90)
-                    .max_by_key(|p| self.climate(*p).detritus)
-            }
-        }
+        self.foragers.get(&c.genome.seed)?.goal
     }
 
-    fn forage_goal(&self, id: u64, head: Vec2) -> Option<Vec2> {
-        let delta = RADIUS * 2. / super::habitat::SIDE as f32;
-        self.best_grazer_patch(
-            id,
-            head,
-            [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
-                .map(|d| (head + d * delta).clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS))),
-        )
-    }
-
-    fn best_grazer_patch(
+    pub(crate) fn diet_readout(
         &self,
         id: u64,
-        start: Vec2,
-        candidates: impl IntoIterator<Item = Vec2>,
-    ) -> Option<Vec2> {
-        candidates
-            .into_iter()
-            .filter(|&p| self.world.water_ratio(noema_core::Vec2::new(p.x, p.y)) >= 1.)
-            .filter_map(|at| {
-                let local = self.climate(at);
-                let fit = self.fitness_in(id, at, local);
-                Some((
-                    grazer_patch_score(local.producer, at.distance(start), fit)?,
-                    at,
-                ))
-            })
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, at)| at)
+    ) -> Option<crate::android_panels::DietReadout<'static>> {
+        let d = self.foragers.get(&id)?;
+        Some(crate::android_panels::DietReadout {
+            preference: food_label(d.policy.preference()),
+            last_food: d.memory.last_food().map(food_label),
+            action: d.intent().map(diet_action),
+        })
     }
 
-    fn graze(&mut self, id: u64, at: Vec2, audible: bool) -> f32 {
+    fn consumed(&mut self, id: u64, food: Food, gain: f32, at: Vec2, crawlers: &[Crawler]) {
+        if self
+            .foragers
+            .get_mut(&id)
+            .is_some_and(|d| d.consumed(food, gain))
+        {
+            let name = self.resident_name(crawlers, id);
+            self.note(format!(
+                "{name} first ate {}",
+                food_label(food).to_ascii_lowercase()
+            ));
+            self.mark_activity(at);
+        }
+    }
+
+    fn feed_at(&mut self, id: u64, at: Vec2, audible: bool, crawlers: &[Crawler]) -> f32 {
         if !self.ticks.wrapping_add(id).is_multiple_of(20)
-            || self.life.record(id).is_none_or(|r| r.energy >= 0.87)
+            || self
+                .life
+                .record(id)
+                .is_none_or(|r| r.energy <= 0. || r.energy >= 0.87 || r.death.is_some())
             || self.world.water_ratio(noema_core::Vec2::new(at.x, at.y)) < 1.
         {
             return 0.;
         }
-        let (x, y) = xy(at);
-        let conversion = self.fitness(id, at).map_or(1., |fit| fit.food_yield);
-        let Some(stage) = self.life.stage(id) else {
+        let Some(food) = self.foragers.get(&id).and_then(Forager::intent) else {
             return 0.;
         };
-        let (stock, food) = bite(&mut self.habitat, stage, x, y, conversion);
-        if audible && stock >= 10 {
-            self.pulse(
-                id,
-                AudioKind::Graze,
-                at,
-                f32::from(stock) / f32::from(STOCK_PER_BITE),
-            );
+        let (x, y) = xy(at);
+        let fit = self.fitness(id, at).map_or(1., |fit| fit.food_yield);
+        let (taken, budget, gain, kind) = match food {
+            Food::Graze => {
+                let Some(stage) = self.life.stage(id) else {
+                    return 0.;
+                };
+                let (taken, gain) = bite(&mut self.habitat, stage, x, y, fit);
+                (taken, STOCK_PER_BITE, gain, AudioKind::Graze)
+            }
+            Food::Scavenge => {
+                let taken = self.habitat.scavenge(x, y, 75);
+                (
+                    taken,
+                    75,
+                    f32::from(taken) / 75. * 0.15 * fit,
+                    AudioKind::Scavenge,
+                )
+            }
+            Food::Hunt => return 0., // Life performs the real contact transfer.
+        };
+        if taken > 0 {
+            // Life credits 0.42 of the swallowed ration, with a reserve cap.
+            self.consumed(id, food, gain * 0.42, at, crawlers);
+            if audible && taken >= 10 {
+                self.pulse(id, kind, at, f32::from(taken) / f32::from(budget));
+            }
         }
-        food
+        gain
     }
 
     // State advances in fixed ticks, with a frame cap. Any extra elapsed wall
@@ -617,18 +690,11 @@ impl Runtime {
             if self.ticks.is_multiple_of(4) {
                 self.advance_trophic(crawlers, world, shelters);
             }
-            if self.ticks.is_multiple_of(20) {
-                self.feed_scavengers(crawlers);
-            }
             let mut observations = Vec::with_capacity(POPULATION);
             for c in crawlers.iter() {
                 let head = c.head_pos();
                 let id = c.genome.seed;
-                let food = if self.life.role(id) == Some(Role::Grazer) {
-                    self.graze(id, head, true)
-                } else {
-                    0.
-                };
+                let food = self.feed_at(id, head, true, crawlers);
                 observations.push(Observation {
                     id,
                     position: head,
@@ -648,53 +714,40 @@ impl Runtime {
                 let coarse_turn = self.ticks / 20;
                 let mut rng = noema_core::SplitMix64::new(id ^ coarse_turn);
                 let axis = Vec2::from_angle(rng.range_f32(0., std::f32::consts::TAU));
-                let neighbors = [at, at + axis * 122., at - axis * 122.];
-                let role = self.life.role(id).unwrap_or(Role::Grazer);
                 let tactic = self.life.tactic(id);
+                let proposed = at + axis * 122.;
+                let trial = if world.water_ratio(to_core(proposed)) >= 1. {
+                    proposed
+                } else {
+                    at
+                };
                 let goal = tactic
                     .and_then(|plan| plan.goal)
                     .or_else(|| self.life.courtship_goal(id))
-                    .unwrap_or_else(|| {
-                        let dry_neighbors = neighbors
-                            .into_iter()
-                            .filter(|p| p.abs().max_element() < RADIUS);
-                        if role == Role::Grazer && r.energy < 0.77 {
-                            if let Some(patch) =
-                                self.best_grazer_patch(id, at, dry_neighbors.clone())
-                            {
-                                return patch;
+                    .or_else(|| self.foragers.get(&id).and_then(|d| d.goal))
+                    .unwrap_or(trial);
+                let exploratory_speed =
+                    self.foragers
+                        .get(&id)
+                        .and_then(|d| d.choice)
+                        .map_or(1., |d| {
+                            if d.choice.is_none() {
+                                0.7 + d.explore * 0.45
+                            } else {
+                                1.
                             }
-                        }
-                        dry_neighbors
-                            .filter(|p| world.water_ratio(to_core(*p)) >= 1. || *p == at)
-                            .max_by_key(|p| {
-                                let h = self.climate(*p);
-                                if role == Role::Scavenger {
-                                    h.detritus
-                                } else {
-                                    h.producer
-                                }
-                            })
-                            .unwrap_or(at)
-                    });
+                        });
                 at += (goal - at).normalize_or_zero()
                     * STEP
                     * 15.
-                    * tactic.map_or(1., |plan| plan.speed);
+                    * tactic
+                        .filter(|p| p.goal.is_some())
+                        .map_or(exploratory_speed, |p| p.speed);
 
                 let current = world.flow(to_core(at), self.life.elapsed() as f32);
                 at = (at + vec2(current.x, current.y) * STEP)
                     .clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS));
-                let (x, y) = xy(at);
-                let food = if self.ticks.wrapping_add(id).is_multiple_of(20) && r.energy < 0.84 {
-                    match role {
-                        Role::Grazer => self.graze(id, at, false),
-                        Role::Scavenger => f32::from(self.habitat.scavenge(x, y, 75)) / 75. * 0.11,
-                        Role::Predator => 0.,
-                    }
-                } else {
-                    0.
-                };
+                let food = self.feed_at(id, at, false, crawlers);
                 observations.push(Observation {
                     id,
                     position: at,
@@ -732,6 +785,8 @@ impl Runtime {
                     } => {
                         let genome = *genome;
                         self.phenotypes.insert(id, Phenotype::of(&genome));
+                        // Crossover creates an inherited policy, never a copy of either parent's memory.
+                        self.foragers.insert(id, Forager::new(&genome));
                         let a = self.resident_name(crawlers, parents[0]);
                         let b = self.resident_name(crawlers, parents[1]);
                         let mut profile = OrganismProfile::new_for_genome(&genome, 0);
@@ -756,11 +811,117 @@ impl Runtime {
                             self.resident_name(crawlers, id)
                         ));
                         self.phenotypes.remove(&id);
+                        self.foragers.remove(&id);
                         crawlers.retain(|c| c.genome.seed != id);
                         self.distant.retain(|p| p.bundle.genome.seed != id);
                     }
                 }
             }
+        }
+    }
+
+    fn choose_diets(&mut self, samples: &[TrophicSample]) {
+        // Fixed simulation cadence, stable IDs and at most 64 residents.
+        // Stagger choices after the first update to bound work on the phone.
+        let turn = self.ticks / 4;
+        let mut seen_prey = Vec::with_capacity(POPULATION);
+        for sample in samples {
+            let id = sample.id;
+            let Some(resident) = self.life.record(id) else {
+                continue;
+            };
+            let Some(actor) = self.foragers.get(&id) else {
+                continue;
+            };
+            if actor.choice.is_some() && !(turn + id % 3).is_multiple_of(3) {
+                continue;
+            }
+            let position = sample.position;
+            let radius = RADIUS * 2. / super::habitat::SIDE as f32;
+            let patch = [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|d| {
+                let at = (position + d * radius).clamp(Vec2::splat(-RADIUS), Vec2::splat(RADIUS));
+                let stock = self.climate(at);
+                Patch {
+                    position: at.to_array(),
+                    dry: self.world.water_ratio(noema_core::Vec2::new(at.x, at.y)) >= 1.,
+                    plants: stock.producer,
+                    carrion: stock.detritus,
+                }
+            });
+            seen_prey.clear();
+            let mut threat: f32 = 0.;
+            for other in samples {
+                if other.id == id {
+                    continue;
+                }
+                let Some(other_diet) = self.foragers.get(&other.id) else {
+                    continue;
+                };
+                let distance_squared = position.distance_squared(other.position);
+                if distance_squared > 240. * 240. {
+                    continue;
+                }
+                if other_diet.intent() == Some(Food::Hunt)
+                    && other_diet.policy.can_hunt(&actor.policy)
+                {
+                    threat = threat.max((1. - distance_squared.sqrt() / 240.).clamp(0., 1.));
+                }
+                seen_prey.push(Prey {
+                    id: other.id,
+                    position: other.position.to_array(),
+                    eligible: other_diet.intent() != Some(Food::Hunt)
+                        && actor.policy.can_hunt(&other_diet.policy),
+                    water: other.water,
+                    cover: other.cover,
+                });
+            }
+            let available = opportunity::observe(
+                position.to_array(),
+                id,
+                &patch,
+                &seen_prey,
+                230.,
+                Demand {
+                    plants: 380,
+                    carrion: 210,
+                },
+            );
+            let prior_alarm = self
+                .life
+                .tactic(id)
+                .filter(|plan| matches!(plan.mode, TacticMode::Flee | TacticMode::Hiding))
+                .map_or(0., |plan| plan.readout.vigilance);
+            let Some(actor) = self.foragers.get_mut(&id) else {
+                continue;
+            };
+            actor.memory.advance(if actor.choice.is_some() {
+                12. * STEP
+            } else {
+                4. * STEP
+            });
+            let decision = actor.policy.choose(
+                &actor.memory,
+                &actor.brain,
+                DietSenses {
+                    hunger: 1. - resident.energy,
+                    threat,
+                    refuge: sample.cover,
+                    alarm_memory: prior_alarm,
+                    // If forage locally collapses but a nearby cell still has stock,
+                    // walking to that patch can be a better bet than switching diets.
+                    plant: available.plants.map_or(0., |p| p.score),
+                    carrion: available.carrion.map_or(0., |p| p.score),
+                    quarry: available.prey.map_or(0., |p| p.score),
+                    dry: !sample.water,
+                    mature: !matches!(self.life.stage(id), Some(super::life::Stage::Juvenile)),
+                },
+            );
+            actor.goal = match decision.choice {
+                Some(Food::Graze) => available.plants.map(|p| Vec2::from_array(p.position)),
+                Some(Food::Scavenge) => available.carrion.map(|p| Vec2::from_array(p.position)),
+                _ => None,
+            };
+            actor.choice = Some(decision);
         }
     }
 
@@ -781,20 +942,48 @@ impl Runtime {
                 water: world.water_ratio(to_core(position)) < 1.,
             });
         }
+        self.choose_diets(&samples);
         self.tactic_revision = self.tactic_revision.wrapping_add(1);
         let environment = &self.environment;
-        for caught in self.life.advance_trophic(4. * STEP, &samples, |candidate| {
-            let p = to_core(candidate);
-            (candidate.is_finite()
-                && candidate.abs().max_element() < RADIUS
-                && world.water_ratio(p) >= 1.)
-                .then(|| {
-                    let (x, y) = xy(candidate);
-                    let canopy = f32::from(environment.sample(x, y).canopy) / f32::from(STOCK_MAX);
-                    (refuge::shelter(world, shelters, p) + canopy * 0.17).min(1.)
-                })
-        }) {
+        let foragers = &self.foragers;
+        let catches = self.life.advance_trophic_with_diet(
+            4. * STEP,
+            &samples,
+            |candidate| {
+                let p = to_core(candidate);
+                (candidate.is_finite()
+                    && candidate.abs().max_element() < RADIUS
+                    && world.water_ratio(p) >= 1.)
+                    .then(|| {
+                        let (x, y) = xy(candidate);
+                        let canopy =
+                            f32::from(environment.sample(x, y).canopy) / f32::from(STOCK_MAX);
+                        (refuge::shelter(world, shelters, p) + canopy * 0.17).min(1.)
+                    })
+            },
+            |id, _| {
+                if foragers.get(&id).and_then(Forager::intent) == Some(Food::Hunt) {
+                    Role::Predator
+                } else {
+                    Role::Grazer
+                }
+            },
+            |hunter, prey| {
+                foragers
+                    .get(&hunter)
+                    .zip(foragers.get(&prey))
+                    .is_some_and(|(a, b)| a.policy.can_hunt(&b.policy))
+            },
+        );
+        for caught in catches {
             if let Some(prey) = samples.iter().find(|entry| entry.id == caught.prey) {
+                self.consumed(
+                    caught.hunter,
+                    Food::Hunt,
+                    caught.gained,
+                    prey.position,
+                    crawlers,
+                );
                 self.mark_activity(prey.position);
                 self.pulse(
                     caught.hunter,
@@ -809,29 +998,6 @@ impl Runtime {
                 self.resident_name(crawlers, caught.prey),
                 (caught.energy * 100.).round() as u32,
             ));
-        }
-    }
-
-    fn feed_scavengers(&mut self, crawlers: &[Crawler]) {
-        for me in crawlers {
-            let id = me.genome.seed;
-            if self.life.role(id) != Some(Role::Scavenger)
-                || self
-                    .life
-                    .record(id)
-                    .is_none_or(|r| r.energy < 0.08 || r.energy > 0.82)
-            {
-                continue;
-            }
-            let head = me.head_pos();
-            let (x, y) = xy(head);
-            let taken = self.habitat.scavenge(x, y, 155);
-            if taken > 0 {
-                self.life.adjust_energy(id, f32::from(taken) / 155. * 0.16);
-                self.mark_activity(head);
-                self.pulse(id, AudioKind::Scavenge, head, f32::from(taken) / 155.);
-                self.note(format!("{} scavenged remains", me.display_name()));
-            }
         }
     }
 
@@ -857,6 +1023,12 @@ impl Runtime {
             clock,
             notes: self.notes.clone(),
             last_unix: now_unix(),
+            diet_memories: self
+                .foragers
+                .iter()
+                .filter(|(_, d)| d.meals != [0; 3])
+                .map(|(&id, d)| (id, DietSnapshot::capture(&d.memory, d.meals)))
+                .collect(),
         };
         save::checkpoint(&self.root, self.seed, &snapshot).map_err(|e| e.to_string())?;
         self.last_checkpoint = self.life.elapsed();

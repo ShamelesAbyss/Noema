@@ -52,6 +52,7 @@ pub(crate) struct Fitness {
 /// Give a stocked patch more value when this particular inherited body
 /// both digests its food well and spends less energy in its local climate.
 /// Never give an empty or invalid patch a positive food signal.
+#[cfg(test)]
 pub(super) fn grazer_patch_score(
     producer: u16,
     travel: f32,
