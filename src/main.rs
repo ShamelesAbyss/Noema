@@ -1203,6 +1203,7 @@ async fn run_application(
             view.draw(viewport, config, audio.aeterna_level());
             if garden_listening {
                 aeterna::listening_panel(viewport, config);
+                #[cfg(not(target_os = "android"))]
                 draw_audio_controls(&audio, viewport);
             } else {
                 aeterna::listening_hint(viewport);
