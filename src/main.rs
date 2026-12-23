@@ -897,11 +897,7 @@ async fn run_application(
         match biosphere::runtime::Runtime::open(root, aetherium, ecology, &mut crawlers) {
             Ok(mut state) => {
                 if crawlers.is_empty() {
-                    biosphere::runtime::passage(
-                        "This ecosystem went extinct",
-                        "Its history is preserved. Hatch a separate world to start again.",
-                    )
-                    .await;
+                    state.extinct_history(true).await;
                     return;
                 }
                 world_memory.clock = state.world_clock;
@@ -2665,14 +2661,10 @@ async fn run_application(
                     focal_idx = ix;
                 }
                 if crawlers.is_empty() {
-                    let _ = state.checkpoint(ecology, &crawlers, world_memory.clock, true);
-                    biosphere::runtime::passage(
-                        "This ecosystem went extinct",
-                        state
-                            .latest_note()
-                            .unwrap_or("Hatch a new world from the library."),
-                    )
-                    .await;
+                    let archived = state
+                        .checkpoint(ecology, &crawlers, world_memory.clock, true)
+                        .is_ok();
+                    state.extinct_history(archived).await;
                     return;
                 }
                 focal_idx = focal_idx.min(crawlers.len() - 1);

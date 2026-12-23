@@ -300,6 +300,22 @@ impl Runtime {
         self.life.living_lineages()
     }
 
+    pub(crate) async fn extinct_history(&self, archived: bool) {
+        let history = self.life.historical_lineages();
+        let census = format!("{} founders · {} births", history.founders, history.births);
+        let duration = format!(
+            "Local generation {} · {:.0}s of simulated life",
+            history.deepest_local_generation,
+            self.life.elapsed(),
+        );
+        let status = if archived {
+            "This world’s history remains in the World Library."
+        } else {
+            "The final state could not be saved."
+        };
+        passage_lines("This ecosystem went extinct", &[&census, &duration, status]).await;
+    }
+
     pub(crate) fn resident_positions(&self) -> impl Iterator<Item = Vec2> + '_ {
         self.life
             .active_records()
@@ -466,10 +482,6 @@ impl Runtime {
             Season::Harvest => "Harvest",
             Season::Frost => "Frost",
         }
-    }
-
-    pub(crate) fn latest_note(&self) -> Option<&str> {
-        self.notes.last().map(String::as_str)
     }
 
     pub(crate) fn descendants(&self, id: u64) -> (Option<[u64; 2]>, usize) {
@@ -935,6 +947,10 @@ pub(crate) async fn offline_choice(seconds: u64, ticks: u32) -> bool {
 }
 
 pub(crate) async fn passage(title: &str, detail: &str) {
+    passage_lines(title, &[detail]).await;
+}
+
+async fn passage_lines(title: &str, details: &[&str]) {
     // Require release so the previous screen's touch cannot automatically exit.
     let mut armed = false;
     loop {
@@ -948,15 +964,20 @@ pub(crate) async fn passage(title: &str, detail: &str) {
         };
         let (tw, fs) = fit(title, 29);
         draw_text(title, (w - tw) * 0.5, h * 0.4, fs, WHITE);
-        let (dw, fs) = fit(detail, 19);
-        draw_text(detail, (w - dw) * 0.5, h * 0.48, fs, SKYBLUE);
-        draw_text(
-            "Tap to return to the world library",
-            20.,
-            h * 0.68,
-            18.,
-            WHITE,
-        );
+        let line_step = (h * 0.075).min(27.);
+        for (i, detail) in details.iter().enumerate() {
+            let (dw, fs) = fit(detail, 19);
+            draw_text(
+                detail,
+                (w - dw) * 0.5,
+                h * 0.48 + i as f32 * line_step,
+                fs,
+                SKYBLUE,
+            );
+        }
+        let back = "Tap to return to the hub";
+        let (bw, fs) = fit(back, 18);
+        draw_text(back, (w - bw) * 0.5, h * 0.74, fs, WHITE);
         let down = touches().iter().any(|t| {
             matches!(
                 t.phase,

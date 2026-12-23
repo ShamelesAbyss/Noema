@@ -167,6 +167,14 @@ pub(crate) struct LivingLineages {
     pub(crate) highest_descendant_generation: Option<u32>,
 }
 
+/// An archive's local ancestry, not the generation number of imported founders.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct HistoricalLineages {
+    pub(crate) founders: usize,
+    pub(crate) births: usize,
+    pub(crate) deepest_local_generation: u32,
+}
+
 pub(crate) struct Life {
     state: Checkpoint,
     events: Vec<Event>,
@@ -266,6 +274,27 @@ impl Life {
 
     pub(crate) fn records(&self) -> &[Record] {
         &self.state.records
+    }
+
+    pub(crate) fn historical_lineages(&self) -> HistoricalLineages {
+        // Records are append-only; checkpoint validation requires each parent
+        // to precede its child. No extra lineage data is written on disk.
+        let mut ranks = BTreeMap::<u64, u32>::new();
+        let mut births = 0;
+        let mut deepest = 0;
+        for record in self.records() {
+            let rank = record.parents.map_or(0, |[a, b]| {
+                births += 1;
+                1 + ranks[&a].max(ranks[&b])
+            });
+            deepest = deepest.max(rank);
+            ranks.insert(record.id, rank);
+        }
+        HistoricalLineages {
+            founders: self.records().len() - births,
+            births,
+            deepest_local_generation: deepest,
+        }
     }
 
     pub(crate) fn active_records(&self) -> impl Iterator<Item = &Record> + '_ {
@@ -1377,6 +1406,23 @@ mod tests {
             }
         );
         assert!(restored.record(next_id).is_some());
+        let ids = restored.active_records().map(|r| r.id).collect::<Vec<_>>();
+        for id in ids {
+            for _ in 0..4 {
+                let _ = restored.adjust_energy(id, -0.25);
+            }
+        }
+        restored.tick(0.1, &[]);
+        assert_eq!(restored.alive_count(), 0);
+        let archived = Life::from_json(&restored.to_json().unwrap()).unwrap();
+        assert_eq!(
+            archived.historical_lineages(),
+            HistoricalLineages {
+                founders: 4,
+                births: 3,
+                deepest_local_generation: 2,
+            }
+        );
     }
 
     #[test]
@@ -1391,6 +1437,14 @@ mod tests {
                 founders: 1,
                 descendants: 0,
                 highest_descendant_generation: None,
+            }
+        );
+        assert_eq!(
+            life.historical_lineages(),
+            HistoricalLineages {
+                founders: 1,
+                births: 0,
+                deepest_local_generation: 0,
             }
         );
     }

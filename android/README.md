@@ -90,7 +90,9 @@ to a recorded event if available. Tap a creature to see its life stage,
 energy, family, and current instinct in the microscope. **Seeking a nest**
 means it is traveling toward a shared site, not that mating has occurred.
 Not every hunt ends in a catch and not every world remains populated
-indefinitely.
+indefinitely. If a population dies out, its archived world displays the
+founder count, births, duration and deepest generation born in that world.
+Imported founders' earlier generations do not inflate that depth.
 
 Wilds installs alongside Biosphere under its own Android application ID.
 Neither existing tester saves nor desktop installations are migrated or
