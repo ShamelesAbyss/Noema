@@ -2,8 +2,10 @@
 use super::{
     adaptation::{Fitness, Phenotype, Pressure},
     diet_decision::{DietDecision, DietMemory, DietPolicy, DietSenses, Food},
+    diet_recall::DietRecall,
     diet_snapshot::DietSnapshot,
     engine_field::{EngineField, FieldSample},
+    founder,
     grazing::{bite, STOCK_PER_BITE},
     habitat::{Habitat, HabitatSample, STOCK_MAX},
     life::{Event as LifeEvent, Life, Observation, Role, Tactic, TacticMode, TrophicSample},
@@ -19,7 +21,6 @@ use crate::{
 use macroquad::prelude::*;
 use noema_core::{
     aetherium::{shelter::Shelters, World, RADIUS},
-    microfauna::Form,
     profile::OrganismProfile,
     temperament::TinyBrain,
     Genome,
@@ -33,25 +34,6 @@ const NORMAL_LIFE: usize = 8;
 const FOUNDERS: usize = 32;
 const POPULATION: usize = 64;
 const MAX_PULSES: usize = 12;
-
-// 19 grazers, 8 scavengers and 5 hunters in a standard new world. Separate
-// hunters into neighboring-prey colonies; the opening Grove colony is peaceful.
-const FOUNDER_ROLES: [Role; FOUNDERS] = {
-    use Role::{Grazer as G, Predator as P, Scavenger as S};
-    [
-        G, G, S, G, G, P, G, S, S, G, G, P, G, G, S, G, G, P, G, S, S, G, G, P, G, G, S, G, G, P,
-        G, S,
-    ]
-};
-
-fn founder_form(role: Role, entropy: u64) -> Form {
-    let forms: &[Form] = match role {
-        Role::Grazer => &[Form::Moth, Form::Gnat],
-        Role::Scavenger => &[Form::Ant, Form::Beetle],
-        Role::Predator => &[Form::Spider, Form::Mantis, Form::Centipede, Form::Dragonfly],
-    };
-    forms[(entropy % forms.len() as u64) as usize]
-}
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
@@ -72,6 +54,8 @@ struct Forager {
     brain: TinyBrain,
     memory: DietMemory,
     meals: [u32; 3],
+    recall: DietRecall,
+    returning: bool,
     choice: Option<DietDecision>,
     goal: Option<Vec2>,
 }
@@ -83,12 +67,18 @@ impl Forager {
             brain: TinyBrain::from_genome(genome),
             memory: DietMemory::default(),
             meals: [0; 3],
+            recall: DietRecall::default(),
+            returning: false,
             choice: None,
             goal: None,
         }
     }
     fn intent(&self) -> Option<Food> {
-        self.choice.and_then(|d| d.choice)
+        if self.returning {
+            None
+        } else {
+            self.choice.and_then(|d| d.choice)
+        }
     }
 
     fn consumed(&mut self, food: Food, gain: f32) -> bool {
@@ -145,6 +135,37 @@ fn xy(pos: Vec2) -> (f32, f32) {
     (normalized.x, normalized.y)
 }
 
+fn rank_for_detail(order: &mut [(u64, f32)], inspected: Option<u64>) {
+    // Keep an inspected, living resident from falling out of the same
+    // bounded full-rig budget as the camera moves or nearby residents pass.
+    order.sort_unstable_by(|a, b| {
+        (inspected == Some(b.0))
+            .cmp(&(inspected == Some(a.0)))
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    #[test]
+    fn inspection_pins_only_an_existing_resident_within_the_normal_budget() {
+        let mut order = (1..=10).map(|id| (id, id as f32)).collect::<Vec<_>>();
+        rank_for_detail(&mut order, Some(10));
+        assert_eq!(order[0].0, 10);
+        assert_eq!(order[1].0, 1);
+        assert_eq!(order[..NORMAL_LIFE].len(), 8);
+        rank_for_detail(&mut order, Some(999));
+        assert_eq!(order[0].0, 1);
+        assert_eq!(order[7].0, 8);
+        assert!(!order[..NORMAL_LIFE].iter().any(|r| r.0 == 10));
+        rank_for_detail(&mut order, None);
+        assert_eq!(order[0].0, 1);
+    }
+}
+
 impl Runtime {
     pub(crate) fn open(
         root: PathBuf,
@@ -187,9 +208,8 @@ impl Runtime {
                         distant.push(existing);
                         continue;
                     }
-                    let role = FOUNDER_ROLES[i % FOUNDERS];
-                    let form = founder_form(role, rng.next_u64());
-                    let genome = form.generate(rng.next_u64());
+                    let (x, y) = xy(at);
+                    let genome = founder::generate(rng.next_u64(), i, environment.sample(x, y));
                     life.register_at(genome.seed, genome.clone(), at)?;
                     let profile = OrganismProfile::new_for_genome(&genome, 0);
                     let genome_seed = genome.seed;
@@ -261,7 +281,7 @@ impl Runtime {
             let forager = foragers
                 .get_mut(&id)
                 .ok_or("Food memory is not for a living resident")?;
-            (forager.memory, forager.meals) = saved.restore();
+            (forager.memory, forager.meals, forager.recall) = saved.restore();
         }
         let mut state = Self {
             root,
@@ -289,7 +309,7 @@ impl Runtime {
             },
         };
         let anchor = world.landmark(noema_core::aetherium::Region::Grove);
-        state.visible(candidates, vec2(anchor.x, anchor.y));
+        state.visible(candidates, vec2(anchor.x, anchor.y), None);
         Ok(state)
     }
 
@@ -417,6 +437,7 @@ impl Runtime {
         }
         if let Some(record) = self.life.record(id) {
             self.sound_pulses.push(Pulse {
+                actor: id,
                 kind,
                 at,
                 sonic: record.genome.sonic,
@@ -437,7 +458,12 @@ impl Runtime {
         self.life.tactic(id)
     }
 
-    pub(crate) fn visible(&mut self, visible: &mut Vec<Crawler>, camera: Vec2) {
+    pub(crate) fn visible(
+        &mut self,
+        visible: &mut Vec<Crawler>,
+        camera: Vec2,
+        inspected: Option<u64>,
+    ) {
         let mut order = self
             .life
             .active_records()
@@ -450,7 +476,7 @@ impl Runtime {
                 (r.id, distance)
             })
             .collect::<Vec<_>>();
-        order.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        rank_for_detail(&mut order, inspected);
         order.truncate(NORMAL_LIFE);
         let mut i = 0;
         while i < visible.len() {
@@ -605,16 +631,20 @@ impl Runtime {
         Some(crate::android_panels::DietReadout {
             preference: food_label(d.policy.preference()),
             last_food: d.memory.last_food().map(food_label),
-            action: d.intent().map(diet_action),
+            action: if d.returning {
+                Some("Returning to known food")
+            } else {
+                d.intent().map(diet_action)
+            },
         })
     }
 
     fn consumed(&mut self, id: u64, food: Food, gain: f32, at: Vec2, crawlers: &[Crawler]) {
-        if self
-            .foragers
-            .get_mut(&id)
-            .is_some_and(|d| d.consumed(food, gain))
-        {
+        let now = self.life.elapsed();
+        if self.foragers.get_mut(&id).is_some_and(|d| {
+            d.recall.remember_paid(food, at.to_array(), now, gain);
+            d.consumed(food, gain)
+        }) {
             let name = self.resident_name(crawlers, id);
             self.note(format!(
                 "{name} first ate {}",
@@ -891,9 +921,56 @@ impl Runtime {
                 .tactic(id)
                 .filter(|plan| matches!(plan.mode, TacticMode::Flee | TacticMode::Hiding))
                 .map_or(0., |plan| plan.readout.vigilance);
+            // Check stock only after entering sensory range of a remembered
+            // location, never at a distance. A return is not a meal.
+            let now = self.life.elapsed();
+            let local = position.to_array();
+            let arrival = [Food::Graze, Food::Scavenge].map(|food| {
+                actor
+                    .recall
+                    .arrived_site(food, local, now)
+                    .is_some_and(|at| {
+                        let h = self.climate(Vec2::from_array(at));
+                        if food == Food::Graze {
+                            h.producer == 0
+                        } else {
+                            h.detritus == 0
+                        }
+                    })
+            });
+            let remembered = if !sample.water && threat < 0.45 && resident.energy < 0.65 {
+                let visible_stock = available
+                    .plants
+                    .map_or(0., |p| p.score)
+                    .max(available.carrion.map_or(0., |p| p.score));
+                [Food::Graze, Food::Scavenge]
+                    .into_iter()
+                    .filter_map(|food| {
+                        let reward = actor.memory.confidence(food);
+                        let point = Vec2::from_array(actor.recall.waypoint(food, local, now)?);
+                        let quarry = available.prey.map_or(0., |p| p.score);
+                        let dry =
+                            |p: Vec2| self.world.water_ratio(noema_core::Vec2::new(p.x, p.y)) >= 1.;
+                        (visible_stock < 0.19
+                            && quarry < 0.22 + 0.38 * reward
+                            && dry(position.lerp(point, 0.33))
+                            && dry(position.lerp(point, 0.67))
+                            && dry(point))
+                        .then_some((reward, point))
+                    })
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, p)| p)
+            } else {
+                None
+            };
             let Some(actor) = self.foragers.get_mut(&id) else {
                 continue;
             };
+            for (food, empty) in [Food::Graze, Food::Scavenge].into_iter().zip(arrival) {
+                if empty {
+                    actor.recall.forget_empty_on_arrival(food, local, now);
+                }
+            }
             actor.memory.advance(if actor.choice.is_some() {
                 12. * STEP
             } else {
@@ -916,11 +993,12 @@ impl Runtime {
                     mature: !matches!(self.life.stage(id), Some(super::life::Stage::Juvenile)),
                 },
             );
-            actor.goal = match decision.choice {
+            actor.returning = remembered.is_some();
+            actor.goal = remembered.or_else(|| match decision.choice {
                 Some(Food::Graze) => available.plants.map(|p| Vec2::from_array(p.position)),
                 Some(Food::Scavenge) => available.carrion.map(|p| Vec2::from_array(p.position)),
                 _ => None,
-            };
+            });
             actor.choice = Some(decision);
         }
     }
@@ -1011,15 +1089,29 @@ impl Runtime {
         if self.read_only || (!force && self.life.elapsed() - self.last_checkpoint < 12.) {
             return Ok(());
         }
+        let profiles: Vec<_> = bodies
+            .iter()
+            .map(Crawler::to_active)
+            .chain(self.distant.iter().cloned())
+            .collect();
+        let mut ids = std::collections::BTreeSet::new();
+        if profiles.len() != self.life.alive_count()
+            || profiles.iter().any(|p| {
+                let genome = &p.bundle.genome;
+                !ids.insert(genome.seed)
+                    || self
+                        .life
+                        .record(genome.seed)
+                        .is_none_or(|r| r.death.is_some() || r.genome != *genome)
+            })
+        {
+            return Err("Living resident profiles no longer match the ecosystem".into());
+        }
         let snapshot = Snapshot {
             habitat: self.habitat.to_json()?,
             life: self.life.to_json().map_err(|e| e.to_string())?,
             ecology: watch.memorize(),
-            profiles: bodies
-                .iter()
-                .map(Crawler::to_active)
-                .chain(self.distant.iter().cloned())
-                .collect(),
+            profiles,
             clock,
             notes: self.notes.clone(),
             last_unix: now_unix(),
@@ -1027,7 +1119,7 @@ impl Runtime {
                 .foragers
                 .iter()
                 .filter(|(_, d)| d.meals != [0; 3])
-                .map(|(&id, d)| (id, DietSnapshot::capture(&d.memory, d.meals)))
+                .map(|(&id, d)| (id, DietSnapshot::capture(&d.memory, d.meals, d.recall)))
                 .collect(),
         };
         save::checkpoint(&self.root, self.seed, &snapshot).map_err(|e| e.to_string())?;

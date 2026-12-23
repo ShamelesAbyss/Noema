@@ -953,6 +953,7 @@ impl Crawler {
     }
 
     fn voice_contacts(&mut self, audio: &SoundEngine, center_x: f32, half_w: f32) {
+        let sparse = audio.sparse_contacts();
         for &i in &self.landed {
             let limb = &self.rig.limbs[i];
             let chamber = limb.node_idx;
@@ -960,14 +961,17 @@ impl Crawler {
             let reach = (limb.rest_reach / 130.).clamp(0., 1.);
             self.nerve.impulse(chamber, 0.42 + reach * 0.27);
             let pan = ((limb.foot_pos.x - center_x) / half_w.max(200.)).clamp(-0.9, 0.9);
-            audio.play_genome_sound(
-                NodeSoundKind::Footstep,
-                &self.genome.sonic,
-                limb.pitch_idx,
-                pan,
-                (0.27 + self.vel.length() * 0.002 + residual * 0.23).clamp(0.27, 0.72),
-            );
-            if i.is_multiple_of(2) && residual > 0.32 {
+            if audio.allow_soft_contact() {
+                audio.play_genome_sound(
+                    NodeSoundKind::Footstep,
+                    &self.genome.sonic,
+                    limb.pitch_idx,
+                    pan,
+                    (0.27 + self.vel.length() * 0.002 + residual * 0.23).clamp(0.27, 0.72)
+                        * if sparse { 0.58 } else { 1. },
+                );
+            }
+            if !sparse && i.is_multiple_of(2) && residual > 0.32 {
                 if let Some(node) = self.rig.nodes.get(chamber) {
                     audio.play_genome_sound(
                         NodeSoundKind::SpineChamber,

@@ -1,5 +1,8 @@
 //! Versioned compact persistence of observed outcomes, never inherited.
-use super::diet_decision::{DietMemory, Food};
+use super::{
+    diet_decision::{DietMemory, Food},
+    diet_recall::DietRecall,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -14,6 +17,8 @@ struct Wire {
     last: Option<u8>,
     #[serde(default)]
     meals: [u32; 3],
+    #[serde(default, skip_serializing_if = "DietRecall::is_empty")]
+    recall: DietRecall,
 }
 
 fn decode(last: Option<u8>) -> Option<Option<Food>> {
@@ -27,7 +32,7 @@ fn decode(last: Option<u8>) -> Option<Option<Food>> {
 }
 
 impl DietSnapshot {
-    pub(super) fn capture(memory: &DietMemory, meals: [u32; 3]) -> Self {
+    pub(super) fn capture(memory: &DietMemory, meals: [u32; 3], recall: DietRecall) -> Self {
         Self(Wire {
             version: 1,
             rewards: memory.rewards().map(f32::to_bits),
@@ -37,10 +42,11 @@ impl DietSnapshot {
                 Food::Hunt => 2,
             }),
             meals,
+            recall,
         })
     }
 
-    pub(super) fn restore(self) -> (DietMemory, [u32; 3]) {
+    pub(super) fn restore(self) -> (DietMemory, [u32; 3], DietRecall) {
         let w = self.0;
         (
             DietMemory::from_rewards(
@@ -49,6 +55,7 @@ impl DietSnapshot {
             )
             .expect("valid diet rewards"),
             w.meals,
+            w.recall,
         )
     }
 }
@@ -80,9 +87,9 @@ mod tests {
     #[test]
     fn valid_outcomes_survive_reload_and_bad_rewards_are_rejected() {
         let mem = DietMemory::from_rewards([0.12345, 0.9, 0.], Some(Food::Scavenge)).unwrap();
-        let original = DietSnapshot::capture(&mem, [2, 7, 0]);
+        let original = DietSnapshot::capture(&mem, [2, 7, 0], DietRecall::default());
         let wire = serde_json::to_string(&original).unwrap();
-        let (restored, counts) = serde_json::from_str::<DietSnapshot>(&wire)
+        let (restored, counts, _) = serde_json::from_str::<DietSnapshot>(&wire)
             .unwrap()
             .restore();
         assert_eq!(

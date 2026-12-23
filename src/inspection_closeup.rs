@@ -125,6 +125,167 @@ impl Projection {
     }
 }
 
+/// A rigid window follows this session's resident head, not the centre of
+/// an expanding or contracting pose box. World movement and whole-creature
+/// yaw are removed; relative limb, foil, and nerve motion still renders live.
+#[derive(Clone, Copy)]
+struct Basis {
+    anchor: Vec2,
+    axis: Vec2,
+    heading: f32,
+}
+
+impl Basis {
+    fn new(anchor: Vec2, heading: f32) -> Option<Self> {
+        (anchor.is_finite() && heading.is_finite()).then(|| Self {
+            anchor,
+            axis: Vec2::from_angle(heading),
+            heading,
+        })
+    }
+
+    fn point(self, world: Vec2) -> Vec2 {
+        self.direction(world - self.anchor)
+    }
+
+    fn direction(self, world: Vec2) -> Vec2 {
+        vec2(world.dot(self.axis), world.dot(self.axis.perp()))
+    }
+}
+
+/// Captured once per inspection session from chamber positions and anatomical
+/// reaches, not scratch appendage positions or the current flap phase.
+#[derive(Clone, Copy)]
+struct AnatomyFrame {
+    low: Vec2,
+    high: Vec2,
+}
+
+impl AnatomyFrame {
+    fn from_anatomy(parts: impl IntoIterator<Item = (Vec2, f32)>) -> Self {
+        let (mut low, mut high) = (Vec2::splat(-1.), Vec2::ONE);
+        for (point, reach) in parts {
+            if point.is_finite() && reach.is_finite() {
+                let reach = Vec2::splat(reach.max(0.));
+                low = low.min(point - reach);
+                high = high.max(point + reach);
+            }
+        }
+        // A little room for changes of posture, without letting an outlying
+        // live appendage zoom out the entire viewport.
+        let margin = ((high - low) * 0.11).max(Vec2::splat(7.));
+        Self {
+            low: low - margin,
+            high: high + margin,
+        }
+    }
+
+    fn project(self, bounds: Rect, zoom: f32, pan: Vec2) -> Projection {
+        Projection::fit(self.low, self.high, bounds).magnified(
+            self.high - self.low,
+            bounds.size(),
+            zoom,
+            pan,
+        )
+    }
+}
+
+pub(crate) struct Session {
+    specimen: Option<(crate::individual::IndividualId, u64)>,
+    anatomy: Option<AnatomyFrame>,
+    zoom: f32,
+    pan: Vec2,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            specimen: None,
+            anatomy: None,
+            zoom: 1.,
+            pan: Vec2::ZERO,
+        }
+    }
+}
+
+impl Session {
+    pub(crate) fn close(&mut self) {
+        if self.specimen.is_some() {
+            *self = Self::default();
+        }
+    }
+
+    pub(crate) fn focus(&mut self, c: &Crawler) {
+        let specimen = Some((c.individual_id, c.genome.seed));
+        if self.specimen != specimen {
+            *self = Self {
+                specimen,
+                ..Self::default()
+            };
+        }
+        if self.anatomy.is_some() {
+            return;
+        }
+        let Some(basis) = body_basis(c) else { return };
+        let chambers = c
+            .rig
+            .nodes
+            .iter()
+            .map(|n| (basis.point(to_mq(n.pos)), n.width.max(n.length) * 0.62));
+        let legs = c.rig.limbs.iter().filter_map(|l| {
+            let node = c.rig.nodes.get(l.node_idx)?;
+            let reach = l.rest_reach * 1.25 + node.width * 0.65;
+            Some((basis.point(to_mq(node.pos)), reach))
+        });
+        let tendrils = c.rig.tendrils.iter().filter_map(|chain| {
+            let node = c.rig.nodes.get(chain.attach_node)?;
+            let reach = chain.side_offset.length()
+                + chain.spacing * chain.nodes.len() as f32
+                + node.length * 0.25;
+            Some((basis.point(to_mq(node.pos)), reach))
+        });
+        let has_rendered_foils = Form::identify(&c.genome).is_some();
+        let foils = c
+            .genome
+            .morph
+            .appendages
+            .iter()
+            .filter(|g| has_rendered_foils && g.class() == AppendageClass::Flap)
+            .filter_map(|g| {
+                let node = c.rig.nodes.get(usize::from(g.segment))?;
+                Some((
+                    basis.point(to_mq(node.pos)),
+                    g.length_px() * 1.2 + node.width * 0.3,
+                ))
+            });
+        self.anatomy = Some(AnatomyFrame::from_anatomy(
+            chambers.chain(legs).chain(tendrils).chain(foils),
+        ));
+    }
+
+    pub(crate) fn gesture(&mut self, pinch: f32, pan: Vec2, max_pan: Vec2) {
+        if pinch.is_finite() {
+            self.zoom = (self.zoom * pinch).clamp(1., MAX_ZOOM);
+        }
+        if pan.is_finite() && max_pan.is_finite() {
+            let limit = max_pan.max(Vec2::ZERO);
+            self.pan = (self.pan + pan).clamp(-limit, limit);
+        }
+        if self.zoom <= 1.001 {
+            self.pan = Vec2::ZERO;
+        }
+    }
+
+    pub(crate) fn zoom(&self) -> f32 {
+        self.zoom
+    }
+}
+
+fn body_basis(c: &Crawler) -> Option<Basis> {
+    let head = c.rig.nodes.first()?;
+    Basis::new(to_mq(head.pos), head.angle)
+}
+
 fn line(a: Vec2, b: Vec2, weight: f32, color: Color) {
     draw_line(a.x, a.y, b.x, b.y, weight, color);
 }
@@ -211,62 +372,16 @@ impl Drop for PaneClip {
     }
 }
 
-fn draw(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2) {
-    draw_view(c, bounds, time, zoom, pan, Layer::Anatomy);
-}
-
-pub(crate) fn draw_layered(
-    c: &Crawler,
-    bounds: Rect,
-    time: f32,
-    zoom: f32,
-    pan: Vec2,
-    layer: Layer,
-) {
-    match layer {
-        Layer::Anatomy => draw(c, bounds, time, zoom, pan),
-        Layer::Nerves | Layer::Energy => draw_view(c, bounds, time, zoom, pan, layer),
-    }
-}
-
-fn draw_view(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2, layer: Layer) {
-    if bounds.w < 36. || bounds.h < 36. || c.rig.nodes.is_empty() {
+pub(crate) fn draw_layered(c: &Crawler, bounds: Rect, time: f32, session: &Session, layer: Layer) {
+    if bounds.w < 36. || bounds.h < 36. {
         return;
     }
-    let head = c.head_pos();
-    if !head.is_finite() {
+    let Some((basis, anatomy)) = body_basis(c).zip(session.anatomy) else {
         return;
-    }
-    let mut low = head;
-    let mut high = head;
-    let mut include = |p: Vec2, radius: f32| {
-        if p.is_finite() && radius.is_finite() {
-            let radius = Vec2::splat(radius.max(0.));
-            low = low.min(p - radius);
-            high = high.max(p + radius);
-        }
     };
-    for n in &c.rig.nodes {
-        include(to_mq(n.pos), n.width.max(n.length) * 0.62);
-    }
-    for l in &c.rig.limbs {
-        for p in [l.hip_pos, l.knee_pos, l.ankle_pos, l.foot_pos] {
-            include(to_mq(p), 3.);
-        }
-    }
-    for chain in &c.rig.tendrils {
-        for n in &chain.nodes {
-            include(to_mq(n.pos), n.box_size.max(2.) * 0.5);
-        }
-    }
-    wings(c, |p| p.into_iter().for_each(|p| include(p, 2.)));
-    let fit = Projection::fit(low, high, bounds).magnified(
-        high - low,
-        vec2(bounds.w, bounds.h),
-        zoom,
-        pan,
-    );
-    let at = |p| fit.project(to_mq(p));
+    let fit = anatomy.project(bounds, session.zoom, session.pan);
+    let world_to_card = |p| fit.project(basis.point(p));
+    let at = |p| world_to_card(to_mq(p));
     let base = c.primary_rgb();
     let accent = c.accent_rgb();
     let structure = layer.structure();
@@ -296,7 +411,7 @@ fn draw_view(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2, layer: 
 
     let clip = PaneClip::begin(bounds);
     wings(c, |positions| {
-        let [a, b, tip, d] = positions.map(|p| fit.project(p));
+        let [a, b, tip, d] = positions.map(world_to_card);
         if !visible(
             bounds,
             a.min(b).min(tip).min(d),
@@ -398,7 +513,7 @@ fn draw_view(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2, layer: 
         }
         for (index, node) in c.rig.nodes.iter().enumerate().rev() {
             let center = at(node.pos);
-            let axis = Vec2::from_angle(node.angle);
+            let axis = basis.direction(Vec2::from_angle(node.angle));
             let cross = axis.perp();
             let size = vec2(node.length, node.width) * fit.scale * 0.53;
             if !visible(bounds, center, center, size.length() + 10.) {
@@ -507,7 +622,7 @@ fn draw_view(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2, layer: 
                                 pos.y,
                                 organ.sides,
                                 radius,
-                                organ.angle.to_degrees(),
+                                (organ.angle - basis.heading).to_degrees(),
                                 Color::new(0.95, 0.29, 0.15, 0.10 + light * 0.54),
                             );
                             draw_poly_lines(
@@ -515,7 +630,7 @@ fn draw_view(c: &Crawler, bounds: Rect, time: f32, zoom: f32, pan: Vec2, layer: 
                                 pos.y,
                                 organ.sides,
                                 radius,
-                                organ.angle.to_degrees(),
+                                (organ.angle - basis.heading).to_degrees(),
                                 1.15,
                                 tone,
                             );
@@ -566,6 +681,75 @@ mod tests {
             assert!(bounds.contains(a) && bounds.contains(b));
             assert!((fit.project((low + high) * 0.5) - fit.center).length() < 0.01);
         }
+    }
+
+    #[test]
+    fn moving_and_turning_do_not_move_the_inspector_anchor_or_scale() {
+        let anatomy = AnatomyFrame::from_anatomy([
+            (Vec2::ZERO, 20.),
+            (vec2(-45., 0.), 36.),
+            (vec2(-120., 0.), 15.),
+        ]);
+        let card = Rect::new(7., 120., 240., 280.);
+        let projection = anatomy.project(card, 1., Vec2::ZERO);
+        let expected_head = projection.project(Vec2::ZERO);
+        let expected_joint = projection.project(vec2(-48., 12.));
+        for index in 0..120 {
+            let anchor = vec2(
+                1000. + index as f32 * 6.,
+                -980. + (index as f32).sin() * 42.,
+            );
+            let basis = Basis::new(anchor, index as f32 * 0.43).unwrap();
+            let joint = anchor - basis.axis * 48. + basis.axis.perp() * 12.;
+            assert_eq!(projection.project(basis.point(anchor)), expected_head);
+            assert!(
+                projection
+                    .project(basis.point(joint))
+                    .distance(expected_joint)
+                    < 0.001
+            );
+        }
+        // A leg can still reach/flex by a visible amount. A sudden extreme
+        // pose clips at the panel instead of recentering the entire body.
+        let basis = Basis::new(vec2(300., -50.), 0.).unwrap();
+        let extended = basis.anchor + vec2(-55., 450.);
+        assert!(!card.contains(projection.project(basis.point(extended))));
+        let bent = basis.anchor + vec2(-50., 20.);
+        assert!(
+            projection
+                .project(basis.point(bent))
+                .distance(expected_joint)
+                > 3.
+        );
+        assert_eq!(projection.project(basis.point(basis.anchor)), expected_head);
+        assert!(
+            (anatomy.project(card, 1., Vec2::ZERO).scale - projection.scale).abs() < f32::EPSILON
+        );
+    }
+
+    #[test]
+    fn manual_pinch_pan_and_resize_work_independently_of_live_pose() {
+        let anatomy = AnatomyFrame::from_anatomy([(vec2(-10., 12.), 38.)]);
+        let mut session = Session {
+            anatomy: Some(anatomy),
+            ..Session::default()
+        };
+        let cover = Rect::new(10., 70., 220., 280.);
+        let inner = Rect::new(110., 70., 450., 390.);
+        let base = anatomy.project(cover, 1., Vec2::ZERO);
+        session.gesture(3., vec2(12., -9.), cover.size());
+        let zoomed = anatomy.project(cover, session.zoom, session.pan);
+        assert_eq!(session.zoom, 3.);
+        assert!(zoomed.center.distance(base.center) > 0.);
+        assert!((zoomed.scale / base.scale - 3.).abs() < 0.001);
+        assert!(anatomy.project(inner, session.zoom, session.pan).scale > zoomed.scale);
+        session.gesture(0.1, vec2(10., 10.), cover.size());
+        assert_eq!(session.zoom, 1.);
+        assert_eq!(session.pan, Vec2::ZERO);
+        assert_eq!(
+            anatomy.project(cover, session.zoom, session.pan).center,
+            base.center
+        );
     }
 
     #[test]

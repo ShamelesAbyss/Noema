@@ -2,7 +2,7 @@
 # Synthetic x86_64 hosted smoke only. No ADB or USB debugging on user devices.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pkg=com.shamelesabyss.noema.android.wild
+pkg=com.shamelesabyss.noema.android.wild.adaptive
 primary_out=android/app/build/emulator-evidence
 out="$primary_out"
 emulator_user="$PWD/android/app/build/noema-emulator-user"

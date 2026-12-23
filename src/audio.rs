@@ -402,6 +402,7 @@ struct TactileSynthSource {
     muted: bool,
     master_volume: f32,
     live_gain: f32,
+    isolated: bool,
     delay_l: Vec<f32>,
     delay_r: Vec<f32>,
     delay_idx_l: usize,
@@ -437,6 +438,7 @@ impl TactileSynthSource {
             muted,
             master_volume: finite_clamp(master_volume, 0.0, 1.0, 0.0),
             live_gain: 1.0,
+            isolated: false,
             delay_l: vec![0.0; 14112],
             delay_r: vec![0.0; 19845],
             delay_idx_l: 0,
@@ -611,8 +613,10 @@ impl TactileSynthSource {
                 * 0.52
                 + overtone * (0.24 * self.drone_warmth);
         let drone_amp = 0.015 * (0.65 + 0.35 * lfo);
-        mix_l += drone * drone_amp;
-        mix_r += drone * drone_amp;
+        if !self.isolated {
+            mix_l += drone * drone_amp;
+            mix_r += drone * drone_amp;
+        }
 
         for v in &mut self.voices {
             if !v.active {
@@ -666,6 +670,11 @@ impl TactileSynthSource {
         self.delay_idx_r = (self.delay_idx_r + 1) % self.delay_r.len();
 
         let (bed_l, bed_r, blend) = self.aeterna.next(self.aeterna_controls);
+        let (bed_l, bed_r, blend) = if self.isolated {
+            (0., 0., 0.)
+        } else {
+            (bed_l, bed_r, blend)
+        };
         // Keep the habitat mix and its tails alive, but inaudible behind the
         // memorial. The same master limiter and mute apply to both scenes.
         let outside = 1.0 - blend;
@@ -738,6 +747,8 @@ struct OutputProbe {
     peak: AtomicU32,
     test_requested: std::sync::atomic::AtomicBool,
     frontier_output_closed: std::sync::atomic::AtomicBool,
+    scene_epoch: AtomicU32,
+    scene_mode: AtomicU32,
 }
 
 fn write_device_frames<T: SizedSample + FromSample<f32>>(
@@ -789,10 +800,32 @@ fn native_stream<T: SizedSample + FromSample<f32>>(
     let channels = usize::from(config.channels);
     let rate = config.sample_rate.0;
     let mut audition = 0;
+    let mut scene_epoch = 0;
     let failures = Arc::clone(&probe);
     device.build_output_stream(
         config,
         move |output: &mut [T], _| {
+            let epoch = probe.scene_epoch.load(Ordering::Acquire);
+            let mode = probe.scene_mode.load(Ordering::Relaxed);
+            if epoch != scene_epoch {
+                scene_epoch = epoch;
+                // Drop the old listening scene's queued transients and reverb
+                // without reopening the device or allocating on its callback.
+                for _ in 0..MAX_QUEUED_VOICES {
+                    if synth.rx.try_recv().is_err() {
+                        break;
+                    }
+                }
+                synth.voices.fill(Voice::default());
+                synth.delay_l.fill(0.);
+                synth.delay_r.fill(0.);
+            }
+            synth.isolated = mode == 2;
+            let scene_gain = match mode {
+                1 => 0.46,
+                2 => 0.69,
+                _ => 1.,
+            };
             if probe.test_requested.swap(false, Ordering::Relaxed) {
                 audition = rate;
             }
@@ -812,6 +845,7 @@ fn native_stream<T: SizedSample + FromSample<f32>>(
             }
             let peak = write_frontier_guarded_frames(output, channels, closed, || {
                 let (left, right) = synth.synthesize_stereo_frame();
+                let (left, right) = (left * scene_gain, right * scene_gain);
                 if audition == 0 {
                     return (left, right);
                 }
@@ -856,6 +890,10 @@ pub struct SoundEngine {
     mood_tx: Option<SyncSender<AudioEvent>>,
     aeterna_controls: Cell<AeternaControls>,
     aeterna_meter: Arc<AtomicU32>,
+    #[cfg(target_os = "android")]
+    scene_key: Cell<(u64, u32)>,
+    #[cfg(target_os = "android")]
+    last_soft_contact: Cell<Option<Instant>>,
     pub muted: bool,
     pub master_volume: f32,
 }
@@ -879,6 +917,10 @@ impl SoundEngine {
             mood_tx: None,
             aeterna_controls: Cell::default(),
             aeterna_meter: Arc::default(),
+            #[cfg(target_os = "android")]
+            scene_key: Cell::new((0, 0)),
+            #[cfg(target_os = "android")]
+            last_soft_contact: Cell::new(None),
             muted,
             master_volume: finite_clamp(master_volume, 0.0, 1.0, 0.0),
         }
@@ -1355,6 +1397,50 @@ impl SoundEngine {
             && !self.stalled
             && self.output_probe.callbacks.load(Ordering::Relaxed) != 0
             && !self.output_probe.failed.load(Ordering::Relaxed)
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_wilds_scene(&self, scene: (u64, u32)) {
+        // Recreated output probes start in mode zero; restore the current
+        // mode even if the game-world focus key has not changed.
+        let changed = self.scene_key.replace(scene) != scene;
+        let old = self
+            .output_probe
+            .scene_mode
+            .swap(scene.1, Ordering::Relaxed);
+        if changed || old != scene.1 {
+            self.last_soft_contact.set(None);
+            self.output_probe
+                .scene_epoch
+                .fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn sparse_contacts(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            self.output_probe.scene_mode.load(Ordering::Relaxed) != 0
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn allow_soft_contact(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            if self.sparse_contacts() {
+                let now = Instant::now();
+                if self.last_soft_contact.get().is_some_and(|last| {
+                    now.saturating_duration_since(last) < Duration::from_millis(145)
+                }) {
+                    return false;
+                }
+                self.last_soft_contact.set(Some(now));
+            }
+        }
+        true
     }
 
     /// Most recent procedural bed peak (before limiting, after master gain).
@@ -1883,6 +1969,54 @@ fn write_stereo(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn focused_mix_is_silent_until_an_allowed_note_and_keeps_master_mute() {
+        let (_notes, rx) = mpsc::sync_channel(1);
+        let (_controls, moods) = mpsc::sync_channel(1);
+        let mut source = TactileSynthSource::new(rx, moods, false, 0.8);
+        source.aeterna_controls = AeternaControls {
+            active: true,
+            underlay: true,
+            cue: 0,
+            nature: true,
+            gain: 0.8,
+            ..AeternaControls::default()
+        };
+        source.isolated = true;
+        for _ in 0..22050 {
+            assert_eq!(source.synthesize_stereo_frame(), (0., 0.));
+        }
+        source.process_event(AudioEvent::TriggerVoice {
+            freq: 392.,
+            freq_end: 392.,
+            pan: 0.,
+            amplitude: 0.20,
+            decay_sec: 0.30,
+            fm_index: 0.,
+            fm_ratio: 1.,
+            noise_mix: 0.,
+        });
+        let peak = (0..2048).fold(0.0_f32, |peak, _| {
+            let (l, r) = source.synthesize_stereo_frame();
+            peak.max(l.abs().max(r.abs()))
+        });
+        assert!(peak > 0.01, "one allowed note remains audible");
+        source.muted = true;
+        for _ in 0..64 {
+            assert_eq!(source.synthesize_stereo_frame(), (0., 0.));
+        }
+
+        let (_notes, rx) = mpsc::sync_channel(1);
+        let (_controls, moods) = mpsc::sync_channel(1);
+        let mut overview = TactileSynthSource::new(rx, moods, false, 0.8);
+        overview.aeterna_controls = source.aeterna_controls;
+        let peak = (0..2048).fold(0.0_f32, |peak, _| {
+            let (l, r) = overview.synthesize_stereo_frame();
+            peak.max(l.abs().max(r.abs()))
+        });
+        assert!(peak > 0.001, "overview still has its background mix");
+    }
+
     #[test]
     fn android_live_gain_makes_quiet_output_clearer_without_overriding_master() {
         for input in [0.007_f32, 0.02, 0.04, 0.08] {

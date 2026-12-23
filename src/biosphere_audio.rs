@@ -47,6 +47,7 @@ impl Kind {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Pulse {
+    pub(crate) actor: u64,
     pub(crate) kind: Kind,
     pub(crate) at: Vec2,
     pub(crate) sonic: SonicGenome,
@@ -332,6 +333,7 @@ mod tests {
 
     fn pulse(kind: Kind, at: Vec2, strength: f32) -> Pulse {
         Pulse {
+            actor: 1,
             kind,
             at,
             sonic: Form::Moth.generate(117).sonic,

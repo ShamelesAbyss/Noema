@@ -5,6 +5,8 @@ mod diagnostics;
 #[cfg(any(target_os = "android", test))]
 mod diet_decision;
 #[cfg(any(target_os = "android", test))]
+mod diet_recall;
+#[cfg(any(target_os = "android", test))]
 mod diet_snapshot;
 #[cfg(any(target_os = "android", test))]
 mod diet_traits;
@@ -12,6 +14,8 @@ mod diet_traits;
 pub(crate) mod engine_field;
 #[cfg(target_os = "android")]
 pub(crate) mod forage_view;
+#[cfg(any(target_os = "android", test))]
+mod founder;
 #[cfg(any(target_os = "android", test))]
 mod grazing;
 mod habitat;

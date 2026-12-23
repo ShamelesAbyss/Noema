@@ -47,6 +47,8 @@ mod voiceprint;
 mod watch_archive;
 mod wayfinder;
 mod web;
+#[cfg(any(target_os = "android", test))]
+mod wilds_listening;
 mod witness;
 
 use ::rand::Rng;
@@ -779,6 +781,10 @@ async fn run_application(
         settings.garden.region_music = true;
     }
     let mut audio = SoundEngine::new(settings.master_volume, settings.muted);
+    #[cfg(target_os = "android")]
+    let silent_ecology_audio = SoundEngine::disconnected(0., true);
+    #[cfg(target_os = "android")]
+    let mut wilds_listening = wilds_listening::Listening::default();
 
     let mut crawlers: Vec<Crawler> = if capture_demo_dir.is_none()
         && !collection.active_sanctuary.is_empty()
@@ -962,7 +968,7 @@ async fn run_application(
     let mut modal_buffer = String::new();
     let mut show_inspector = false;
     #[cfg(target_os = "android")]
-    let mut specimen_view = (0_u64, 1_f32, Vec2::ZERO);
+    let mut specimen_view = inspection_closeup::Session::default();
     #[cfg(target_os = "android")]
     let mut specimen_layer = inspection_closeup::Layer::Anatomy;
     let mut turn_floor = noema_core::turn_floor::TurnFloor::default();
@@ -1033,6 +1039,8 @@ async fn run_application(
                 Mode::Lineage
             } else if show_inspector {
                 Mode::Inspector
+            } else if biosphere.is_some() && world_mode {
+                Mode::Wilds
             } else {
                 Mode::World
             };
@@ -1054,6 +1062,19 @@ async fn run_application(
                         | KeyCode::G
                         | KeyCode::Equal
                         | KeyCode::Minus
+                        | KeyCode::U
+                        | KeyCode::A
+                        | KeyCode::D
+                        | KeyCode::Left
+                        | KeyCode::Right
+                        | KeyCode::L
+                        | KeyCode::F4
+                        | KeyCode::F8
+                        | KeyCode::F9
+                        | KeyCode::F10
+                        | KeyCode::F12
+                        | KeyCode::Tab
+                        | KeyCode::O
                 ))
                 && touch_frame.pressed(code)
         };
@@ -1104,6 +1125,20 @@ async fn run_application(
                     biosphere_speed = if biosphere_speed > 1. { 1. } else { 4. };
                 }
                 Some(BiosphereAction::Journal) => biosphere_journal = !biosphere_journal,
+                Some(BiosphereAction::NextResident | BiosphereAction::PreviousResident) => {
+                    if !crawlers.is_empty() {
+                        let n = crawlers.len();
+                        let step = if touch_frame.biosphere == Some(BiosphereAction::NextResident) {
+                            1
+                        } else {
+                            n - 1
+                        };
+                        focal_idx = (focal_idx + step) % n;
+                        navigation.following = true;
+                        toast_message = format!("Focused {}", crawlers[focal_idx].display_name());
+                        toast_timer = 2.;
+                    }
+                }
                 Some(BiosphereAction::ExportObservation) => {
                     if ecology_document.is_none() {
                         match state
@@ -2501,6 +2536,10 @@ async fn run_application(
 
         #[cfg(target_os = "android")]
         let world_tap = touch_frame.world_tap;
+        #[cfg(target_os = "android")]
+        let allow_manual_guidance = !managed_population;
+        #[cfg(not(target_os = "android"))]
+        let allow_manual_guidance = true;
         #[cfg(not(target_os = "android"))]
         let world_tap = None::<Vec2>;
         #[cfg(target_os = "android")]
@@ -2558,7 +2597,9 @@ async fn run_application(
             {
                 stone_route = Some((crawlers[focal_idx].voice_id(), site, 24.));
                 stone_press = true;
-            } else if !text_habitat || !web.check_hyperlink_click(mouse_world, ctrl_held) {
+            } else if allow_manual_guidance
+                && (!text_habitat || !web.check_hyperlink_click(mouse_world, ctrl_held))
+            {
                 crawlers[focal_idx].guide_to(mouse_world);
             }
         }
@@ -2571,6 +2612,44 @@ async fn run_application(
             *slot = (crawler.voice_id(), crawler.head_pos());
         }
         let positions = &positions[..crawlers.len().min(positions.len())];
+        #[cfg(target_os = "android")]
+        let listening = if biosphere.is_some() && world_mode {
+            let mut emitters = [(0, Vec2::ZERO); 8];
+            for (slot, c) in emitters.iter_mut().zip(&crawlers) {
+                *slot = (c.genome.seed, c.head_pos());
+            }
+            let inspect = show_inspector
+                .then(|| {
+                    crawlers
+                        .get(focal_idx)
+                        .map(|c| (c.genome.seed, c.head_pos()))
+                })
+                .flatten();
+            wilds_listening = wilds_listening::Listening::resolve(
+                wilds_listening,
+                inspect,
+                cam_target,
+                camera_half_w,
+                &emitters[..crawlers.len().min(emitters.len())],
+            );
+            audio.set_wilds_scene(wilds_listening.scene());
+            Some(wilds_listening)
+        } else {
+            wilds_listening = wilds_listening::Listening::default();
+            audio.set_wilds_scene((0, 0));
+            None
+        };
+        #[cfg(target_os = "android")]
+        let scene_allows = |id, at| listening.is_none_or(|scope| scope.admits(id, at));
+        #[cfg(target_os = "android")]
+        let crowd_audio = if listening.is_some() {
+            &silent_ecology_audio
+        } else {
+            &audio
+        };
+        #[cfg(not(target_os = "android"))]
+        let crowd_audio = &audio;
+
         if let Some(ecology) = watch.as_mut().filter(|_| world_mode) {
             use aetherium::watch_ecology::ActorSample;
             let mut actors = [ActorSample {
@@ -2618,6 +2697,14 @@ async fn run_application(
                             .peer
                             .and_then(|id| crawlers.iter().find(|c| c.voice_id() == id));
                         if let (Some(caller), Some(peer)) = (caller, peer) {
+                            if !listening.is_none_or(|scope| {
+                                scope.admits_pair(
+                                    (caller.genome.seed, caller.head_pos()),
+                                    (peer.genome.seed, peer.head_pos()),
+                                )
+                            }) {
+                                continue;
+                            }
                             biosphere_mixer.play_chorus(
                                 &audio,
                                 (aetherium, &shelters),
@@ -2650,19 +2737,28 @@ async fn run_application(
             if !biosphere_paused {
                 let followed = crawlers.get(focal_idx).map(|c| c.genome.seed);
                 state.advance(dt * biosphere_speed, &mut crawlers, aetherium, &shelters);
+                let default_view = Vec2::new(camera_half_w, camera_half_w * sh / sw.max(1.));
+                let (listener_at, listener_view) =
+                    listening.map_or((cam_target, default_view), |m| m.listener(default_view));
                 biosphere_mixer.play_frame(
                     &audio,
                     (aetherium, &shelters),
-                    cam_target,
-                    Vec2::new(camera_half_w, camera_half_w * sh / sw.max(1.)),
+                    listener_at,
+                    listener_view,
                     dt,
-                    state.drain_pulses(),
+                    state.drain_pulses().filter(|p| scene_allows(p.actor, p.at)),
                 );
-                state.visible(&mut crawlers, cam_target);
+                let inspected = followed.filter(|_| show_inspector);
+                state.visible(&mut crawlers, cam_target, inspected);
                 if let Some(ix) =
                     followed.and_then(|id| crawlers.iter().position(|c| c.genome.seed == id))
                 {
                     focal_idx = ix;
+                } else if inspected.is_some() {
+                    // Never silently swap the Inspector to a different animal.
+                    show_inspector = false;
+                    toast_message = "The inspected specimen is no longer available.".into();
+                    toast_timer = 4.;
                 }
                 if crawlers.is_empty() {
                     let archived = state
@@ -2828,6 +2924,14 @@ async fn run_application(
             let pointer_focal = i == focal_idx && !map_was_open && !stone_press;
             #[cfg(target_os = "android")]
             let pointer_focal = pointer_focal && !touch_frame.captures_pointer;
+            #[cfg(target_os = "android")]
+            let creature_audio = if scene_allows(crawler.genome.seed, crawler.head_pos()) {
+                &audio
+            } else {
+                &silent_ecology_audio
+            };
+            #[cfg(not(target_os = "android"))]
+            let creature_audio = &audio;
             crawler.update(
                 dt,
                 mouse_world,
@@ -2835,7 +2939,7 @@ async fn run_application(
                 pointer_focal,
                 &mut web,
                 &mut lexicon,
-                &audio,
+                creature_audio,
                 cam_target,
                 camera_half_w,
                 sample,
@@ -2866,7 +2970,15 @@ async fn run_application(
                             creature::to_core(site.position),
                             creature::to_core(cam_target),
                         );
-                        audio.play_spatial_waystone(
+                        #[cfg(target_os = "android")]
+                        let local_audio = if scene_allows(c.genome.seed, site.position) {
+                            &audio
+                        } else {
+                            &silent_ecology_audio
+                        };
+                        #[cfg(not(target_os = "android"))]
+                        let local_audio = &audio;
+                        local_audio.play_spatial_waystone(
                             audio::NodeSoundKind::SpineChamber,
                             &c.genome.sonic,
                             (site.id % 7) as usize,
@@ -2926,10 +3038,18 @@ async fn run_application(
                             (site, visits, experience),
                             &visitors[..count],
                             &mut turn_floor,
-                            (&audio, pan),
+                            (crowd_audio, pan),
                         );
                         if invitation.is_none() {
-                            audio.play_waymark(
+                            #[cfg(target_os = "android")]
+                            let local_audio = if scene_allows(c.genome.seed, site.position) {
+                                &audio
+                            } else {
+                                &silent_ecology_audio
+                            };
+                            #[cfg(not(target_os = "android"))]
+                            let local_audio = &audio;
+                            local_audio.play_waymark(
                                 experience,
                                 &c.genome.sonic,
                                 (site.id % 7) as usize,
@@ -2976,7 +3096,7 @@ async fn run_application(
         interact_with_peers(
             &mut crawlers,
             &mut turn_floor,
-            &audio,
+            crowd_audio,
             cam_target,
             camera_half_w,
         );
@@ -3062,7 +3182,7 @@ async fn run_application(
             };
             #[cfg(target_os = "android")]
             let palette = if let Some(state) = biosphere.as_ref() {
-                if settings.garden.region_music {
+                if settings.garden.region_music && !listening.is_some_and(|scope| scope.close()) {
                     wilds_bed
                         .update(
                             state.engine_sample(cam_target).biome,
@@ -3550,27 +3670,26 @@ async fn run_application(
             );
         }
 
+        #[cfg(target_os = "android")]
+        if !show_inspector {
+            specimen_view.close();
+        }
         if show_inspector {
             #[cfg(target_os = "android")]
             {
-                if specimen_view.0 != focal.voice_id() {
-                    specimen_view = (focal.voice_id(), 1., Vec2::ZERO);
-                }
+                specimen_view.focus(focal);
                 if let Some(gesture) = touch_frame.gesture {
-                    specimen_view.1 =
-                        (specimen_view.1 * gesture.zoom).clamp(1., inspection_closeup::MAX_ZOOM);
-                    specimen_view.2 = (specimen_view.2 + gesture.pan)
-                        .clamp(-Vec2::new(sw, sh), Vec2::new(sw, sh));
-                    if specimen_view.1 <= 1.001 {
-                        specimen_view.2 = Vec2::ZERO;
-                    }
+                    specimen_view.gesture(
+                        gesture.zoom,
+                        gesture.pan / settings.ui_scale,
+                        Vec2::new(sw, sh),
+                    );
                 }
                 android_panels::inspect(
                     focal,
                     Vec2::new(sw, sh),
                     macroquad::time::get_time() as f32,
-                    specimen_view.1,
-                    specimen_view.2,
+                    &specimen_view,
                     specimen_layer,
                     android_panels::InspectEcology {
                         runtime: biosphere.as_ref(),

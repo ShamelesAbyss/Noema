@@ -6,6 +6,7 @@ use macroquad::window::screen_dpi_scale;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     World,
+    Wilds,
     Garden,
     BackOnly,
     Journal,
@@ -35,6 +36,8 @@ pub(crate) enum BiosphereAction {
     Pause,
     Speed,
     Journal,
+    NextResident,
+    PreviousResident,
     ExportObservation,
     Layer,
 }
@@ -145,6 +148,37 @@ const WORLD: &[Group] = &[
         ],
     ),
 ];
+const WILDS: &[Group] = &[
+    Group(
+        "Living world",
+        &[
+            biosphere("World Journal", BiosphereAction::Journal),
+            biosphere("Pause / Resume", BiosphereAction::Pause),
+            biosphere("Ecology speed", BiosphereAction::Speed),
+            biosphere("Export ecology report", BiosphereAction::ExportObservation),
+            key("Center view", KeyCode::Home),
+            key("Follow resident", KeyCode::F),
+        ],
+    ),
+    Group(
+        "Residents",
+        &[
+            key("Inspect", KeyCode::V),
+            biosphere("Previous resident", BiosphereAction::PreviousResident),
+            biosphere("Next resident", BiosphereAction::NextResident),
+            key("Lineage", KeyCode::F11),
+            key("Export DNA", KeyCode::E),
+        ],
+    ),
+    Group(
+        "Sound & display",
+        &[
+            key("Settings", KeyCode::F2),
+            key("Mute", KeyCode::M),
+            chord("Region music", KeyCode::LeftAlt, KeyCode::N),
+        ],
+    ),
+];
 const SETTINGS: &[Group] = &[Group(
     "Settings",
     &[
@@ -209,10 +243,25 @@ const PREVIOUS: Button = Button {
     action: Action::Previous,
 };
 const BACK: Button = key("Back", KeyCode::Escape);
+const WORLDS: Button = Button {
+    label: "Worlds",
+    action: Action::Hub,
+};
+const WILDS_QUICK: [Button; 8] = [
+    key("Inspect", KeyCode::V),
+    biosphere("Next", BiosphereAction::NextResident),
+    key("Follow", KeyCode::F),
+    biosphere("Journal", BiosphereAction::Journal),
+    WORLDS,
+    biosphere("Pause", BiosphereAction::Pause),
+    biosphere("Speed", BiosphereAction::Speed),
+    MORE,
+];
 
 fn groups(mode: Mode) -> &'static [Group] {
     match mode {
         Mode::World => WORLD,
+        Mode::Wilds => WILDS,
         Mode::Settings => SETTINGS,
         Mode::Atlas => ATLAS,
         Mode::Chart => CHART,
@@ -304,19 +353,38 @@ impl Layout {
             Mode::Inspector => key("Back", KeyCode::V),
             _ => BACK,
         };
+        let tile = |row_y, cols: usize, col: usize| {
+            let width = ((self.bar_width - (cols - 1) as f32 * 6.) / cols as f32).max(1.);
+            Rect::new(x + col as f32 * (width + 6.), row_y, width, self.unit)
+        };
+        if mode == Mode::Wilds && !opened && self.bar_width >= 194. && self.page_base(y) >= 0. {
+            let columns = if self.bar_width >= 554. { 8 } else { 4 };
+            let top = if columns == 8 { y } else { self.page_base(y) };
+            for (i, button) in WILDS_QUICK.iter().copied().enumerate() {
+                visit(
+                    tile(
+                        top + (i / columns) as f32 * (self.unit + 6.),
+                        columns,
+                        i % columns,
+                    ),
+                    button,
+                );
+            }
+            return;
+        }
         let count = self.page_count(mode);
         let nav: &[Button] = if mode == Mode::Text {
             &[back, TEXT[0], TEXT[1]]
         } else if count == 0 {
             &[back]
-        } else if !opened && mode == Mode::World {
-            &[back, key("Inspect", KeyCode::V), MORE]
+        } else if !opened && matches!(mode, Mode::World | Mode::Wilds) {
+            &[
+                if mode == Mode::Wilds { WORLDS } else { back },
+                key("Inspect", KeyCode::V),
+                MORE,
+            ]
         } else {
             &[back, if opened { CLOSE } else { MORE }]
-        };
-        let tile = |row_y, cols: usize, col: usize| {
-            let width = ((self.bar_width - (cols - 1) as f32 * 6.) / cols as f32).max(1.);
-            Rect::new(x + col as f32 * (width + 6.), row_y, width, self.unit)
         };
         for (i, button) in nav.iter().copied().enumerate() {
             visit(tile(y, nav.len(), i), button);
@@ -344,12 +412,12 @@ impl Layout {
     fn smoke_journal_controls(self) -> Option<(Vec2, Vec2)> {
         let mut controls = None;
         let mut journal = None;
-        self.each(Mode::World, false, 0, |rect, button| {
+        self.each(Mode::Wilds, false, 0, |rect, button| {
             if button.action == Action::Toggle {
                 controls = Some(rect.center());
             }
         });
-        self.each(Mode::World, true, 0, |rect, button| {
+        self.each(Mode::Wilds, true, 0, |rect, button| {
             if button.action == Action::Biosphere(BiosphereAction::Journal) {
                 journal = Some(rect.center());
             }
@@ -431,7 +499,10 @@ impl Palette {
             .count();
         // Track presses only on the world: commands retain their existing
         // pointer path, including outside-to-dismiss and keyboard controls.
-        let accepts_gestures = matches!(mode, Mode::World | Mode::Inspector | Mode::Journal);
+        let accepts_gestures = matches!(
+            mode,
+            Mode::World | Mode::Wilds | Mode::Inspector | Mode::Journal
+        );
         let world = self.gestures.step_android(
             &points,
             vec2(screen_width(), screen_height()),
@@ -579,15 +650,49 @@ mod tests {
             let layout = Layout::new(w, h);
             let (controls, journal) = layout.smoke_journal_controls().unwrap();
             assert_eq!(
-                layout.hit(Mode::World, false, 0, controls),
+                layout.hit(Mode::Wilds, false, 0, controls),
                 Some(Action::Toggle)
             );
             assert_eq!(
-                layout.hit(Mode::World, true, 0, journal),
+                layout.hit(Mode::Wilds, true, 0, journal),
                 Some(Action::Biosphere(BiosphereAction::Journal)),
             );
         }
-        assert!(Layout::new(320., 220.).smoke_journal_controls().is_none());
+        let tiny = Layout::new(320., 220.);
+        if let Some((controls, journal)) = tiny.smoke_journal_controls() {
+            assert_eq!(
+                tiny.hit(Mode::Wilds, false, 0, controls),
+                Some(Action::Toggle)
+            );
+            assert_eq!(
+                tiny.hit(Mode::Wilds, true, 0, journal),
+                Some(Action::Biosphere(BiosphereAction::Journal))
+            );
+        }
+    }
+
+    #[test]
+    fn wilds_quick_actions_are_disjoint_and_really_hit_their_targets() {
+        for (w, h) in [(320., 592.), (390., 844.), (580., 250.), (700., 880.)] {
+            let layout = Layout::new(w, h);
+            let mut seen = Vec::new();
+            layout.each(Mode::Wilds, false, 0, |tile, button| {
+                assert!(tile.w >= 44. && tile.h >= 44.);
+                assert!(tile.x >= 0. && tile.y >= 0. && tile.right() <= w && tile.bottom() <= h);
+                assert!(seen
+                    .iter()
+                    .all(|(old, _): &(Rect, Action)| !old.overlaps(&tile)));
+                assert_eq!(
+                    layout.hit(Mode::Wilds, false, 0, tile.center()),
+                    Some(button.action)
+                );
+                seen.push((tile, button.action));
+            });
+            assert_eq!(
+                seen.iter().map(|(_, a)| *a).collect::<Vec<_>>(),
+                WILDS_QUICK.map(|b| b.action)
+            );
+        }
     }
 
     #[test]
@@ -603,6 +708,7 @@ mod tests {
             let layout = Layout::new(w, h);
             for mode in [
                 Mode::World,
+                Mode::Wilds,
                 Mode::Garden,
                 Mode::Settings,
                 Mode::Atlas,

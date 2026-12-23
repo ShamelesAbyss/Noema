@@ -104,8 +104,7 @@ pub(crate) fn inspect(
     crawler: &Crawler,
     view: Vec2,
     time: f32,
-    zoom: f32,
-    pan: Vec2,
+    session: &crate::inspection_closeup::Session,
     layer: crate::inspection_closeup::Layer,
     ecology: InspectEcology<'_>,
 ) {
@@ -133,9 +132,12 @@ pub(crate) fn inspect(
     };
     let tactic = biosphere.and_then(|bio| bio.instinct_label(crawler.genome.seed));
     let observed = diet.as_ref().and_then(|diet| diet.observation(tactic));
-    let rows = InspectorRows::new(r.h, diet.is_some(), observed.is_some(), optic.is_some());
+    // Layer switches and changing meal/history signals must not resize the
+    // microscope canvas. Reserve stable rows for a managed resident.
+    let managed = biosphere.is_some();
+    let rows = InspectorRows::new(r.h, managed, managed, managed);
     text_fit(
-        &format!("{}  /  PINCH  {zoom:.1}×", layer.label()),
+        &format!("{}  /  PINCH  {:.1}×", layer.label(), session.zoom()),
         x,
         r.y + 19.,
         w,
@@ -230,8 +232,7 @@ pub(crate) fn inspect(
             (r.h - rows.body_top - 10.).max(1.),
         ),
         time,
-        zoom,
-        pan,
+        session,
         layer,
     );
 }

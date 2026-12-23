@@ -15,9 +15,9 @@ and SHA-256. Java bridge source is fetched from an exact Miniquad 0.4.11 commit,
 verified before substitution, and accompanied by upstream MIT and Apache notices.
 Package verification is not Android launch or feature-parity proof.
 
-The Wilds test uses its own app ID, `com.shamelesabyss.noema.android.wild`,
+The Wilds test uses its own app ID, `com.shamelesabyss.noema.android.wild.adaptive`,
 so it installs alongside earlier Android tests without touching their
-data. Open **NOEMA Wilds** from the launcher.
+data. Open **NOEMA Wilds Adaptive** from the launcher.
 
 This build uses a test-only debug certificate. A fresh CI runner can use a new
 certificate, so do not remove a working installation just to upgrade: a signed
@@ -94,7 +94,7 @@ indefinitely. If a population dies out, its archived world displays the
 founder count, births, duration and deepest generation born in that world.
 Imported founders' earlier generations do not inflate that depth.
 
-Wilds installs alongside Biosphere under its own Android application ID.
+Wilds Adaptive installs alongside both the earlier Wilds build and Biosphere under its own Android application ID.
 Neither existing tester saves nor desktop installations are migrated or
 overwritten. The app works locally; it does not simulate indefinitely in the
 background. Hosted packaging and emulator results do not establish Fold
