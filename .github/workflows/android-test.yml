@@ -38,6 +38,7 @@ jobs:
             target: x86_64-linux-android
     env:
       NOEMA_ANDROID_ABI: ${{ matrix.abi }}
+      NOEMA_ANDROID_BUILD_TYPE: ${{ matrix.abi == 'arm64-v8a' && 'release' || 'debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,7 +91,12 @@ jobs:
           python scripts/test_verify_android_apk.py
           tools="$ANDROID_HOME/build-tools/35.0.0"
           out=android/app/build/verified
-          python scripts/verify_android_apk.py "$out/NOEMA-0.24.0-android-test-arm64.apk" \
+          "$tools/aapt2" dump badging "$out/NOEMA-0.25.0-android-test-arm64.apk" > "$RUNNER_TEMP/noema-pr-badging"
+          if grep -Eq '^application-debuggable([[:space:]]|$)' "$RUNNER_TEMP/noema-pr-badging"; then
+            echo 'Release-form ARM64 APK must not be debuggable.' >&2
+            exit 1
+          fi
+          python scripts/verify_android_apk.py "$out/NOEMA-0.25.0-android-test-arm64.apk" \
             --package com.shamelesabyss.noema.android.wild.adaptive \
             --apksigner "$tools/apksigner" --aapt2 "$tools/aapt2" --zipalign "$tools/zipalign" \
             --capture-cert > "$out/android-apk-verification.json"
@@ -98,8 +104,8 @@ jobs:
           import json, sys
           with open(sys.argv[1], encoding="utf-8") as report:
               evidence = json.load(report)
-          assert evidence["version_code"] == 24007
-          assert evidence["version_name"] == f"0.24.0-wilds-adaptive.{sys.argv[2]}"
+          assert evidence["version_code"] == 25000
+          assert evidence["version_name"] == f"0.25.0-wilds-adaptive.{sys.argv[2]}"
           PY
           (cd "$out" && sha256sum --check SHA256SUMS.txt)
       - name: Observe sustained offline Wilds ecology and touch

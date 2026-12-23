@@ -16,15 +16,21 @@ concurrency:
 
 jobs:
   intent:
-    # Permit the reviewed Frontier Expedition merge to create exactly its own tag.
+    # Only these exact reviewed main transitions can create their own tags.
     # Later main pushes never publish automatically. Explicit version tags remain supported.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == 'e59385f9230af89f57625d8bdbfc5cee3a1a7397')
+    if: >-
+      ${{ startsWith(github.ref, 'refs/tags/v') ||
+        (github.ref == 'refs/heads/main' &&
+         (github.event.before == 'e59385f9230af89f57625d8bdbfc5cee3a1a7397' ||
+          github.event.before == '3076317e9ffdc7fcdfd9a1fa2cca07b3e917ecc5')) }}
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - id: version
+        env:
+          PRIOR_COMMIT: ${{ github.event.before }}
         run: |
           version="$(python -c 'import tomllib; print(tomllib.loads(open("Cargo.toml", encoding="utf-8-sig").read())["package"]["version"])')"
           tag="v$version"
@@ -32,7 +38,11 @@ jobs:
             test "$GITHUB_REF_NAME" = "$tag"
           else
             test "$GITHUB_REF" = refs/heads/main
-            test "$tag" = v0.24.0
+            case "$PRIOR_COMMIT" in
+              e59385f9230af89f57625d8bdbfc5cee3a1a7397) test "$tag" = v0.24.0 ;;
+              3076317e9ffdc7fcdfd9a1fa2cca07b3e917ecc5) test "$tag" = v0.25.0 ;;
+              *) exit 1 ;;
+            esac
           fi
           test -s ".github/releases/$tag.md"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -181,9 +191,112 @@ jobs:
           path: aeterna-evidence-first-launch/
           if-no-files-found: error
 
+  android:
+    name: Package verified Adaptive Android ARM64
+    needs: intent
+    if: needs.intent.outputs.tag == 'v0.25.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RELEASE_TAG: ${{ needs.intent.outputs.tag }}
+      NOEMA_ANDROID_ABI: arm64-v8a
+      NOEMA_ANDROID_BUILD_TYPE: release
+      PRIOR_COMMIT: ${{ github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require the exact release candidate checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"
+            test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            test "$PRIOR_COMMIT" = 3076317e9ffdc7fcdfd9a1fa2cca07b3e917ecc5
+            test "$RELEASE_TAG" = v0.25.0
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install pinned Android toolchain
+        run: |
+          set -euo pipefail
+          sdk_root="$RUNNER_TEMP/noema-android-sdk"
+          mkdir -p "$sdk_root/cmdline-tools"
+          archive="$RUNNER_TEMP/noema-cmdline-tools.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$archive"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check
+          unzip -q "$archive" -d "$RUNNER_TEMP/noema-cli"
+          mv "$RUNNER_TEMP/noema-cli/cmdline-tools" "$sdk_root/cmdline-tools/latest"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses >/dev/null)
+          "$sdkmanager" --sdk_root="$sdk_root" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+            echo "ANDROID_NDK_HOME=$sdk_root/ndk/28.2.13676358"
+          } >> "$GITHUB_ENV"
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Build fresh Adaptive APK from the exact candidate
+        run: bash android/build-test.sh
+      - name: Independently qualify exact APK, certificate, and digest
+        run: |
+          set -euo pipefail
+          python scripts/test_verify_android_apk.py
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          revision="$(git rev-parse --short=8 HEAD)"
+          apk="NOEMA-${RELEASE_TAG#v}-Wilds-Android-arm64.apk"
+          mkdir -p android-release
+          verified=android/app/build/verified
+          (cd "$verified" && sha256sum --strict --check SHA256SUMS.txt)
+          cp "$verified/NOEMA-${RELEASE_TAG#v}-android-test-arm64.apk" "android-release/$apk"
+          "$tools/aapt2" dump badging "android-release/$apk" > "$RUNNER_TEMP/noema-release-badging"
+          if grep -Eq '^application-debuggable([[:space:]]|$)' "$RUNNER_TEMP/noema-release-badging"; then
+            echo 'Public Adaptive APK must be built with debuggable disabled.' >&2
+            exit 1
+          fi
+          python scripts/verify_android_apk.py "android-release/$apk" \
+            --package com.shamelesabyss.noema.android.wild.adaptive \
+            --apksigner "$tools/apksigner" --aapt2 "$tools/aapt2" --zipalign "$tools/zipalign" \
+            --capture-cert > android-release/android-apk-verification.json
+          python - "$revision" "$(git rev-parse HEAD)" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          receipt = Path("android-release/android-apk-verification.json")
+          proof = json.loads(receipt.read_bytes())
+          assert proof["version_code"] == 25000
+          assert proof["version_name"] == f'{os.environ["RELEASE_TAG"][1:]}-wilds-adaptive.{sys.argv[1]}'
+          assert proof["abi"] == "arm64-v8a" and proof["zip_alignment"] == 16384
+          assert proof["signer_identity"] == "captured-not-pinned"
+          proof.update(source_commit=sys.argv[2], release_tag=os.environ["RELEASE_TAG"],
+                       debuggable=False,
+                       signing_mode="CI test-key signing; no established upgrade identity")
+          receipt.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+          PY
+          (cd android-release && sha256sum -- "$apk" > "$apk.sha256" && sha256sum --strict --check "$apk.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tagged-adaptive-android-arm64
+          path: android-release/
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
-    needs: [intent, verify, extension-parity, build]
+    needs: [intent, verify, extension-parity, build, android]
+    if: >-
+      ${{ !cancelled() && needs.intent.result == 'success' && needs.verify.result == 'success'
+        && needs.extension-parity.result == 'success' && needs.build.result == 'success'
+        && (needs.intent.outputs.tag != 'v0.25.0' || needs.android.result == 'success') }}
     runs-on: ubuntu-latest
     concurrency:
       group: noema-publish-${{ needs.intent.outputs.tag }}
@@ -229,6 +342,35 @@ jobs:
         with:
           pattern: first-launch-*
           path: native-evidence
+      - uses: actions/download-artifact@v4
+        if: env.RELEASE_TAG == 'v0.25.0'
+        with:
+          name: tagged-adaptive-android-arm64
+          path: tagged-android
+      - name: Verify tagged Android artifact provenance before promotion
+        if: env.RELEASE_TAG == 'v0.25.0'
+        run: |
+          set -euo pipefail
+          apk="NOEMA-${RELEASE_TAG#v}-Wilds-Android-arm64.apk"
+          (cd tagged-android && sha256sum --strict --check "$apk.sha256")
+          python - "$apk" "$(git rev-parse HEAD)" <<'PY'
+          import hashlib, json, os, re, sys
+          from pathlib import Path
+          apk, commit = sys.argv[1:]
+          folder = Path("tagged-android")
+          p = json.loads((folder / "android-apk-verification.json").read_bytes())
+          assert p["apk"] == apk and p["source_commit"] == commit
+          assert p["release_tag"] == os.environ["RELEASE_TAG"]
+          assert p["package_id"] == "com.shamelesabyss.noema.android.wild.adaptive"
+          assert p["version_code"] == 25000
+          assert p["version_name"] == f'{os.environ["RELEASE_TAG"][1:]}-wilds-adaptive.{commit[:8]}'
+          assert p["signer_identity"] == "captured-not-pinned"
+          assert p["debuggable"] is False
+          assert re.fullmatch(r"[a-f0-9]{64}", p["signer_certificate_sha256"])
+          assert p["abi"] == "arm64-v8a" and p["zip_alignment"] == 16384
+          assert hashlib.sha256((folder / apk).read_bytes()).hexdigest() == p["sha256"]
+          PY
+          cp -- "tagged-android/$apk" "tagged-android/$apk.sha256" dist/
       - name: Verify and include the field kit in both desktop downloads
         run: |
           (cd dist && sha256sum --check *.sha256)
@@ -258,9 +400,19 @@ jobs:
                   for p in sorted(folder.iterdir()) if not p.name.endswith(".sha256")
               },
           }
+          if os.environ["RELEASE_TAG"] == "v0.25.0":
+              proof = json.loads(Path("../tagged-android/android-apk-verification.json").read_bytes())
+              manifest["android"] = proof
           Path("release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
           PY
-          sha256sum -- *.exe *.zip *.tar.gz release-manifest.json > SHA256SUMS.txt
+          payload=(*.exe *.zip *.tar.gz release-manifest.json)
+          if [ "$RELEASE_TAG" = v0.25.0 ]; then
+            apk="NOEMA-${RELEASE_TAG#v}-Wilds-Android-arm64.apk"
+            test -s "$apk"
+            test -s "$apk.sha256"
+            payload+=("$apk")
+          fi
+          sha256sum -- "${payload[@]}" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
       - name: Publish release with compiled binaries
         env:
@@ -282,13 +434,17 @@ jobs:
               -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq .object.sha)"
             test "$created" = "$GITHUB_SHA"
           fi
+          android=()
+          if [ "$tag" = v0.25.0 ]; then
+            android=("dist/NOEMA-${tag#v}-Wilds-Android-arm64.apk")
+          fi
           gh release create "$tag" --verify-tag \
             --repo "$GITHUB_REPOSITORY" \
             --title "$title" \
             --draft \
             --notes-file ".github/releases/${tag}.md" \
             dist/NOEMA-*.zip dist/NOEMA-*.exe dist/NOEMA-*.tar.gz dist/NOEMA-*.sha256 \
-            dist/SHA256SUMS.txt dist/release-manifest.json
+            "${android[@]}" dist/SHA256SUMS.txt dist/release-manifest.json
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*' --dir verified-upload
           for f in dist/*; do cmp "$f" "verified-upload/${f##*/}"; done
           if [ "$GITHUB_REF_TYPE" != tag ]; then

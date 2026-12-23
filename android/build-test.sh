@@ -13,8 +13,14 @@ out="$PWD/android/app/build/generated/noema-jni"
 revision="$(git rev-parse --short=8 HEAD)"
 NOEMA_ANDROID_REVISION="$revision" cargo ndk --target "$abi" --platform 26 --output-dir "$out" \
   --link-libcxx-shared build --locked --release --lib
-gradle -p android --no-daemon "-PnoemaAbi=$abi" "-PnoemaRevision=$revision" :app:assembleDebug
-apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
+kind="${NOEMA_ANDROID_BUILD_TYPE:-debug}"
+case "$kind" in
+  debug) task=:app:assembleDebug ;;
+  release) task=:app:assembleRelease ;;
+  *) echo "Unsupported Android build type: $kind" >&2; exit 2 ;;
+esac
+gradle -p android --no-daemon "-PnoemaAbi=$abi" "-PnoemaRevision=$revision" "$task"
+apk="$PWD/android/app/build/outputs/apk/$kind/app-$kind.apk"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 "$tools/zipalign" -c -P 16 -v 4 "$apk"
@@ -55,8 +61,8 @@ with zipfile.ZipFile(apk) as archive, TemporaryDirectory() as scratch:
         print(f"{name}: {machine}, LOAD alignment {alignment}")
 PY
 mkdir -p android/app/build/verified
-filename="NOEMA-0.24.0-android-test-${abi}.apk"
-if [[ "$abi" == "arm64-v8a" ]]; then filename="NOEMA-0.24.0-android-test-arm64.apk"; fi
+filename="NOEMA-0.25.0-android-test-${abi}.apk"
+if [[ "$abi" == "arm64-v8a" ]]; then filename="NOEMA-0.25.0-android-test-arm64.apk"; fi
 cp "$apk" "android/app/build/verified/$filename"
 (
     cd android/app/build/verified

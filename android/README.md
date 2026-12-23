@@ -19,7 +19,7 @@ The Wilds test uses its own app ID, `com.shamelesabyss.noema.android.wild.adapti
 so it installs alongside earlier Android tests without touching their
 data. Open **NOEMA Wilds Adaptive** from the launcher.
 
-This build uses a test-only debug certificate. A fresh CI runner can use a new
+The QA APK uses a test certificate. The release collection includes a non-debuggable Adaptive Android APK signed with a CI test certificate. A fresh CI runner can use a new
 certificate, so do not remove a working installation just to upgrade: a signed
 successor with the same test identity is required to preserve its local data.
 The Windows and Linux builds and release pipeline are not replaced.

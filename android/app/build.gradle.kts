@@ -15,9 +15,16 @@ android {
         applicationId = "com.shamelesabyss.noema.android.wild.adaptive"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24007
-        versionName = "0.24.0-wilds-adaptive.$noemaRevision"
+        versionCode = 25000
+        versionName = "0.25.0-wilds-adaptive.$noemaRevision"
         ndk { abiFilters += noemaAbi }
+    }
+
+    // A distributable test-key build, with Android debugging disabled.
+    // This does not promise a persistent Play/release signing identity.
+    buildTypes.named("release") {
+        isDebuggable = false
+        signingConfig = signingConfigs.getByName("debug")
     }
 
     sourceSets.named("main") {

@@ -111,7 +111,7 @@ for n in {1..25}; do
 done
 cat "$out/network-state.txt"
 [[ "$offline" == 3 ]]
-adb install -t android/app/build/verified/NOEMA-0.24.0-android-test-x86_64.apk
+adb install -t android/app/build/verified/NOEMA-0.25.0-android-test-x86_64.apk
 adb shell "run-as $pkg mkdir -p files"
 adb shell "run-as $pkg touch files/noema-native-smoke-enabled"
 printf '%s\n' "$smoke_seed" | adb shell -T "run-as $pkg sh -c 'cat > files/noema-native-smoke-seed'"
