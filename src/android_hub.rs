@@ -115,14 +115,14 @@ pub(crate) async fn run(files: PathBuf) {
     let mut digits = String::from("41");
     let mut editing = false;
     let mut status = String::new();
-    let mut held = None;
+    let mut gestures = crate::android_gestures::Gestures::default();
     let mut announce_hub = true;
     let mut library = crate::android_world_library::Library::default();
     let mut library_worlds: Option<Vec<crate::android_world_library::Entry>> = None;
     let mut last_viewport = None;
     loop {
-        crate::android_gestures::discard_android_touch_events();
         if let Some(worlds) = library_worlds.as_ref() {
+            crate::android_gestures::discard_android_touch_events();
             use crate::android_world_library::Action;
             let action = library.frame(worlds);
             next_frame().await;
@@ -148,7 +148,6 @@ pub(crate) async fn run(files: PathBuf) {
         clear_background(Color::from_rgba(12, 10, 26, 255));
         let (w, h) = (screen_width(), screen_height());
         if last_viewport != Some((w, h)) {
-            held = None;
             announce_hub = true;
             last_viewport = Some((w, h));
         }
@@ -183,7 +182,7 @@ pub(crate) async fn run(files: PathBuf) {
                     Choice::Erase => "Erase".into(),
                     _ => "Done".into(),
                 };
-                button(r, &label, held.is_some_and(|(_, held)| held == action));
+                button(r, &label, false);
                 choices.push((action, r));
             }
             draw_text(
@@ -217,39 +216,22 @@ pub(crate) async fn run(files: PathBuf) {
                 } else {
                     label.into()
                 };
-                button(r, &label, held.is_some_and(|(_, held)| held == action));
+                button(r, &label, false);
                 choices.push((action, r));
             }
             draw_text(&status, layout.x, layout.footer, 15. * scale, WHITE);
         }
         let dpi = screen_dpi_scale().max(1.);
-        let mut action = None;
-        for touch in touches() {
-            let point = touch.position / dpi;
-            match touch.phase {
-                TouchPhase::Started if held.is_none() => {
-                    held = choices
-                        .iter()
-                        .find(|(_, r)| r.contains(point))
-                        .map(|(which, _)| (touch.id, *which));
-                }
-                TouchPhase::Ended | TouchPhase::Cancelled => {
-                    if let Some((id, selected)) = held {
-                        if id == touch.id {
-                            held = None;
-                            if touch.phase == TouchPhase::Ended
-                                && choices
-                                    .iter()
-                                    .any(|(c, r)| *c == selected && r.contains(point))
-                            {
-                                action = Some(selected);
-                            }
-                        }
-                    }
-                }
-                _ => (),
-            }
-        }
+        let active = touches();
+        let tap = gestures.step_android(&active, vec2(w, h), dpi, true, |point| {
+            choices.iter().any(|(_, bounds)| bounds.contains(point))
+        });
+        let action = tap.tap.and_then(|point| {
+            choices
+                .iter()
+                .find(|(_, bounds)| bounds.contains(point))
+                .map(|(choice, _)| *choice)
+        });
         // Present this frame before handing its released touch to a new mode.
         next_frame().await;
         if announce_hub && !editing {

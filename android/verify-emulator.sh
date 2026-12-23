@@ -110,7 +110,9 @@ read -r _ x y < <(wait_for_marker hub-rendered)
 adb exec-out screencap -p > "$out/hub.png"
 read -r ox oy < <(adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r'; echo)
 [[ "$x" =~ ^[0-9]+$ && "$y" =~ ^[0-9]+$ && "$ox" =~ ^[0-9]+$ && "$oy" =~ ^[0-9]+$ ]]
-adb shell input swipe "$((x + ox))" "$((y + oy))" "$((x + ox))" "$((y + oy))" 120
+adb shell input motionevent DOWN "$((x + ox))" "$((y + oy))"
+sleep 0.25
+adb shell input motionevent UP "$((x + ox))" "$((y + oy))"
 read -r rendered cx cy distance < <(wait_for_marker aetherium-rendered | tee "$out/native-render.txt")
 [[ "$rendered" == aetherium-rendered && "$cx" =~ ^[0-9]+$ && "$cy" =~ ^[0-9]+$ && "$distance" =~ ^[0-9]+$ ]]
 adb exec-out screencap -p > "$out/aetherium.png"

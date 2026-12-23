@@ -239,13 +239,16 @@ mod tests {
                 .filter(|v| v[2] > 0.)
                 .count()
         };
-        assert!((0..32).any(|s| count(s) == 0));
-        assert!((0..32).any(|s| count(s) == 2));
-        let w = World::living(77);
+        assert_eq!([count(39), count(0), count(1)], [0, 1, 2]);
+        let w = World::living(1);
+        assert_eq!(w.lakes(), World::living(1).lakes());
         for [x, y, r, island] in w.lakes().into_iter().filter(|p| p[2] > 0.) {
             let shore = Vec2::new(x + (r + island) * 0.5, y);
             assert_eq!(w.region(shore), Region::River);
             assert!(w.water_ratio(shore) < 1.);
+            if island > 0. && (y - w.river(x)).abs() >= w.river_width(x) {
+                assert!(w.water_ratio(Vec2::new(x, y)) >= 1.);
+            }
         }
     }
 
