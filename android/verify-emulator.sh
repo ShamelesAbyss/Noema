@@ -55,18 +55,30 @@ if [[ "$powered" != 1 ]]; then
   exit 1
 fi
 adb shell input keyevent 82
-# Scope: the hosted emulator, never the user's phone. Keep ADB on the host
-# while the emulated app runs with both virtual network radios disabled.
+# Scope: the hosted emulator, never the user's phone. ADB uses the host
+# transport. Isolate the guest with airplane mode and explicitly disable
+# Wi-Fi (which can normally be allowed even in airplane mode) and data.
+adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 adb shell svc data disable
-for n in {1..20}; do
-  wifi="$(adb shell settings get global wifi_on | tr -d '\r')"
-  mobile="$(adb shell settings get global mobile_data | tr -d '\r')"
-  [[ "$wifi" == 0 && "$mobile" == 0 ]] && break
+verify_guest_offline() {
+  local mode default_network
+  mode="$(timeout 6 adb shell settings get global airplane_mode_on | tr -d '\r')"
+  default_network="$(timeout 6 adb shell dumpsys connectivity |
+    tr -d '\r' | sed -nE 's/^[[:space:]]*Active default network:[[:space:]]*(.*)$/\1/p' | head -n 1)"
+  printf 'airplane_mode=%s active_default_network=%s\n' "$mode" "${default_network:-unreported}"
+  [[ "$mode" == 1 && "$default_network" =~ ^(none|null)$ ]]
+}
+offline=0
+for n in {1..25}; do
+  if verify_guest_offline > "$out/network-state.txt"; then
+    offline=1
+    break
+  fi
   sleep 1
 done
-printf 'wifi_on=%s mobile_data=%s\n' "$wifi" "$mobile" | tee "$out/network-state.txt"
-[[ "$wifi" == 0 && "$mobile" == 0 ]]
+cat "$out/network-state.txt"
+[[ "$offline" == 1 ]]
 adb install -t android/app/build/verified/NOEMA-0.24.0-android-test-x86_64.apk
 adb shell "run-as $pkg mkdir -p files"
 adb shell "run-as $pkg touch files/noema-native-smoke-enabled"
@@ -202,6 +214,8 @@ if [[ "$failed" == 0 && -s "$out/wilds-early.json" ]]; then
   echo "Observed at least 162 simulated seconds: $reached. Phone frame cadence and audible sound unmeasured." \
     | tee "$out/wilds-soak-scope.txt"
 fi
+# Ensure the real runtime observation did not silently return online.
+verify_guest_offline | tee "$out/network-state-after.txt"
 adb shell pidof "$pkg" | grep -E '[0-9]+'
 python3 - "$out" <<'PY'
 import pathlib, sys
