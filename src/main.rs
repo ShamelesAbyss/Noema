@@ -3178,15 +3178,15 @@ async fn run_application(
                 if let Some(gesture) = touch_frame.gesture {
                     specimen_view.1 = (specimen_view.1 * gesture.zoom).clamp(1., 4.);
                     specimen_view.2 =
-                        (specimen_view.2 + gesture.pan).clamp(-vec2(sw, sh), vec2(sw, sh));
+                        (specimen_view.2 + gesture.pan).clamp(-Vec2::new(sw, sh), Vec2::new(sw, sh));
                     if specimen_view.1 <= 1.001 {
                         specimen_view.2 = Vec2::ZERO;
                     }
                 }
                 android_panels::inspect(
                     focal,
-                    vec2(sw, sh),
-                    get_time() as f32,
+                    Vec2::new(sw, sh),
+                    macroquad::time::get_time() as f32,
                     specimen_view.1,
                     specimen_view.2,
                 );
@@ -3202,7 +3202,7 @@ async fn run_application(
         }
         if show_settings {
             #[cfg(target_os = "android")]
-            android_panels::settings(&audio, &settings, vec2(sw, sh));
+            android_panels::settings(&audio, &settings, Vec2::new(sw, sh));
             #[cfg(not(target_os = "android"))]
             {
                 crate::render::draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
