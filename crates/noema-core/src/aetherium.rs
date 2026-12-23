@@ -39,6 +39,9 @@ pub struct World {
     pub seed: u64,
     pub offset: Vec2,
     pub phase: f32,
+    channel: [f32; 4],
+    width: [f32; 2],
+    landmarks: [Vec2; 4],
 }
 impl World {
     pub fn new(seed: u64) -> Self {
@@ -47,24 +50,60 @@ impl World {
             seed,
             offset: Vec2::new(r.range_f32(-270., 270.), r.range_f32(-270., 270.)),
             phase: r.range_f32(0., std::f32::consts::TAU),
+            channel: [420., 0.00115, 135., 0.0031],
+            width: [138., 58.],
+            landmarks: [
+                Vec2::new(-1410., -1140.),
+                Vec2::new(-1060., 1130.),
+                Vec2::new(1320., 1240.),
+                Vec2::new(1450., -1100.),
+            ],
         }
     }
+    /// Seeded geography for new Living ecosystems. Classic Aetherium keeps its map.
+    pub fn living(seed: u64) -> Self {
+        let mut world = Self::new(seed);
+        let mut rng = SplitMix64::new(seed ^ 0x4c49_5649_4e47_4745);
+        world.channel = [
+            rng.range_f32(220., 575.),
+            rng.range_f32(0.0008, 0.00155),
+            rng.range_f32(54., 185.),
+            rng.range_f32(0.0025, 0.0042),
+        ];
+        world.width = [rng.range_f32(72., 220.), rng.range_f32(26., 109.)];
+        for landmark in &mut world.landmarks {
+            *landmark =
+                *landmark + Vec2::new(rng.range_f32(-420., 420.), rng.range_f32(-310., 310.));
+        }
+        world
+    }
+
+    /// The terrain shader uses these same coefficients as locomotion.
+    pub fn channel_profile(self) -> ([f32; 4], [f32; 2]) {
+        (self.channel, self.width)
+    }
+
+    pub fn habitat_anchors(self) -> [Vec2; 4] {
+        self.landmarks
+    }
+
     pub fn river(self, x: f32) -> f32 {
         let t = x - self.offset.x;
-        self.offset.y + 420. * (t * 0.00115 + self.phase).sin() + 135. * (t * 0.0031).sin()
+        let [wide, long, tight, short] = self.channel;
+        self.offset.y + wide * (t * long + self.phase).sin() + tight * (t * short).sin()
     }
     pub fn river_width(self, x: f32) -> f32 {
-        138. + 58. * (x * 0.0021 + self.phase).cos().powi(2)
+        self.width[0] + self.width[1] * (x * 0.0021 + self.phase).cos().powi(2)
     }
     pub fn landmark(self, region: Region) -> Vec2 {
-        let p = match region {
-            Region::Forest => Vec2::new(-1410., -1140.),
-            Region::Grove => Vec2::new(-1060., 1130.),
-            Region::Expanse => Vec2::new(1320., 1240.),
-            Region::Cathedral => Vec2::new(1450., -1100.),
+        let ix = match region {
+            Region::Forest => 0,
+            Region::Grove => 1,
+            Region::Expanse => 2,
+            Region::Cathedral => 3,
             Region::River => return Vec2::new(self.offset.x, self.river(self.offset.x)),
         };
-        p + self.offset
+        self.landmarks[ix] + self.offset
     }
     pub fn region(self, p: Vec2) -> Region {
         if (p.y - self.river(p.x)).abs() < self.river_width(p.x) {
@@ -92,7 +131,9 @@ impl World {
             return Vec2::ZERO;
         }
         let x = p.x - self.offset.x;
-        let derivative = 0.483 * (x * 0.00115 + self.phase).cos() + 0.4185 * (x * 0.0031).cos();
+        let [wide, long, tight, short] = self.channel;
+        let derivative =
+            wide * long * (x * long + self.phase).cos() + tight * short * (x * short).cos();
         let center = (p.y - self.river(p.x)).abs() / self.river_width(p.x);
         let wet = (1. - center).clamp(0., 1.);
         let strength = (21. + 6. * (seconds.rem_euclid(60.) * (std::f32::consts::TAU / 60.)).sin())
@@ -110,6 +151,34 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn living_map_changes_topology_parameters_and_keeps_real_water_flow() {
+        let base = World::new(41);
+        let living = World::living(41);
+        let other = World::living(771);
+        assert_ne!(base.habitat_anchors(), living.habitat_anchors());
+        assert_ne!(living.habitat_anchors(), other.habitat_anchors());
+        assert_ne!(living.channel_profile(), other.channel_profile());
+        assert_eq!(
+            living.channel_profile(),
+            World::living(41).channel_profile()
+        );
+        for seed in 0..32 {
+            let world = World::living(seed);
+            for x in [-3000_f32, -900., 0., 1000., 3000.] {
+                let y = world.river(x);
+                let actual = world.flow(Vec2::new(x, y), 9.);
+                let slope = (world.river(x + 2.) - world.river(x - 2.)) / 4.;
+                assert_eq!(world.region(Vec2::new(x, y)), Region::River);
+                assert!((actual.y / actual.x - slope).abs() < 0.001);
+                assert_eq!(
+                    world.flow(Vec2::new(x, y + world.river_width(x) + 2.), 9.),
+                    Vec2::ZERO
+                );
+            }
+        }
+    }
+
     #[test]
     fn seeded_landmarks_and_connected_water() {
         let w = World::new(DEFAULT_SEED);

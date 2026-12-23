@@ -19,15 +19,16 @@ struct Echo {
 pub(crate) struct WatchDisplay {
     echoes: [Option<Echo>; MAX_ECHOES],
     next_echo: usize,
-    caption: Option<(&'static str, f32)>,
+    caption: Option<(String, f32)>,
 }
 
 impl WatchDisplay {
-    pub(crate) fn observe(
+    pub(crate) fn observe<'a>(
         &mut self,
         dt: f32,
         events: &[Event],
         actor_position: impl Fn(u64) -> Option<Vec2>,
+        actor_name: impl Fn(u64) -> Option<&'a str>,
     ) {
         let dt = if dt.is_finite() {
             dt.clamp(0., 0.1)
@@ -50,8 +51,13 @@ impl WatchDisplay {
         }
         for event in events.iter().filter(|event| event.at.is_finite()) {
             let actor = actor_position(event.actor).filter(|p| p.is_finite());
+            let name = actor_name(event.actor);
             let (from, to, caption) = match event.kind {
-                EventKind::Fed => (event.at, None, "A creature fed at a glowbed"),
+                EventKind::Fed => (
+                    event.at,
+                    None,
+                    format!("{} fed at a glowbed", name.unwrap_or("A creature")),
+                ),
                 EventKind::Chorus => {
                     let other = event
                         .peer
@@ -60,7 +66,10 @@ impl WatchDisplay {
                     (
                         actor.unwrap_or(event.at),
                         other,
-                        "Two creatures exchanged a call",
+                        match (name, event.peer.and_then(&actor_name)) {
+                            (Some(a), Some(b)) => format!("{a} called to {b}"),
+                            _ => "Two creatures exchanged a call".into(),
+                        },
                     )
                 }
             };
@@ -75,8 +84,8 @@ impl WatchDisplay {
         }
     }
 
-    pub(crate) fn latest(&self) -> Option<&'static str> {
-        self.caption.map(|(text, _)| text)
+    pub(crate) fn latest(&self) -> Option<&str> {
+        self.caption.as_ref().map(|(text, _)| text.as_str())
     }
 
     pub(crate) fn draw_world(&self, view: View, sites: &[SiteState], time: f32) {
@@ -208,15 +217,18 @@ mod tests {
             peer: Some(99),
         };
         for _ in 0..12 {
-            view.observe(0., std::slice::from_ref(&event), |id| {
-                (id == 12).then_some(Vec2::ONE)
-            });
+            view.observe(
+                0.,
+                std::slice::from_ref(&event),
+                |id| (id == 12).then_some(Vec2::ONE),
+                |_| None,
+            );
         }
         assert_eq!(view.echoes.iter().flatten().count(), MAX_ECHOES);
         assert!(view.echoes.iter().flatten().all(|echo| echo.to.is_none()));
         assert_eq!(view.latest(), Some("Two creatures exchanged a call"));
         for _ in 0..80 {
-            view.observe(0.1, &[], |_| None);
+            view.observe(0.1, &[], |_| None, |_| None);
         }
         assert_eq!(view.latest(), None);
         assert!(view.echoes.iter().all(Option::is_none));
@@ -231,11 +243,21 @@ mod tests {
             actor: 1,
             peer: Some(2),
         };
-        view.observe(0., &[event], |id| match id {
-            1 => Some(vec2(-8., 0.)),
-            2 => Some(vec2(8., 0.)),
-            _ => None,
-        });
+        view.observe(
+            0.,
+            &[event],
+            |id| match id {
+                1 => Some(vec2(-8., 0.)),
+                2 => Some(vec2(8., 0.)),
+                _ => None,
+            },
+            |id| match id {
+                1 => Some("Mica"),
+                2 => Some("Rill"),
+                _ => None,
+            },
+        );
+        assert_eq!(view.latest(), Some("Mica called to Rill"));
         let echo = view.echoes[0].unwrap();
         assert_eq!(echo.from, vec2(-8., 0.));
         assert_eq!(echo.to, Some(vec2(8., 0.)));

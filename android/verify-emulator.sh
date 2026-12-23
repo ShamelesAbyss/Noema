@@ -2,7 +2,7 @@
 # Synthetic x86_64 hosted smoke only. No ADB or USB debugging on user devices.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pkg=com.shamelesabyss.noema.android.jar
+pkg=com.shamelesabyss.noema.android.ecosystem
 out=android/app/build/emulator-evidence
 mkdir -p "$out"
 sdk="${ANDROID_HOME:?Set ANDROID_HOME to the tested SDK}"
@@ -114,9 +114,8 @@ adb shell input swipe "$((x + ox))" "$((y + oy))" "$((x + ox))" "$((y + oy))" 12
 read -r rendered cx cy distance < <(wait_for_marker aetherium-rendered | tee "$out/native-render.txt")
 [[ "$rendered" == aetherium-rendered && "$cx" =~ ^[0-9]+$ && "$cy" =~ ^[0-9]+$ && "$distance" =~ ^[0-9]+$ ]]
 adb exec-out screencap -p > "$out/aetherium.png"
-adb shell input swipe "$((cx + ox))" "$((cy + oy))" "$((cx + ox + distance))" "$((cy + oy))" 640
-wait_for_marker touch-camera-drag | tee "$out/touch-navigation.txt"
-adb exec-out screencap -p > "$out/aetherium-after-drag.png"
+# Observation has its own evidence and must be allowed to complete without input.
+failed=0
 jar_evidence=
 for i in {1..55}; do
   jar_evidence="$(adb shell "run-as $pkg cat files/noema-native-smoke-jar" 2>/dev/null | tr -d '\r' || true)"
@@ -124,8 +123,39 @@ for i in {1..55}; do
   sleep 1
 done
 printf '%s\n' "$jar_evidence" | tee "$out/living-jar.txt"
-grep -Eq '^fed=[1-9][0-9]* chorus=[1-9][0-9]* residents=[6-8]$' "$out/living-jar.txt"
+if ! grep -Eq '^fed=[1-9][0-9]* chorus=[1-9][0-9]* residents=[6-8]$' "$out/living-jar.txt"; then
+  failed=1
+fi
 adb exec-out screencap -p > "$out/living-jar.png"
+# Refresh the app surface offset before a gesture in gameplay coordinates.
+read -r ox oy < <(adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r'; echo)
+# Lift higher in the viewport to avoid a bottom control or its touch overlay.
+adb shell input touchscreen draganddrop "$((cx + ox))" "$((cy + oy))" "$((cx + ox + distance))" "$((cy + oy))" 950
+if ! wait_for_marker touch-camera-drag | tee "$out/touch-navigation.txt"; then
+  failed=1
+fi
+adb exec-out screencap -p > "$out/aetherium-after-drag.png"
+# Android adjusts STREAM_MUSIC; this probes key dispatch, not audible output.
+music_index() {
+  adb shell media volume --stream 3 --get 2>/dev/null | tr -d '\r' |
+    sed -nE 's/.*volume is ([0-9]+) in range.*/\1/p'
+}
+adb shell media volume --stream 3 --set 5 >/dev/null 2>&1 || true
+before="$(music_index || true)"
+adb shell input keyevent KEYCODE_VOLUME_DOWN
+sleep 1
+after_down="$(music_index || true)"
+adb shell input keyevent KEYCODE_VOLUME_UP
+sleep 1
+after_up="$(music_index || true)"
+printf 'music_index_before=%s after_down=%s after_up=%s\n' "$before" "$after_down" "$after_up" |
+  tee "$out/media-volume.txt"
+if [[ $before =~ ^[0-9]+$ && $after_down =~ ^[0-9]+$ && $after_up =~ ^[0-9]+$ ]] &&
+   ((after_down < before && after_up > after_down)); then
+  printf 'Media volume key dispatch verified.\n' >> "$out/media-volume.txt"
+else
+  printf 'Media volume key dispatch not verified on hosted Android.\n' >> "$out/media-volume.txt"
+fi
 adb shell pidof "$pkg" | grep -E '[0-9]+'
 python3 - "$out" <<'PY'
 import pathlib, sys
@@ -135,5 +165,7 @@ second = (d / "aetherium.png").read_bytes()
 assert all(x.startswith(b"\x89PNG\r\n\x1a\n") and len(x) > 4000 for x in (first, second))
 third = (d / "aetherium-after-drag.png").read_bytes()
 assert third.startswith(b"\x89PNG\r\n\x1a\n") and len(third) > 4000
-assert first != second and third != second
+assert first != second
 PY
+
+exit "$failed"

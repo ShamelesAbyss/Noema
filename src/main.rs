@@ -2,6 +2,8 @@ mod aeterna;
 mod aeterna_audio;
 mod aetherium;
 mod aftertones;
+#[cfg(target_os = "android")]
+mod android_panels;
 mod audio;
 mod chart;
 mod chorus_study;
@@ -16,6 +18,8 @@ mod frontier_resident_art;
 mod frontier_sound;
 mod grove_nursery;
 mod individual;
+#[cfg(target_os = "android")]
+mod inspection_closeup;
 mod lexicon;
 mod live_frame_study;
 mod marginalia;
@@ -34,6 +38,8 @@ mod thresholds;
 mod trail;
 mod visual;
 mod voiceprint;
+#[cfg(any(target_os = "android", test))]
+mod watch_archive;
 mod wayfinder;
 mod web;
 mod witness;
@@ -57,8 +63,7 @@ use persistence::{
     copy_to_clipboard, read_from_clipboard, unix_timestamp_now, PersistenceStore, SavedCollection,
 };
 use render::{
-    draw_crawler_view, draw_gallery_overlay, draw_inspection_overlay, draw_lineage_overlay,
-    draw_settings_overlay, quality_preset_names_used,
+    draw_crawler_view, draw_gallery_overlay, draw_lineage_overlay, quality_preset_names_used,
 };
 use web::{open_url_in_browser, KnowledgeWeb};
 
@@ -777,7 +782,7 @@ async fn run_application(
                 let offset = Vec2::new(-120.0 + i as f32 * 140.0, -110.0 + (i % 2) as f32 * 70.0);
                 let start = jar_seed.map_or(offset, |seed| {
                     aetherium::watch_session::perching_spot(
-                        noema_core::aetherium::World::new(seed),
+                        noema_core::aetherium::World::living(seed),
                         i,
                     )
                 });
@@ -785,7 +790,7 @@ async fn run_application(
             })
             .collect()
     } else if let Some(seed) = jar_seed {
-        aetherium::watch_session::population(noema_core::aetherium::World::new(seed))
+        aetherium::watch_session::population(noema_core::aetherium::World::living(seed))
     } else if capture_demo_dir.is_some() {
         vec![
             Crawler::from_catalog_id(7, Vec2::new(-120.0, -130.0)),
@@ -862,7 +867,11 @@ async fn run_application(
     if let Some(seed) = jar_seed {
         world_memory.seed = seed;
     }
-    let aetherium = noema_core::aetherium::World::new(world_memory.seed);
+    let aetherium = if living_jar {
+        noema_core::aetherium::World::living(world_memory.seed)
+    } else {
+        noema_core::aetherium::World::new(world_memory.seed)
+    };
     let mut watch = living_jar.then(|| {
         use aetherium::watch_ecology::WatchEcology;
         navigation.center_observation(aetherium::watch_session::home(aetherium));
@@ -886,6 +895,8 @@ async fn run_application(
     let mut modal = ModalInput::None;
     let mut modal_buffer = String::new();
     let mut show_inspector = false;
+    #[cfg(target_os = "android")]
+    let mut specimen_view = (0_u64, 1_f32, Vec2::ZERO);
     let mut turn_floor = noema_core::turn_floor::TurnFloor::default();
     let mut chorus = aetherium::chorus::Chorus::default();
     let mut show_sound_scope = false;
@@ -926,8 +937,9 @@ async fn run_application(
             use android_controls::Mode;
             let mode = if modal != ModalInput::None {
                 Mode::Text
-            } else if memory_room.is_some() || scope.is_some() || thresholds.is_some() || show_chart
-            {
+            } else if show_chart {
+                Mode::Chart
+            } else if memory_room.is_some() || scope.is_some() || thresholds.is_some() {
                 Mode::BackOnly
             } else if garden.is_some() {
                 Mode::Garden
@@ -1238,6 +1250,10 @@ async fn run_application(
             if allow_directory_input {
                 destination = directory.input(viewport, scale);
             }
+            #[cfg(target_os = "android")]
+            if let Some(tap) = touch_frame.world_tap {
+                destination = thresholds::Directory::tapped(viewport, tap / scale);
+            }
             if destination.is_none() {
                 directory.draw(viewport, current_place);
                 #[cfg(target_os = "android")]
@@ -1306,7 +1322,8 @@ async fn run_application(
             next_frame().await;
             continue;
         }
-        if capture_demo_dir.is_none()
+        if !cfg!(target_os = "android")
+            && capture_demo_dir.is_none()
             && modal == ModalInput::None
             && scope.is_none()
             && !show_chart
@@ -2189,7 +2206,7 @@ async fn run_application(
             let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             navigation.wheel(raw_wheel, ctrl, mouse_screen, Vec2::new(sw, sh));
             #[cfg(target_os = "android")]
-            if let Some(gesture) = touch_frame.gesture {
+            if let Some(gesture) = touch_frame.gesture.filter(|_| !show_inspector) {
                 navigation.touch_camera(
                     gesture.pan,
                     gesture.zoom,
@@ -2205,9 +2222,10 @@ async fn run_application(
         }
         navigation.update(dt, web.scroll_limit_y, crawlers[focal_idx].head_pos());
         #[cfg(target_os = "android")]
-        if touch_frame
-            .gesture
-            .is_some_and(|g| g.pan != Vec2::ZERO && g.zoom == 1.)
+        if !show_inspector
+            && touch_frame
+                .gesture
+                .is_some_and(|g| g.pan != Vec2::ZERO && g.zoom == 1.)
             && navigation.position.distance(camera_before_input) > 0.5
         {
             crate::android_host::smoke_mark(&format!(
@@ -2370,10 +2388,18 @@ async fn run_application(
             for (slot, &(id, position)) in actors.iter_mut().zip(positions) {
                 *slot = ActorSample { id, position };
             }
-            ecology.tick(dt, &actors[..positions.len()]);
-            watch_display.observe(dt, ecology.events(), |id| {
-                positions.iter().find(|x| x.0 == id).map(|x| x.1)
-            });
+            aetherium::watch_session::observe(ecology, dt, &actors[..positions.len()], &crawlers);
+            watch_display.observe(
+                dt,
+                ecology.events(),
+                |id| positions.iter().find(|x| x.0 == id).map(|x| x.1),
+                |id| {
+                    crawlers
+                        .iter()
+                        .find(|c| c.voice_id() == id)
+                        .map(Crawler::display_name)
+                },
+            );
             for event in ecology.events() {
                 aetherium::watch_session::sound(
                     event,
@@ -2381,6 +2407,7 @@ async fn run_application(
                     &audio,
                     cam_target,
                     camera_half_w,
+                    (aetherium, &shelters),
                 );
                 #[cfg(target_os = "android")]
                 if watch_proof != [u32::MAX; 2] {
@@ -2856,13 +2883,12 @@ async fn run_application(
         let view = visual::View::camera(&camera, sw, sh);
         if world_mode {
             if let Some(t) = &terrain {
-                t.draw(
-                    aetherium,
-                    &shelters,
-                    view,
-                    world_memory.clock,
-                    settings.quality != persistence::QualityPreset::Low,
-                );
+                let detailed = settings.quality != persistence::QualityPreset::Low;
+                if living_jar {
+                    t.draw_living(aetherium, &shelters, view, world_memory.clock, detailed);
+                } else {
+                    t.draw(aetherium, &shelters, view, world_memory.clock, detailed);
+                }
             }
         } else {
             draw_current(habitat, habitat_time, Some(view));
@@ -2941,7 +2967,13 @@ async fn run_application(
             && !show_lineage
             && modal == ModalInput::None
         {
-            aetherium::watch_session::hud(sw, sh, crawlers.len(), watch_display.latest());
+            aetherium::watch_session::hud(
+                sw,
+                sh,
+                crawlers.len(),
+                aetherium::region(aetherium, cam_target),
+                watch_display.latest(),
+            );
         }
         if world_mode && !living_jar && !settings.minimal_hud {
             aetherium::hud(aetherium, cam_target, world_memory.clock, sw);
@@ -2967,7 +2999,8 @@ async fn run_application(
                 forest.card(Vec2::new(sw, sh), &world_memory, Some(focal.individual_id));
             }
         }
-        if world_mode
+        if !cfg!(target_os = "android")
+            && world_mode
             && !living_jar
             && !settings.minimal_hud
             && !show_world_map
@@ -3137,7 +3170,29 @@ async fn run_application(
         }
 
         if show_inspector {
-            draw_inspection_overlay(focal, sw, sh);
+            #[cfg(target_os = "android")]
+            {
+                if specimen_view.0 != focal.voice_id() {
+                    specimen_view = (focal.voice_id(), 1., Vec2::ZERO);
+                }
+                if let Some(gesture) = touch_frame.gesture {
+                    specimen_view.1 = (specimen_view.1 * gesture.zoom).clamp(1., 4.);
+                    specimen_view.2 =
+                        (specimen_view.2 + gesture.pan).clamp(-vec2(sw, sh), vec2(sw, sh));
+                    if specimen_view.1 <= 1.001 {
+                        specimen_view.2 = Vec2::ZERO;
+                    }
+                }
+                android_panels::inspect(
+                    focal,
+                    vec2(sw, sh),
+                    get_time() as f32,
+                    specimen_view.1,
+                    specimen_view.2,
+                );
+            }
+            #[cfg(not(target_os = "android"))]
+            crate::render::draw_inspection_overlay(focal, sw, sh);
         }
         if show_gallery {
             draw_gallery_overlay(&collection, &crawlers, focal_idx, sw, sh);
@@ -3146,8 +3201,13 @@ async fn run_application(
             draw_lineage_overlay(focal, &collection, &crawlers, sw, sh);
         }
         if show_settings {
-            draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
-            draw_audio_controls(&audio, Vec2::new(sw, sh));
+            #[cfg(target_os = "android")]
+            android_panels::settings(&audio, &settings, vec2(sw, sh));
+            #[cfg(not(target_os = "android"))]
+            {
+                crate::render::draw_settings_overlay(&settings, (pr, pg, pb), sw, sh);
+                draw_audio_controls(&audio, Vec2::new(sw, sh));
+            }
         }
 
         if show_chart {
@@ -3469,6 +3529,7 @@ fn draw_current(habitat: Habitat, time: f32, view: Option<visual::View>) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn draw_audio_controls(audio: &SoundEngine, viewport: Vec2) {
     let width = (viewport.x - 20.0).clamp(1.0, 700.0);
     let x = (viewport.x - width) * 0.5;

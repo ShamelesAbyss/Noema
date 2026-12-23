@@ -6,6 +6,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Jar,
+    ResumeJar,
     Aetherium,
     Nursery,
     Seed,
@@ -38,15 +39,15 @@ impl HubLayout {
         let scale = (w.min(h) / 400.).clamp(0.75, 1.8);
         let panel = (w - 24. * scale).clamp(1., 680.);
         let x = (w - panel) * 0.5;
-        let compact = h < 535. * scale;
-        let columns = if editing {
+        let compact = h < 710. * scale;
+        let columns = if editing || (w >= 520. && h < 425. * scale) {
             3
         } else if compact || panel >= 500. {
             2
         } else {
             1
         };
-        let count: usize = if editing { 12 } else { 8 };
+        let count: usize = if editing { 12 } else { 9 };
         let rows = count.div_ceil(columns) as f32;
         let gap = (if compact { 5. } else { 7. }) * scale;
         let header = (if compact { 62. } else { 86. }) * scale;
@@ -167,7 +168,8 @@ pub(crate) async fn run(files: PathBuf) {
         } else {
             use Choice::*;
             for (i, (action, label)) in [
-                (Jar, "Watch Living Jar"),
+                (Jar, "Hatch New Ecosystem"),
+                (ResumeJar, "Resume Last Ecosystem"),
                 (Aetherium, "Enter Aetherium"),
                 (Nursery, "Grove nursery"),
                 (Seed, "World seed"),
@@ -231,15 +233,21 @@ pub(crate) async fn run(files: PathBuf) {
         }
         let Some(action) = action else { continue };
         match action {
-            Choice::Jar => {
-                let Ok(seed) = digits.parse::<u64>() else {
-                    status = "Choose a seed between 0 and 2^64 - 1.".into();
-                    continue;
+            Choice::Jar | Choice::ResumeJar => {
+                let result = if action == Choice::Jar {
+                    crate::watch_archive::hatch(&files)
+                } else {
+                    crate::watch_archive::resume(&files)
                 };
-                let base = files.join(format!("living-jar-{seed}"));
-                match crate::aetherium::watch_session::isolated_root(&base, seed) {
-                    Ok(root) => crate::run_application(None, Some((root, seed))).await,
-                    Err(_) => status = "Could not open separate Living Jar storage.".into(),
+                match result {
+                    Ok(jar) => {
+                        status.clear();
+                        crate::run_application(None, Some(jar)).await;
+                    }
+                    Err(_) if action == Choice::Jar => {
+                        status = "Could not hatch a new ecosystem.".into();
+                    }
+                    Err(_) => status = "No saved ecosystem yet. Hatch one first.".into(),
                 }
                 announce_hub = true;
             }
@@ -316,7 +324,7 @@ mod tests {
             (700., 880.),
             (900., 704.),
         ] {
-            for (editing, count) in [(false, 7), (true, 12)] {
+            for (editing, count) in [(false, 9), (true, 12)] {
                 let layout = HubLayout::new(width, height, editing);
                 let buttons: Vec<_> = (0..count).map(|i| layout.slot(i)).collect();
                 assert!(

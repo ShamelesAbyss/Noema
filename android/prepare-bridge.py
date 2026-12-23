@@ -42,6 +42,18 @@ def main():
     source = exact(source, "LIBRARY_NAME", "noema_android")
     source = exact(
         source,
+        "    public boolean onKey(View v, int keyCode, KeyEvent event) {",
+        """    public boolean onKey(View v, int keyCode, KeyEvent event) {
+        // Leave hardware volume keys to Activity/PhoneWindow and the system panel.
+        // Miniquad otherwise consumes every key, including volume keys.
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE) {
+            return false;
+        }""",
+    )
+    source = exact(
+        source,
         "        QuadNative.surfaceOnSurfaceChanged(surface, width, height);",
         """        QuadNative.surfaceOnSurfaceChanged(surface, width, height);
         java.io.File files = getContext().getFilesDir();
@@ -144,6 +156,7 @@ def main():
     source = exact(
         source, "        this.requestWindowFeature(Window.FEATURE_NO_TITLE);",
         """        this.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         java.io.File files = getFilesDir();
         noemaReady = files != null && configureNative(files.getAbsolutePath());
         if (!noemaReady) {

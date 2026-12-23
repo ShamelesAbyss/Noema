@@ -4,6 +4,11 @@
 //! This model only proposes destinations and reports actual close-range events.
 
 use macroquad::prelude::Vec2;
+use noema_core::{
+    behavior::{Intent as BrainIntent, Opportunity},
+    temperament::{Choice as BrainChoice, TinyBrain},
+    Genome, PersonalityVector,
+};
 
 const MAX_ACTORS: usize = 8;
 const MAX_SITES: usize = 12;
@@ -37,6 +42,7 @@ pub(crate) enum IntentKind {
     Forage,
     Gather,
     Wander,
+    Rest,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,7 +65,22 @@ pub(crate) struct Event {
     pub(crate) peer: Option<u64>,
 }
 
+#[derive(Clone, Debug)]
+struct Circuit {
+    // Real NOEMA TinyBrain coefficients come from inherited anatomy genes.
+    brain: TinyBrain,
+    seed: u64,
+    generation: u32,
+    personality: PersonalityVector,
+}
+
 #[derive(Clone, Copy, Debug)]
+struct Friendship {
+    peer: u64,
+    companionship: f32,
+}
+
+#[derive(Clone, Debug)]
 struct Actor {
     id: u64,
     position: Vec2,
@@ -70,6 +91,11 @@ struct Actor {
     decision_in: f32,
     decision: u32,
     intent: Option<Intent>,
+    brain_intent: BrainIntent,
+    circuit: Option<Circuit>,
+    active_seconds: f64,
+    remembered_food: Option<Vec2>,
+    friendships: [Option<Friendship>; 3],
 }
 
 impl Actor {
@@ -84,11 +110,70 @@ impl Actor {
             decision_in: 0.,
             decision: 0,
             intent: None,
+            brain_intent: BrainIntent::Drift,
+            circuit: None,
+            active_seconds: 0.0,
+            remembered_food: None,
+            friendships: [None; 3],
+        }
+    }
+
+    fn sync_circuit(&mut self, genome: &Genome, personality: PersonalityVector) {
+        if let Some(circuit) = &mut self.circuit {
+            if (circuit.seed, circuit.generation) == (genome.seed, genome.generation) {
+                circuit.personality = personality;
+                return;
+            }
+        }
+        self.circuit = Some(Circuit {
+            brain: TinyBrain::from_genome(genome),
+            seed: genome.seed,
+            generation: genome.generation,
+            personality,
+        });
+        self.decision_in = 0.;
+    }
+
+    fn affinity(&self, peer: u64) -> f32 {
+        self.friendships
+            .iter()
+            .flatten()
+            .find(|old| old.peer == peer)
+            .map_or(0., |old| old.companionship)
+    }
+
+    fn answered(&mut self, peer: u64) {
+        if let Some(old) = self
+            .friendships
+            .iter_mut()
+            .flatten()
+            .find(|old| old.peer == peer)
+        {
+            old.companionship = (old.companionship + 0.28).min(1.);
+            return;
+        }
+        if let Some(slot) = self.friendships.iter_mut().min_by(|a, b| {
+            a.map_or(0., |old| old.companionship)
+                .total_cmp(&b.map_or(0., |old| old.companionship))
+        }) {
+            *slot = Some(Friendship {
+                peer,
+                companionship: 0.32,
+            });
         }
     }
 
     fn advance(&mut self, dt: f32) {
+        self.active_seconds += f64::from(dt);
         self.hunger = (self.hunger + dt * 0.065).min(1.);
+        for friendship in &mut self.friendships {
+            if let Some(pair) = friendship {
+                pair.companionship -= dt * 0.011;
+                if pair.companionship <= 0. {
+                    *friendship = None;
+                }
+            }
+        }
         self.feed_cooldown = (self.feed_cooldown - dt).max(0.);
         self.chorus_cooldown = (self.chorus_cooldown - dt).max(0.);
         self.decision_in = (self.decision_in - dt).max(0.);
@@ -141,8 +226,19 @@ impl WatchEcology {
         }
     }
 
+    #[cfg(test)]
+    fn tick(&mut self, dt: f32, actors: &[ActorSample]) {
+        self.tick_with_genetics(dt, actors, |_| None);
+    }
+
     /// Shallow-copy snapshot: no control over positions and no retained external reference.
-    pub(crate) fn tick(&mut self, dt: f32, actors: &[ActorSample]) {
+    /// A circuit is prepared only on entry (or a new genetic generation).
+    pub(crate) fn tick_with_genetics<'a>(
+        &mut self,
+        dt: f32,
+        actors: &[ActorSample],
+        mut genetics: impl FnMut(u64) -> Option<(&'a Genome, PersonalityVector)>,
+    ) {
         self.events.clear();
         if !dt.is_finite() || dt < 0. {
             return;
@@ -173,6 +269,9 @@ impl WatchEcology {
         }
         self.actors.sort_unstable_by_key(|a| a.id);
         for actor in &mut self.actors {
+            if let Some((genome, personality)) = genetics(actor.id) {
+                actor.sync_circuit(genome, personality);
+            }
             actor.advance(dt);
         }
         for site in &mut self.sites {
@@ -186,11 +285,14 @@ impl WatchEcology {
             if self.actors[i].decision_in > 0. && self.actors[i].intent.is_some() {
                 continue;
             }
-            let choice = self.choose(&self.actors[i]);
+            let neural = self.neural_choice(&self.actors[i]);
+            let choice = self.choose(&self.actors[i], neural);
             let current = &mut self.actors[i];
             current.intent = Some(choice);
             current.decision = current.decision.wrapping_add(1);
-            current.decision_in = 0.70 + phase(current.id, current.decision) * 0.65;
+            current.brain_intent = neural.map_or(BrainIntent::Drift, |choice| choice.intent);
+            current.decision_in = (0.70 + phase(current.id, current.decision) * 0.65)
+                * neural.map_or(1., |choice| choice.dwell_scale);
         }
     }
 
@@ -230,6 +332,7 @@ impl WatchEcology {
             site.food -= BITE;
             actor.hunger = (actor.hunger - 0.30).max(0.);
             actor.feed_cooldown = 1.25;
+            actor.remembered_food = Some(site.position);
             actor.decision_in = 0.;
             self.events.push(Event {
                 kind: EventKind::Fed,
@@ -244,43 +347,77 @@ impl WatchEcology {
         // A call needs a real nearby partner. Both are put on cooldown, so the
         // group cannot manufacture all pair permutations every frame.
         for i in 0..self.actors.len() {
-            let current = self.actors[i];
+            let current = &self.actors[i];
             if current.chorus_cooldown > 0. {
                 continue;
             }
             let Some(j) = (i + 1..self.actors.len())
                 .filter(|&j| {
-                    let peer = self.actors[j];
+                    let peer = &self.actors[j];
                     peer.chorus_cooldown == 0.
                         && current.position.distance_squared(peer.position)
                             <= CHORUS_RADIUS * CHORUS_RADIUS
                 })
                 .min_by(|&a, &b| {
-                    current
-                        .position
-                        .distance_squared(self.actors[a].position)
-                        .total_cmp(&current.position.distance_squared(self.actors[b].position))
+                    self.social_distance(current, &self.actors[a])
+                        .total_cmp(&self.social_distance(current, &self.actors[b]))
                 })
             else {
                 continue;
             };
-            let peer = self.actors[j];
-            for idx in [i, j] {
+            let peer = &self.actors[j];
+            let (first, second) = (current.id, peer.id);
+            let at = (current.position + peer.position) * 0.5;
+            for (idx, id) in [(i, second), (j, first)] {
                 let a = &mut self.actors[idx];
+                a.answered(id);
                 a.chorus_cooldown = 4.5 + phase(a.id, a.decision) * 2.5;
                 a.decision_in = 0.;
             }
             self.events.push(Event {
                 kind: EventKind::Chorus,
-                at: (current.position + peer.position) * 0.5,
-                actor: current.id,
-                peer: Some(peer.id),
+                at,
+                actor: first,
+                peer: Some(second),
             });
         }
     }
 
-    fn choose(&self, actor: &Actor) -> Intent {
-        if actor.hunger >= 0.30 {
+    fn social_distance(&self, actor: &Actor, peer: &Actor) -> f32 {
+        actor.position.distance(peer.position) - actor.affinity(peer.id) * 55.
+    }
+
+    fn neural_choice(&self, actor: &Actor) -> Option<BrainChoice> {
+        let circuit = actor.circuit.as_ref()?;
+        let peer_distance = self
+            .actors
+            .iter()
+            .filter(|peer| peer.id != actor.id)
+            .map(|peer| actor.position.distance(peer.position))
+            .min_by(f32::total_cmp);
+        Some(circuit.brain.choose(
+            actor.active_seconds,
+            circuit.personality,
+            Opportunity {
+                familiar_landmark: actor.remembered_food.is_some(),
+                neighbor_distance: peer_distance,
+                ..Opportunity::default()
+            },
+            actor.brain_intent,
+            u64::from(actor.decision),
+        ))
+    }
+
+    fn choose(&self, actor: &Actor, neural: Option<BrainChoice>) -> Intent {
+        let current = neural.map(|choice| choice.intent);
+        // A neural preference influences a well-fed resident; urgent hunger
+        // always retains priority over its learned or inherited tendencies.
+        let hunger_threshold = match current {
+            None | Some(BrainIntent::Revisit) => 0.30,
+            Some(BrainIntent::Socialize | BrainIntent::Rest) => 0.48,
+            _ => 0.39,
+        };
+        if actor.hunger >= hunger_threshold {
             let score = |site: &SiteState| {
                 let crowd = self
                     .actors
@@ -294,6 +431,11 @@ impl WatchEcology {
                 site.food / site.capacity * 2.2
                     - crowd * 0.62
                     - site.position.distance(actor.position) / 255.
+                    + if actor.remembered_food == Some(site.position) {
+                        0.25
+                    } else {
+                        0.0
+                    }
             };
             if let Some(site) = self
                 .sites
@@ -307,20 +449,28 @@ impl WatchEcology {
                 };
             }
         }
-        if actor.chorus_cooldown < 1.80 {
+        let sociability = actor
+            .circuit
+            .as_ref()
+            .map_or(0.5, |c| c.personality.sociability);
+        let social_gate = if current == Some(BrainIntent::Socialize) {
+            2.7 + sociability * 0.8
+        } else {
+            1.8
+        };
+        if actor.chorus_cooldown < social_gate {
             if let Some(peer) = self
                 .actors
                 .iter()
                 .filter(|p| {
                     p.id != actor.id
-                        && p.chorus_cooldown < 1.80
+                        && p.chorus_cooldown < social_gate
                         && p.position.distance_squared(actor.position)
                             <= SOCIAL_RANGE * SOCIAL_RANGE
                 })
                 .min_by(|a, b| {
-                    a.position
-                        .distance_squared(actor.position)
-                        .total_cmp(&b.position.distance_squared(actor.position))
+                    self.social_distance(actor, a)
+                        .total_cmp(&self.social_distance(actor, b))
                 })
             {
                 return Intent {
@@ -338,9 +488,25 @@ impl WatchEcology {
                     .total_cmp(&q.position.distance_squared(actor.position))
             })
             .map_or(actor.origin, |p| p.position);
+        if current == Some(BrainIntent::Rest) {
+            return Intent {
+                target: actor.position,
+                kind: IntentKind::Rest,
+            };
+        }
         let angle = phase(actor.id, actor.decision / 4) * std::f32::consts::TAU;
+        let fallback = Vec2::from_angle(angle);
+        let heading = neural.map_or(fallback, |choice| {
+            let inherited = Vec2::new(choice.heading.x, choice.heading.y).normalize_or_zero();
+            (inherited * 0.55 + fallback * 0.45).normalize_or(fallback)
+        });
+        let radius = if current == Some(BrainIntent::Explore) {
+            156.
+        } else {
+            112.
+        };
         Intent {
-            target: around + Vec2::new(angle.cos(), angle.sin()) * 112.,
+            target: around + heading * radius,
             kind: IntentKind::Wander,
         }
     }
@@ -457,6 +623,65 @@ mod tests {
         let intent = ecology.intent(1).unwrap();
         assert_eq!(intent.kind, IntentKind::Forage);
         assert_eq!(intent.target, ecology.sites()[1].position);
+    }
+
+    #[test]
+    fn identical_sensors_can_yield_different_choices_from_real_genomes() {
+        use noema_core::microfauna::Form;
+        let genomes = Form::PRISM.map(|form| form.generate(57));
+        let personality = PersonalityVector::default();
+        let select = |genome: &Genome, age: f64, ordinal: u32, distance: f32| {
+            let mut ecology = WatchEcology::new(&[]);
+            let resident = sample(7, 0., 0.);
+            ecology.tick(0., &[resident, sample(8, distance, 0.)]);
+            let actor = &mut ecology.actors[0];
+            actor.sync_circuit(genome, personality);
+            actor.active_seconds = age;
+            actor.decision = ordinal;
+            ecology.neural_choice(&ecology.actors[0]).unwrap()
+        };
+        let first = select(&genomes[0], 3., 5, 100.);
+        assert_eq!(first, select(&genomes[0], 3., 5, 100.));
+        assert!(genomes.iter().skip(1).any(|g| {
+            let other = select(g, 3., 5, 100.);
+            other.hidden != first.hidden && other.heading != first.heading
+        }));
+        // Within at least one shared sensory context, different anatomy
+        // weights break a near-tie between straying and seeking company.
+        assert!((0..40).any(|n| {
+            let age = f64::from(n) * 0.7;
+            let distance = 40. + (n % 8) as f32 * 37.;
+            let baseline = select(&genomes[0], age, n, distance).intent;
+            genomes
+                .iter()
+                .skip(1)
+                .any(|g| select(g, age, n, distance).intent != baseline)
+        }));
+    }
+
+    #[test]
+    fn repeated_local_answers_change_later_social_preference() {
+        let mut ecology = WatchEcology::new(&[]);
+        let current = sample(1, 0., 0.);
+        let friend = sample(3, 50., 0.);
+        let stranger = sample(2, 20., 0.);
+        ecology.tick(0., &[current, friend]);
+        for _ in 0..2 {
+            for actor in &mut ecology.actors {
+                actor.chorus_cooldown = 0.;
+            }
+            ecology.respond();
+        }
+        ecology.tick(0., &[current, stranger, friend]);
+        for actor in &mut ecology.actors {
+            actor.hunger = 0.;
+            actor.chorus_cooldown = 0.;
+        }
+        let resident = &ecology.actors[0];
+        assert!(resident.affinity(3) > resident.affinity(2));
+        let intent = ecology.choose(resident, None);
+        assert_eq!(intent.kind, IntentKind::Gather);
+        assert_eq!(intent.target, current.position.lerp(friend.position, 0.55));
     }
 
     #[test]

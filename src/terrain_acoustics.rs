@@ -1,5 +1,4 @@
-//! RESONANCE path sampling for AETHERIUM's top-down geography. Only world
-//! waystone notes use this adapter; the memorial and language synthesizer do not.
+//! RESONANCE path sampling for AETHERIUM's top-down geography. World waystones and feeding calls use this adapter; the memorial and language synthesizer do not.
 use eidolith::{
     resonance_acoustics::{trace_acoustic_path, AcousticPath},
     worldforge::cosmogenesis::materials::CosmoMatter,

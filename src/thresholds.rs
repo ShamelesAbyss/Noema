@@ -10,7 +10,11 @@ pub enum Place {
     Archive,
 }
 
+#[cfg(not(target_os = "android"))]
 const PLACES: [Place; 4] = [Place::World, Place::Garden, Place::Pelagic, Place::Archive];
+
+#[cfg(target_os = "android")]
+const PLACES: [Place; 3] = [Place::World, Place::Pelagic, Place::Archive];
 
 impl Place {
     const fn text(self) -> (&'static str, &'static str) {
@@ -46,13 +50,23 @@ impl Directory {
         let width = (view.x - 28.).clamp(1., 652.);
         let height = (view.y * 0.13).clamp(1., 62.);
         let spacing = (view.y * 0.024).min(11.);
-        let y = view.y * 0.48 - (4. * height + 3. * spacing) * 0.5;
+        let count = PLACES.len() as f32;
+        let y = view.y * 0.48 - (count * height + (count - 1.) * spacing) * 0.5;
         Rect::new(
             (view.x - width) * 0.5,
             y + index as f32 * (height + spacing) + view.y * 0.09,
             width,
             height,
         )
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn tapped(view: Vec2, point: Vec2) -> Option<Place> {
+        PLACES
+            .into_iter()
+            .enumerate()
+            .find(|(i, _)| Self::card(view, *i).contains(point))
+            .map(|(_, place)| place)
     }
 
     pub fn input(&mut self, view: Vec2, scale: f32) -> Option<Place> {
@@ -131,7 +145,11 @@ impl Directory {
         }
         let last = Self::card(view, PLACES.len() - 1);
         draw_text(
-            "Arrows  /  Enter to travel  /  Esc to return",
+            if cfg!(target_os = "android") {
+                "Tap a place to travel"
+            } else {
+                "Arrows  /  Enter to travel  /  Esc to return"
+            },
             last.x,
             last.bottom() + (view.y * 0.055).min(24.),
             fit(16.),

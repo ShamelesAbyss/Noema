@@ -137,6 +137,11 @@ impl Terrain {
                 uniforms: vec![
                     UniformDesc::new("Geography", UniformType::Float4),
                     UniformDesc::new("Lighting", UniformType::Float4),
+                    UniformDesc::new("JarIdentity", UniformType::Float4),
+                    UniformDesc::new("Channel", UniformType::Float4),
+                    UniformDesc::new("Banks", UniformType::Float2),
+                    UniformDesc::new("HabitatNorth", UniformType::Float4),
+                    UniformDesc::new("HabitatSouth", UniformType::Float4),
                 ],
                 textures: vec!["EngineAtlas".into()],
                 ..Default::default()
@@ -154,6 +159,36 @@ impl Terrain {
         self.material.is_some()
     }
     pub fn draw(&self, world: World, shelters: &Shelters, view: View, time: f32, detailed: bool) {
+        self.draw_with_identity(world, shelters, view, time, detailed, Vec4::ZERO);
+    }
+
+    pub(crate) fn draw_living(
+        &self,
+        world: World,
+        shelters: &Shelters,
+        view: View,
+        time: f32,
+        detailed: bool,
+    ) {
+        self.draw_with_identity(
+            world,
+            shelters,
+            view,
+            time,
+            detailed,
+            living_identity(world.seed),
+        );
+    }
+
+    fn draw_with_identity(
+        &self,
+        world: World,
+        shelters: &Shelters,
+        view: View,
+        time: f32,
+        detailed: bool,
+        identity: Vec4,
+    ) {
         if let Some(mat) = &self.material {
             if self.atlas_seed.get() != Some(world.seed) {
                 if let Some(data) = self.atlas_job.borrow_mut().poll(world.seed) {
@@ -183,6 +218,16 @@ impl Terrain {
                     if engine_ready { 1. } else { 0. },
                 ),
             );
+            mat.set_uniform("JarIdentity", identity);
+            let ([a, b, c, d], [base, swell]) = world.channel_profile();
+            let [forest, grove, expanse, cathedral] = world.habitat_anchors();
+            mat.set_uniform("Channel", vec4(a, b, c, d));
+            mat.set_uniform("Banks", vec2(base, swell));
+            mat.set_uniform(
+                "HabitatNorth",
+                vec4(forest.x, forest.y, cathedral.x, cathedral.y),
+            );
+            mat.set_uniform("HabitatSouth", vec4(grove.x, grove.y, expanse.x, expanse.y));
             gl_use_material(mat);
             draw_rectangle(
                 view.min.x - 4.,
@@ -209,6 +254,37 @@ impl Terrain {
         if view.around(cathedral, 570.) {
             cathedral_form(cathedral, view.scale, time);
         }
+    }
+}
+
+// One inexpensive, reproducible style choice per terrain draw. The atlas and
+// field geometry still use the entire seed independently of this palette.
+fn living_identity(seed: u64) -> Vec4 {
+    let mut rng = SplitMix64::new(seed ^ 0x4a41_525f_5049_474d);
+    vec4(
+        1. + rng.range_f32(0., 3.).floor().min(2.),
+        rng.range_f32(-160., 160.),
+        rng.range_f32(-160., 160.),
+        rng.range_f32(0.72, 1.42),
+    )
+}
+
+#[cfg(test)]
+mod living_pigments_tests {
+    use super::*;
+
+    #[test]
+    fn seeded_jars_get_reproducible_local_materials_and_diverse_families() {
+        let mut families = [false; 3];
+        for seed in 0..128 {
+            let p = living_identity(seed);
+            assert_eq!(p, living_identity(seed));
+            assert_ne!(p, living_identity(seed + 1));
+            assert!((1. ..=3.).contains(&p.x));
+            assert!((0.72..=1.42).contains(&p.w));
+            families[p.x as usize - 1] = true;
+        }
+        assert!(families.into_iter().all(|shown| shown));
     }
 }
 

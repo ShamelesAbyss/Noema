@@ -68,6 +68,15 @@ struct VoiceSignal {
     delay_ms: u16,
 }
 
+// Calibrated mobile-only makeup gain, ahead of the existing soft limiter
+// and application master. Desktop sound and offline captures retain unity.
+#[cfg(any(target_os = "android", test))]
+const ANDROID_LIVE_GAIN: f32 = 2.75;
+
+fn limited_channel(input: f32, gain: f32, master: f32) -> f32 {
+    ((input * gain).tanh() * 0.85 * master).clamp(-0.85, 0.85)
+}
+
 const MAX_QUEUED_VOICES: usize = 64;
 const VOICE_EVENTS_PER_FRAME: usize = 8;
 const PROTECTED_TURN_LIMIT: usize = 18;
@@ -390,6 +399,7 @@ struct TactileSynthSource {
     drone_warmth: f32,
     muted: bool,
     master_volume: f32,
+    live_gain: f32,
     delay_l: Vec<f32>,
     delay_r: Vec<f32>,
     delay_idx_l: usize,
@@ -424,6 +434,7 @@ impl TactileSynthSource {
             drone_warmth: 0.4,
             muted,
             master_volume: finite_clamp(master_volume, 0.0, 1.0, 0.0),
+            live_gain: 1.0,
             delay_l: vec![0.0; 14112],
             delay_r: vec![0.0; 19845],
             delay_idx_l: 0,
@@ -670,13 +681,13 @@ impl TactileSynthSource {
             (0.0, 0.0)
         } else if blend == 0.0 && bed_l == 0.0 && bed_r == 0.0 {
             (
-                ((mix_l + dl * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
-                ((mix_r + dr * 0.28).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
+                limited_channel(mix_l + dl * 0.28, self.live_gain, vol),
+                limited_channel(mix_r + dr * 0.28, self.live_gain, vol),
             )
         } else {
             (
-                (((mix_l + dl * 0.28) * outside + bed_l).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
-                (((mix_r + dr * 0.28) * outside + bed_r).tanh() * 0.85 * vol).clamp(-0.85, 0.85),
+                limited_channel((mix_l + dl * 0.28) * outside + bed_l, self.live_gain, vol),
+                limited_channel((mix_r + dr * 0.28) * outside + bed_r, self.live_gain, vol),
             )
         }
     }
@@ -778,6 +789,17 @@ fn native_stream<T: SizedSample + FromSample<f32>>(
             let closed = probe.frontier_output_closed.load(Ordering::Acquire);
             #[cfg(target_os = "android")]
             let closed = closed || !crate::android_host::foreground();
+            if closed {
+                // Do not replay an audition held during a background/surface gap.
+                audition = 0;
+                if let Some(meter) = &synth.aeterna_meter {
+                    if meter.load(Ordering::Relaxed) != 0 {
+                        meter.store(0, Ordering::Relaxed);
+                    }
+                }
+                synth.meter_frames = 0;
+                synth.meter_peak = 0.0;
+            }
             let peak = write_frontier_guarded_frames(output, channels, closed, || {
                 let (left, right) = synth.synthesize_stereo_frame();
                 if audition == 0 {
@@ -870,6 +892,10 @@ impl SoundEngine {
         let mut synth = TactileSynthSource::new(rx, mood_rx, self.muted, self.master_volume);
         let rate = config.sample_rate.0;
         synth.sample_rate = rate;
+        #[cfg(target_os = "android")]
+        {
+            synth.live_gain = ANDROID_LIVE_GAIN;
+        }
         synth.delay_l.resize((f64::from(rate) * 0.32) as usize, 0.);
         synth.delay_r.resize((f64::from(rate) * 0.45) as usize, 0.);
         synth.aeterna = Soundscape::new(rate);
@@ -1795,6 +1821,28 @@ fn write_stereo(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn android_live_gain_makes_quiet_output_clearer_without_overriding_master() {
+        for input in [0.007_f32, 0.02, 0.04, 0.08] {
+            let old = limited_channel(input, 1.0, 0.78);
+            let mobile = limited_channel(input, ANDROID_LIVE_GAIN, 0.78);
+            assert!(
+                (2.7..2.76).contains(&(mobile / old)),
+                "{input}: {old} -> {mobile}"
+            );
+        }
+        for master in [0.0_f32, 0.3, 0.78, 1.0] {
+            assert_eq!(
+                limited_channel(100.0, ANDROID_LIVE_GAIN, master),
+                0.85 * master
+            );
+            assert_eq!(
+                limited_channel(-100.0, ANDROID_LIVE_GAIN, master),
+                -0.85 * master
+            );
+        }
+    }
+
     use super::*;
 
     #[test]
