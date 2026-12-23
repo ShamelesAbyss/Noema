@@ -1664,18 +1664,8 @@ pub(crate) fn capture_aftertones(path: &Path) -> io::Result<()> {
     let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
     let (_mood, moods) = mpsc::sync_channel(1);
     let engine = SoundEngine {
-        stream: None,
-        output_probe: Arc::default(),
-        output_detail: String::new(),
-        callback_deadline: None,
-        stalled: false,
-        last_callback: 0,
         tx: Some(tx),
-        mood_tx: None,
-        aeterna_controls: Cell::default(),
-        aeterna_meter: Arc::default(),
-        muted: false,
-        master_volume: 0.75,
+        ..SoundEngine::disconnected(0.75, false)
     };
     let genome = Genome::from_seed(19);
     let mut source = TactileSynthSource::new(rx, moods, false, 0.78);
@@ -1791,18 +1781,9 @@ pub(crate) fn capture_brush(
     let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
     let (mood_tx, moods) = mpsc::sync_channel(1);
     let engine = SoundEngine {
-        stream: None,
-        output_probe: Arc::default(),
-        output_detail: String::new(),
-        callback_deadline: None,
-        stalled: false,
-        last_callback: 0,
         tx: Some(tx),
         mood_tx: Some(mood_tx),
-        aeterna_controls: Cell::default(),
-        aeterna_meter: Arc::default(),
-        muted: false,
-        master_volume: 0.77,
+        ..SoundEngine::disconnected(0.77, false)
     };
     let source = TactileSynthSource::new(rx, moods, false, 0.77);
     write_stereo(
@@ -2215,18 +2196,8 @@ mod tests {
         .unwrap();
         let (tx, rx) = mpsc::sync_channel(1);
         let mut engine = SoundEngine {
-            stream: None,
-            output_probe: Arc::default(),
-            output_detail: String::new(),
-            callback_deadline: None,
-            stalled: false,
-            last_callback: 0,
             tx: Some(tx),
-            mood_tx: None,
-            aeterna_controls: Cell::default(),
-            aeterna_meter: Arc::default(),
-            muted: true,
-            master_volume: 0.75,
+            ..SoundEngine::disconnected(0.75, true)
         };
         assert!(!engine.cathedral(&signature(), strike) && rx.try_recv().is_err());
         engine.muted = false;
@@ -2427,18 +2398,8 @@ mod tests {
     fn anatomical_keys_ticks_and_membranes_form_three_distinct_native_voices() {
         let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
         let engine = SoundEngine {
-            stream: None,
-            output_probe: Arc::default(),
-            output_detail: String::new(),
-            callback_deadline: None,
-            stalled: false,
-            last_callback: 0,
             tx: Some(tx),
-            mood_tx: None,
-            aeterna_controls: Cell::default(),
-            aeterna_meter: Arc::default(),
-            muted: false,
-            master_volume: 0.75,
+            ..SoundEngine::disconnected(0.75, false)
         };
         let tune = signature();
         for kind in [
@@ -2573,18 +2534,9 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         let (mood_tx, moods) = mpsc::sync_channel(1);
         let engine = SoundEngine {
-            stream: None,
-            output_probe: Arc::default(),
-            output_detail: String::new(),
-            callback_deadline: None,
-            stalled: false,
-            last_callback: 0,
             tx: Some(tx),
             mood_tx: Some(mood_tx),
-            aeterna_controls: Cell::default(),
-            aeterna_meter: Arc::default(),
-            muted: false,
-            master_volume: 0.77,
+            ..SoundEngine::disconnected(0.77, false)
         };
         let g = Genome::from_seed(771);
         let mut call = noema_core::phoneme::compose(&g, noema_core::phoneme::Cue::Invite, 0.);
@@ -2677,18 +2629,8 @@ mod tests {
     fn locomotion_adds_a_quiet_pitched_voice_without_replacing_the_contact() {
         let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_VOICES);
         let engine = SoundEngine {
-            stream: None,
-            output_probe: Arc::default(),
-            output_detail: String::new(),
-            callback_deadline: None,
-            stalled: false,
-            last_callback: 0,
             tx: Some(tx),
-            mood_tx: None,
-            aeterna_controls: Cell::default(),
-            aeterna_meter: Arc::default(),
-            muted: false,
-            master_volume: 0.78,
+            ..SoundEngine::disconnected(0.78, false)
         };
         engine.play_genome_sound(NodeSoundKind::Footstep, &signature(), 2, -0.4, 0.45);
         match (rx.try_recv().unwrap(), rx.try_recv().unwrap()) {
