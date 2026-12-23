@@ -452,6 +452,14 @@ impl Crawler {
         }
     }
 
+    pub(crate) fn ecology_waypoint(&mut self, target: MqVec2, intent: Intent, dt: f32) {
+        if self.autonomy_due(dt) && target.is_finite() && intent != Intent::Guided {
+            self.target_pos = target;
+            self.intent = intent;
+            self.wander_timer = 1.45;
+        }
+    }
+
     fn light_note(&mut self, cue: Cue, chamber: usize, note: usize) {
         self.last_call = Some((cue, 2.8));
         if let Some(node) = self.rig.nodes.get_mut(chamber) {

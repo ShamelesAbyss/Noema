@@ -6,7 +6,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="NOEMA Touch Test"
+        android:label="NOEMA Living Jar"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:enableOnBackInvokedCallback="false">

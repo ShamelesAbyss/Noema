@@ -91,6 +91,15 @@ impl Navigation {
         self.following = false;
     }
 
+    pub(crate) fn center_observation(&mut self, target: Vec2) {
+        self.position = target;
+        self.goal = target;
+        self.zoom = 0.0019;
+        self.zoom_goal = self.zoom;
+        self.zoom_anchor = Vec2::ZERO;
+        self.following = false;
+    }
+
     pub fn focus_region(&mut self, target: Vec2) {
         self.goal = target;
         self.zoom_goal = DEFAULT_ZOOM;

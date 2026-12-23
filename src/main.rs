@@ -286,10 +286,13 @@ mod android_controls;
 mod android_gestures;
 
 async fn run_desktop() {
-    run_application(None).await;
+    run_application(None, None).await;
 }
 
-async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
+async fn run_application(
+    mobile_nursery_root: Option<std::path::PathBuf>,
+    mobile_jar: Option<(std::path::PathBuf, u64)>,
+) {
     let mut args = std::env::args().skip(1);
     let subcommand = args.next();
     if subcommand.as_deref() == Some("--benchmark-aeterna-geometry") {
@@ -681,6 +684,25 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
     } else {
         None
     };
+    let jar = if subcommand.as_deref() == Some("--living-jar") {
+        let seed = args
+            .next()
+            .expect("Supply --living-jar SEED DIRECTORY")
+            .parse::<u64>()
+            .expect("World seed must be an unsigned integer");
+        let folder = args.next().expect("Supply --living-jar SEED DIRECTORY");
+        assert!(
+            args.next().is_none(),
+            "Supply exactly one Living Jar directory"
+        );
+        let root = aetherium::watch_session::isolated_root(std::path::Path::new(&folder), seed)
+            .expect("Open isolated Living Jar");
+        Some((root, seed))
+    } else {
+        mobile_jar
+    };
+    let jar_seed = jar.as_ref().map(|(_, seed)| *seed);
+    let living_jar = jar_seed.is_some();
     let capture_demo_dir = parse_capture_demo_arg();
     if let Some(dir) = &capture_demo_dir {
         std::fs::create_dir_all(dir).expect("Set up native capture");
@@ -691,7 +713,7 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
         .expect("Record packaged executable version");
     }
     let nursery_root = nursery_root.or(mobile_nursery_root);
-    let nursery_enabled = nursery_root.is_some();
+    let nursery_enabled = nursery_root.is_some() || living_jar;
     let store = capture_demo_dir
         .as_ref()
         .map_or_else(PersistenceStore::new, |dir| {
@@ -704,6 +726,7 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
         PersistenceStore::with_root(dir.join("isolated-noema-data"))
     });
     let store = nursery_root.map_or(store, PersistenceStore::with_root);
+    let store = jar.map_or(store, |(root, _)| PersistenceStore::with_root(root));
     let study_population = study_case.as_ref().map(|(_, population)| *population);
     let mut live_study =
         study_case.map(|(dir, _)| live_frame_study::Study::new(dir, background_batch_study));
@@ -731,7 +754,15 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
     let demo_chart = capture_demo_dir.as_ref().map(|_| trail::Trail::demo());
     let mut chart_edges = demo_chart.as_ref().unwrap_or(&trail).connections();
     let mut lexicon = LexiconEngine::new();
-    let mut web = KnowledgeWeb::new(&mut lexicon);
+    let mut web = if living_jar {
+        KnowledgeWeb::isolated(&mut lexicon)
+    } else {
+        KnowledgeWeb::new(&mut lexicon)
+    };
+    if living_jar && collection.active_sanctuary.is_empty() {
+        settings.max_organisms = 8;
+        settings.garden.region_music = true;
+    }
     let mut audio = SoundEngine::new(settings.master_volume, settings.muted);
 
     let mut crawlers: Vec<Crawler> = if capture_demo_dir.is_none()
@@ -744,9 +775,17 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             .enumerate()
             .map(|(i, active)| {
                 let offset = Vec2::new(-120.0 + i as f32 * 140.0, -110.0 + (i % 2) as f32 * 70.0);
-                Crawler::from_active(active.clone(), offset)
+                let start = jar_seed.map_or(offset, |seed| {
+                    aetherium::watch_session::perching_spot(
+                        noema_core::aetherium::World::new(seed),
+                        i,
+                    )
+                });
+                Crawler::from_active(active.clone(), start)
             })
             .collect()
+    } else if let Some(seed) = jar_seed {
+        aetherium::watch_session::population(noema_core::aetherium::World::new(seed))
     } else if capture_demo_dir.is_some() {
         vec![
             Crawler::from_catalog_id(7, Vec2::new(-120.0, -130.0)),
@@ -820,7 +859,16 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             ),
         },
     };
+    if let Some(seed) = jar_seed {
+        world_memory.seed = seed;
+    }
     let aetherium = noema_core::aetherium::World::new(world_memory.seed);
+    let mut watch = living_jar.then(|| {
+        use aetherium::watch_ecology::WatchEcology;
+        navigation.center_observation(aetherium::watch_session::home(aetherium));
+        WatchEcology::new(&aetherium::watch_session::sites(aetherium))
+    });
+    let mut watch_display = aetherium::watch_display::WatchDisplay::default();
     let shelters = noema_core::aetherium::shelter::Shelters::new(aetherium);
     let mut terrain = world_mode.then(aetherium::Terrain::new);
     let atlas = aetherium::Atlas::new(aetherium);
@@ -845,7 +893,9 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
     let mut show_lineage = false;
     let mut show_settings = false;
     let mut thresholds = None::<thresholds::Directory>;
-    let mut toast_message = String::from(if nursery_enabled {
+    let mut toast_message = String::from(if living_jar {
+        "Living Jar | This grove keeps moving while you watch."
+    } else if nursery_enabled {
         "Grove nursery enabled | Guide two mature companions beneath a Genesis Grove canopy."
     } else {
         "Welcome to Aetherium | F10 opens Thresholds"
@@ -864,6 +914,8 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
     let mut android_first_frame = true;
     #[cfg(target_os = "android")]
     let mut android_document = None::<u64>;
+    #[cfg(target_os = "android")]
+    let mut watch_proof = [0_u32; 2];
 
     loop {
         if !world_mode || garden.is_some() || memory_room.is_some() {
@@ -2144,9 +2196,6 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
                     gesture.midpoint,
                     Vec2::new(sw, sh),
                 );
-                if gesture.pan != Vec2::ZERO && gesture.zoom == 1. {
-                    crate::android_host::smoke_mark("touch-camera-drag");
-                }
             }
 
             if is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle)
@@ -2155,6 +2204,18 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             }
         }
         navigation.update(dt, web.scroll_limit_y, crawlers[focal_idx].head_pos());
+        #[cfg(target_os = "android")]
+        if touch_frame
+            .gesture
+            .is_some_and(|g| g.pan != Vec2::ZERO && g.zoom == 1.)
+            && navigation.position.distance(camera_before_input) > 0.5
+        {
+            crate::android_host::smoke_mark(&format!(
+                "touch-camera-drag delta={:.3}",
+                navigation.position.distance(camera_before_input)
+            ));
+        }
+
         let (cam_target, cam_zoom) = if capture_demo_dir.is_some() && demo_frame == 6 {
             (crawlers[focal_idx].centroid(), 0.00245)
         } else {
@@ -2243,6 +2304,7 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             && !map_was_open
             && !show_settings
             && (world_tap.is_none() || (!show_inspector && !show_gallery && !show_lineage))
+            && (!living_jar || click_screen.y > 90. * settings.ui_scale)
             && (settings.minimal_hud || !text_habitat || click_screen.y > 106.0 * settings.ui_scale)
         {
             let ctrl_held = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
@@ -2299,6 +2361,48 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             *slot = (crawler.voice_id(), crawler.head_pos());
         }
         let positions = &positions[..crawlers.len().min(positions.len())];
+        if let Some(ecology) = watch.as_mut().filter(|_| world_mode) {
+            use aetherium::watch_ecology::ActorSample;
+            let mut actors = [ActorSample {
+                id: 0,
+                position: Vec2::ZERO,
+            }; 8];
+            for (slot, &(id, position)) in actors.iter_mut().zip(positions) {
+                *slot = ActorSample { id, position };
+            }
+            ecology.tick(dt, &actors[..positions.len()]);
+            watch_display.observe(dt, ecology.events(), |id| {
+                positions.iter().find(|x| x.0 == id).map(|x| x.1)
+            });
+            for event in ecology.events() {
+                aetherium::watch_session::sound(
+                    event,
+                    &crawlers,
+                    &audio,
+                    cam_target,
+                    camera_half_w,
+                );
+                #[cfg(target_os = "android")]
+                if watch_proof != [u32::MAX; 2] {
+                    use aetherium::watch_ecology::EventKind;
+                    let index = match event.kind {
+                        EventKind::Fed => 0,
+                        EventKind::Chorus => 1,
+                    };
+                    watch_proof[index] += 1;
+                    if watch_proof.iter().all(|count| *count > 0) {
+                        crate::android_host::smoke_mark_jar(&format!(
+                            "fed={} chorus={} residents={}",
+                            watch_proof[0],
+                            watch_proof[1],
+                            positions.len()
+                        ));
+                        watch_proof = [u32::MAX; 2];
+                    }
+                }
+            }
+        }
+
         let mut survey_claims = [None; 8];
         if text_habitat {
             for (slot, crawler) in survey_claims.iter_mut().zip(&crawlers) {
@@ -2401,11 +2505,17 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
                         })
                 })
                 .flatten();
+            if let Some(ecology) = watch.as_ref().filter(|_| world_mode) {
+                aetherium::watch_session::apply_intent(ecology, crawler, dt);
+            }
+            let pointer_focal = i == focal_idx && !map_was_open && !stone_press;
+            #[cfg(target_os = "android")]
+            let pointer_focal = pointer_focal && !touch_frame.captures_pointer;
             crawler.update(
                 dt,
                 mouse_world,
                 mouse_vel,
-                i == focal_idx && !map_was_open && !stone_press,
+                pointer_focal,
                 &mut web,
                 &mut lexicon,
                 &audio,
@@ -2759,6 +2869,9 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
         }
         if world_mode {
             forest.draw(view, world_memory.clock, &world_memory);
+            if let Some(ecology) = &watch {
+                watch_display.draw_world(view, ecology.sites(), world_memory.clock);
+            }
             if nursery_enabled {
                 nursery.draw();
             }
@@ -2817,7 +2930,20 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             sound_scope::draw_legend(&turn_floor, Vec2::new(16., (sh - 155.).max(24.)), sw);
         }
 
-        if world_mode && !settings.minimal_hud {
+        if world_mode
+            && living_jar
+            && !settings.minimal_hud
+            && !show_world_map
+            && !show_chart
+            && !show_settings
+            && !show_inspector
+            && !show_gallery
+            && !show_lineage
+            && modal == ModalInput::None
+        {
+            aetherium::watch_session::hud(sw, sh, crawlers.len(), watch_display.latest());
+        }
+        if world_mode && !living_jar && !settings.minimal_hud {
             aetherium::hud(aetherium, cam_target, world_memory.clock, sw);
             aetherium::field_panel(
                 aetherium::environment(
@@ -2842,6 +2968,7 @@ async fn run_application(mobile_nursery_root: Option<std::path::PathBuf>) {
             }
         }
         if world_mode
+            && !living_jar
             && !settings.minimal_hud
             && !show_world_map
             && !show_settings

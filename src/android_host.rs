@@ -120,3 +120,10 @@ pub(crate) fn smoke_mark(marker: &str) {
         let _ = std::fs::write(root.join("noema-native-smoke-receipt"), marker);
     }
 }
+
+pub(crate) fn smoke_mark_jar(marker: &str) {
+    let root = files_root();
+    if root.join("noema-native-smoke-enabled").is_file() {
+        let _ = std::fs::write(root.join("noema-native-smoke-jar"), marker);
+    }
+}

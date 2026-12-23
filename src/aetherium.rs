@@ -8,6 +8,9 @@ mod exceptional;
 pub mod forest;
 pub mod history;
 mod shelter;
+pub(crate) mod watch_display;
+pub(crate) mod watch_ecology;
+pub(crate) mod watch_session;
 pub(crate) mod waymarks;
 
 use crate::{creature::Crawler, persistence::AppSettings, visual::View, web::KnowledgeWeb};

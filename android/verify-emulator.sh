@@ -2,7 +2,7 @@
 # Synthetic x86_64 hosted smoke only. No ADB or USB debugging on user devices.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pkg=com.shamelesabyss.noema.android.touch
+pkg=com.shamelesabyss.noema.android.jar
 out=android/app/build/emulator-evidence
 mkdir -p "$out"
 sdk="${ANDROID_HOME:?Set ANDROID_HOME to the tested SDK}"
@@ -74,7 +74,35 @@ wait_for_marker() {
   printf 'Missing native render receipt %s; saw %s\n' "$expected" "$proof" >&2
   return 1
 }
+
+wait_for_input_ready() {
+  local deadline=$((SECONDS + 30)) ready_samples=0 dump="$out/window-input-ready.txt"
+  while ((SECONDS < deadline)); do
+    if timeout 5 adb shell dumpsys window windows > "$dump" 2>&1 &&
+       awk -v pkg="$pkg" '
+         /mCurrentFocus=/ && index($0, pkg "/") && /MainActivity/ { focus = 1 }
+         /Window[[:space:]]+#[0-9]+:?[[:space:]]+Window\{/ && index($0, pkg) &&
+           /Splash Screen|Starting Window|SnapshotStartingWindow|Starting[[:space:]]/ { starting = 1 }
+         END { exit !(focus && !starting) }
+       ' "$dump"; then
+      ready_samples=$((ready_samples + 1))
+      if ((ready_samples == 2)); then
+        printf 'MainActivity focused; no starting window on two consecutive samples.\n' |
+          tee "$out/input-ready.txt"
+        return 0
+      fi
+    else
+      ready_samples=0
+    fi
+    sleep 0.5
+  done
+  printf 'MainActivity did not become input-ready before the deadline.\n' >&2
+  grep -E 'mCurrentFocus=|mFocusedApp=|Splash Screen|Starting Window|SnapshotStartingWindow' "$dump" >&2 || true
+  return 1
+}
+
 read -r _ x y < <(wait_for_marker hub-rendered)
+wait_for_input_ready
 adb exec-out screencap -p > "$out/hub.png"
 read -r ox oy < <(adb shell "run-as $pkg cat files/noema-native-smoke-origin" | tr -d '\r'; echo)
 [[ "$x" =~ ^[0-9]+$ && "$y" =~ ^[0-9]+$ && "$ox" =~ ^[0-9]+$ && "$oy" =~ ^[0-9]+$ ]]
@@ -85,6 +113,15 @@ adb exec-out screencap -p > "$out/aetherium.png"
 adb shell input swipe "$((cx + ox))" "$((cy + oy))" "$((cx + ox + distance))" "$((cy + oy))" 640
 wait_for_marker touch-camera-drag | tee "$out/touch-navigation.txt"
 adb exec-out screencap -p > "$out/aetherium-after-drag.png"
+jar_evidence=
+for i in {1..55}; do
+  jar_evidence="$(adb shell "run-as $pkg cat files/noema-native-smoke-jar" 2>/dev/null | tr -d '\r' || true)"
+  [[ "$jar_evidence" == fed=* ]] && break
+  sleep 1
+done
+printf '%s\n' "$jar_evidence" | tee "$out/living-jar.txt"
+grep -Eq '^fed=[1-9][0-9]* chorus=[1-9][0-9]* residents=[6-8]$' "$out/living-jar.txt"
+adb exec-out screencap -p > "$out/living-jar.png"
 adb shell pidof "$pkg" | grep -E '[0-9]+'
 python3 - "$out" <<'PY'
 import pathlib, sys

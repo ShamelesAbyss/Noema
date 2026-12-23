@@ -90,10 +90,10 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           out=android/app/build/verified
           python scripts/verify_android_apk.py "$out/NOEMA-0.24.0-android-test-arm64.apk" \
-            --package com.shamelesabyss.noema.android.touch \
+            --package com.shamelesabyss.noema.android.jar \
             --apksigner "$tools/apksigner" --aapt2 "$tools/aapt2" --zipalign "$tools/zipalign" \
             --capture-cert > "$out/android-apk-verification.json"
-      - name: Launch the shared native core and tap into Aetherium
+      - name: Launch the Living Jar and observe autonomous ecology
         if: matrix.abi == 'x86_64'
         timeout-minutes: 9
         run: timeout --signal=TERM --kill-after=10s 7m bash android/verify-emulator.sh
